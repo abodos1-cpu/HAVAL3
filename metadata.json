@@ -2,5 +2,7 @@
   "name": "Haval H9 Cockpit",
   "description": "Eye-comfortable Android car infotainment dashboard for a black Haval H9 with speedometer styles, TPMS, engine and gearbox temp gauges, maintenance tracker, navigation map, weather, and music player.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
