@@ -9,7 +9,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
-val LocalCockpitAccent = staticCompositionLocalOf { CockpitAccentTheme.CYAN_CARBON }
+val LocalCockpitAccent = staticCompositionLocalOf { CockpitAccentTheme.LUXURY_GOLD }
 
 private val CockpitShapes = Shapes(
     small = RoundedCornerShape(12.dp),
@@ -20,7 +20,7 @@ private val CockpitShapes = Shapes(
 
 @Composable
 fun HavalCockpitTheme(
-    accentTheme: CockpitAccentTheme = CockpitAccentTheme.CYAN_CARBON,
+    accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
     content: @Composable () -> Unit
 ) {
     val colorScheme = darkColorScheme(

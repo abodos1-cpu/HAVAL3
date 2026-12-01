@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -21,13 +22,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,14 +45,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
-import com.example.data.telemetry.DriveGear
-import com.example.ui.theme.ChakraPetchFontFamily
+import com.example.data.telemetry.compassDirectionAr
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.TextMuted
@@ -65,12 +70,16 @@ fun SpeedometerCard(
     speedLimitKmh: Int,
     odometerKm: Double,
     tripKm: Double,
-    gear: DriveGear,
+    compassBearingDeg: Float,
     style: SpeedometerStyle,
-    onCycleStyle: () -> Unit,
+    size: SpeedometerSize,
+    onSelectStyle: (SpeedometerStyle) -> Unit,
+    onSelectSize: (SpeedometerSize) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    var showCustomizeControls by remember { mutableStateOf(false) }
+
     val animatedSpeed by animateFloatAsState(
         targetValue = speedKmh.toFloat().coerceIn(0f, 220f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -81,7 +90,17 @@ fun SpeedometerCard(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "rpm_anim"
     )
+    val widthFraction by animateFloatAsState(
+        targetValue = when (size) {
+            SpeedometerSize.SMALL -> 0.72f
+            SpeedometerSize.MEDIUM -> 0.88f
+            SpeedometerSize.LARGE -> 1.0f
+        },
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "speedometer_card_scale"
+    )
     val isOverLimit = speedKmh > speedLimitKmh
+    val headingText = "${compassDirectionAr(compassBearingDeg)} ${compassBearingDeg.toInt() % 360}°"
 
     Surface(
         modifier = modifier,
@@ -120,15 +139,16 @@ fun SpeedometerCard(
                     )
                 }
 
+                // Direct interactive speedometer settings icon for changing both Size & Style
                 Surface(
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onCycleStyle)
+                        .clickable { showCustomizeControls = !showCustomizeControls }
                         .testTag("switch_speedometer_button"),
-                    color = CockpitCardElevated,
+                    color = if (showCustomizeControls) accent.primary else CockpitCardElevated,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, CockpitOutline)
+                    border = BorderStroke(1.dp, if (showCustomizeControls) accent.primary else CockpitOutline)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -136,16 +156,93 @@ fun SpeedometerCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SwapHoriz,
-                            contentDescription = "تغيير شكل العداد",
-                            tint = accent.primary,
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "تخصيص حجم ونوع العداد",
+                            tint = if (showCustomizeControls) ObsidianBlack else accent.primary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "تغيير العداد",
+                            text = "الحجم والنوع",
                             style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
+                            color = if (showCustomizeControls) ObsidianBlack else TextPrimary
                         )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showCustomizeControls) {
+                Surface(
+                    color = CockpitCardElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("حجم العداد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SpeedometerSize.entries.forEach { sizeOpt ->
+                                val active = sizeOpt == size
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectSize(sizeOpt) },
+                                    color = if (active) accent.primary else CockpitCard,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                        Text(
+                                            text = sizeOpt.labelAr,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (active) ObsidianBlack else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Text("نوع العداد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SpeedometerStyle.entries.forEach { styleOpt ->
+                                val active = styleOpt == style
+                                val label = when (styleOpt) {
+                                    SpeedometerStyle.CLASSIC_ANALOG -> "كلاسيكي"
+                                    SpeedometerStyle.DIGITAL_SPORT -> "رقمي"
+                                    SpeedometerStyle.MINIMAL_HUD -> "بسيط"
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectStyle(styleOpt) },
+                                    color = if (active) accent.primary else CockpitCard,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (active) ObsidianBlack else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -154,7 +251,7 @@ fun SpeedometerCard(
 
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.92f)
+                    .fillMaxWidth(widthFraction)
                     .aspectRatio(1.12f)
                     .testTag("speedometer_canvas"),
                 contentAlignment = Alignment.Center
@@ -167,7 +264,7 @@ fun SpeedometerCard(
                         accentColor = accent.primary,
                         secondaryColor = accent.secondary,
                         isOverLimit = isOverLimit,
-                        gear = gear
+                        headingText = headingText
                     )
 
                     SpeedometerStyle.DIGITAL_SPORT -> DigitalSportSpeedometer(
@@ -176,7 +273,7 @@ fun SpeedometerCard(
                         speedLimit = speedLimitKmh,
                         accentColor = accent.primary,
                         isOverLimit = isOverLimit,
-                        gear = gear
+                        headingText = headingText
                     )
 
                     SpeedometerStyle.MINIMAL_HUD -> MinimalHudSpeedometer(
@@ -184,14 +281,13 @@ fun SpeedometerCard(
                         speedLimit = speedLimitKmh,
                         accentColor = accent.primary,
                         isOverLimit = isOverLimit,
-                        gear = gear
+                        headingText = headingText
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Bottom Odometer & Trip strip
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -240,7 +336,7 @@ private fun ClassicAnalogSpeedometer(
     accentColor: Color,
     secondaryColor: Color,
     isOverLimit: Boolean,
-    gear: DriveGear
+    headingText: String
 ) {
     val activeColor = if (isOverLimit) StatusCritical else accentColor
 
@@ -252,7 +348,6 @@ private fun ClassicAnalogSpeedometer(
             val topLeft = Offset(center.x - radius, center.y - radius)
             val arcSize = Size(diameter, diameter)
 
-            // Outer radial background glow
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(activeColor.copy(alpha = 0.14f), Color.Transparent),
@@ -263,7 +358,6 @@ private fun ClassicAnalogSpeedometer(
                 center = center
             )
 
-            // Track arc (135 deg to 405 deg = 270 deg sweep)
             drawArc(
                 color = CockpitOutline,
                 startAngle = 135f,
@@ -274,7 +368,6 @@ private fun ClassicAnalogSpeedometer(
                 style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Active speed arc
             val speedSweep = (speed / 220f) * 270f
             drawArc(
                 brush = Brush.sweepGradient(
@@ -289,7 +382,6 @@ private fun ClassicAnalogSpeedometer(
                 style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Tick marks around the dial
             val tickCount = 22
             for (i in 0..tickCount) {
                 val angleDeg = 135f + (i.toFloat() / tickCount) * 270f
@@ -315,7 +407,6 @@ private fun ClassicAnalogSpeedometer(
                 )
             }
 
-            // Inner RPM arc
             val rpmDiameter = diameter * 0.66f
             val rpmRadius = rpmDiameter / 2f
             val rpmTopLeft = Offset(center.x - rpmRadius, center.y - rpmRadius)
@@ -339,7 +430,6 @@ private fun ClassicAnalogSpeedometer(
                 style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
             )
 
-            // Needle
             val needleAngleRad = (135f + speedSweep) * (PI / 180.0)
             val needleEnd = Offset(
                 center.x + (cos(needleAngleRad) * (radius - 26.dp.toPx())).toFloat(),
@@ -362,11 +452,11 @@ private fun ClassicAnalogSpeedometer(
         ) {
             Text(
                 text = "${speed.toInt()}",
-                style = MaterialTheme.typography.displayLarge.copy(fontSize = 46.sp),
+                style = MaterialTheme.typography.displayLarge.copy(fontSize = 44.sp),
                 color = TextPrimary
             )
             Text(
-                text = "كم/س • ${gear.symbol} • الحد $speedLimit",
+                text = "كم/س • $headingText • الحد $speedLimit",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isOverLimit) StatusCritical else TextSecondary
             )
@@ -381,7 +471,7 @@ private fun DigitalSportSpeedometer(
     speedLimit: Int,
     accentColor: Color,
     isOverLimit: Boolean,
-    gear: DriveGear
+    headingText: String
 ) {
     val activeColor = if (isOverLimit) StatusCritical else accentColor
 
@@ -393,7 +483,6 @@ private fun DigitalSportSpeedometer(
             val topLeft = Offset(center.x - radius, center.y - radius)
             val arcSize = Size(diameter, diameter)
 
-            // Segmented sport blocks (28 segments)
             val totalSegments = 28
             val activeSegments = ((speed / 220f) * totalSegments).toInt().coerceIn(0, totalSegments)
             val startDeg = 135f
@@ -433,11 +522,11 @@ private fun DigitalSportSpeedometer(
             }
             Text(
                 text = "${speed.toInt()}",
-                style = MaterialTheme.typography.displayLarge.copy(fontSize = 62.sp),
+                style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp),
                 color = TextPrimary
             )
             Text(
-                text = "KM/H  |  ${gear.symbol}  |  الحد $speedLimit",
+                text = "KM/H  |  $headingText  |  الحد $speedLimit",
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isOverLimit) StatusCritical else TextSecondary
             )
@@ -451,7 +540,7 @@ private fun MinimalHudSpeedometer(
     speedLimit: Int,
     accentColor: Color,
     isOverLimit: Boolean,
-    gear: DriveGear
+    headingText: String
 ) {
     val activeColor = if (isOverLimit) StatusCritical else accentColor
 
@@ -484,13 +573,13 @@ private fun MinimalHudSpeedometer(
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = gear.labelAr,
+                text = headingText,
                 style = MaterialTheme.typography.labelLarge,
                 color = activeColor
             )
             Text(
                 text = "${speed.toInt()}",
-                style = MaterialTheme.typography.displayLarge.copy(fontSize = 68.sp),
+                style = MaterialTheme.typography.displayLarge.copy(fontSize = 66.sp),
                 color = TextPrimary
             )
             Text(

@@ -1,13 +1,20 @@
 package com.example.data.preferences
 
 import android.content.Context
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.CockpitAccentTheme
+import com.example.ui.theme.CockpitBackgroundScene
+import com.example.ui.theme.ReadyThemePreset
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -24,6 +31,17 @@ enum class SpeedometerStyle(val id: String, val titleAr: String, val subtitleAr:
     }
 }
 
+enum class SpeedometerSize(val id: String, val labelAr: String, val scale: Float) {
+    SMALL("small", "صغير", 0.84f),
+    MEDIUM("medium", "متوسط", 1.0f),
+    LARGE("large", "كبير", 1.24f);
+
+    companion object {
+        fun fromId(id: String): SpeedometerSize =
+            entries.firstOrNull { it.id == id } ?: MEDIUM
+    }
+}
+
 enum class TirePressureUnit(val id: String, val label: String) {
     PSI("PSI", "PSI"),
     BAR("BAR", "BAR");
@@ -34,46 +52,239 @@ enum class TirePressureUnit(val id: String, val label: String) {
     }
 }
 
+enum class ScreenDimensionMode(val id: String, val titleAr: String, val subtitleAr: String) {
+    AUTO("auto", "تلقائي (جميع الشاشات)", "يتكيف آلياً مع عرض وارتفاع أي شاشة"),
+    COMPACT("compact", "مضغوط / طولي", "مناسب للشاشات الصغيرة والعمودية"),
+    WIDE("wide", "أفقي قياسي", "تقسيم أفقي متوازن لشاشات السيارات"),
+    ULTRAWIDE("ultrawide", "عريض كبير", "توزيع موسع للشاشات العريضة 12.3+ بوصة");
+
+    companion object {
+        fun fromId(id: String): ScreenDimensionMode =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class HudBackgroundStyle(val id: String, val labelAr: String, val swatchColor: Color) {
+    THEME_HARMONY("theme_harmony", "متناغم مع الثيم", Color(0xFF1A2433)),
+    OBSIDIAN_GLASS("obsidian_glass", "زجاجي داكن", Color(0xFF0A0F18)),
+    MIDNIGHT_BLUE("midnight_blue", "أزرق ليلي", Color(0xFF0B1C33)),
+    WARM_AMBER("warm_amber", "عنبر دافئ", Color(0xFF24170B)),
+    EMERALD_TINT("emerald_tint", "زمردي هادئ", Color(0xFF09211B)),
+    PURE_CLEAR("pure_clear", "شفاف صافي", Color(0xFF000000));
+
+    companion object {
+        fun fromId(id: String): HudBackgroundStyle =
+            entries.firstOrNull { it.id == id } ?: THEME_HARMONY
+    }
+}
+
+fun resolveHudGlassColor(
+    style: HudBackgroundStyle,
+    accent: CockpitAccentTheme,
+    alpha: Float
+): Color {
+    val safeAlpha = alpha.coerceIn(0.03f, 0.92f)
+    val base = when (style) {
+        HudBackgroundStyle.THEME_HARMONY -> lerp(Color(0xFF070C14), accent.primary, 0.16f)
+        else -> style.swatchColor
+    }
+    return base.copy(alpha = safeAlpha)
+}
+
+data class TabColorConfig(
+    val apps: Color = Color(0xFF38BDF8),
+    val navigation: Color = Color(0xFFF59E0B),
+    val media: Color = Color(0xFFFB923C),
+    val maintenance: Color = Color(0xFFE5B84B),
+    val vehicle: Color = Color(0xFFE5B84B),
+    val customize: Color = Color(0xFFCBD5E1)
+) {
+    fun colorForRoute(route: String): Color = when (route) {
+        "apps" -> apps
+        "navigation" -> navigation
+        "media" -> media
+        "maintenance" -> maintenance
+        "vehicle" -> vehicle
+        "customize" -> customize
+        else -> apps
+    }
+}
+
+val DEFAULT_DOCK_TABS_ORDER = listOf(
+    "apps",
+    "navigation",
+    "media",
+    "maintenance",
+    "vehicle",
+    "customize"
+)
+
 data class CockpitSettings(
     val odometerKm: Double = 42_500.0,
     val tripKm: Double = 148.4,
-    val accentTheme: CockpitAccentTheme = CockpitAccentTheme.CYAN_CARBON,
+    val tripBKm: Double = 36.2,
+    val tripCustomScale: Float = 1.0f,
+    val backgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.SANDS,
+    val accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
+    val tabColors: TabColorConfig = TabColorConfig(),
     val speedometerStyle: SpeedometerStyle = SpeedometerStyle.CLASSIC_ANALOG,
+    val speedometerSize: SpeedometerSize = SpeedometerSize.MEDIUM,
     val eyeComfortLevel: Float = 0.08f,
     val selectedCityId: String = "riyadh",
     val tirePressureUnit: TirePressureUnit = TirePressureUnit.PSI,
-    val speedLimitKmh: Int = 60
+    val speedLimitKmh: Int = 60,
+    val screenDimensionMode: ScreenDimensionMode = ScreenDimensionMode.AUTO,
+    val autoUiScale: Boolean = true,
+    val manualUiScale: Float = 1.0f,
+    val carSplitRatio: Float = 0.50f,
+    val screenMarginDp: Int = 8,
+    val vehicleName: String = "هافال H9 بلاك إيديشن",
+    val speedometerCustomScale: Float = 1.25f,
+    val hudBackgroundStyle: HudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
+    val hudBackgroundAlpha: Float = 0.28f,
+    val tabBackgroundAlpha: Float = 0.34f,
+    val compassCustomScale: Float = 1.18f,
+    val visibleDockTabs: List<String> = DEFAULT_DOCK_TABS_ORDER,
+    val showHomeVehicleHero: Boolean = true,
+    val showHomeSpeedometer: Boolean = true,
+    val showHomeTripMeter: Boolean = true,
+    val showTileEngineTemp: Boolean = true,
+    val showTileTirePressure: Boolean = true,
+    val showTileMaintenance: Boolean = true,
+    val showTileNavigation: Boolean = true,
+    val showTopCompass: Boolean = true,
+    val showTopWeather: Boolean = true,
+    val showTopDimensions: Boolean = true,
+    val showTopConnectivity: Boolean = true,
+    val showTopMiniMap: Boolean = true
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
     private object Keys {
         val ODOMETER_KM = doublePreferencesKey("odometer_km")
         val TRIP_KM = doublePreferencesKey("trip_km")
+        val BACKGROUND_SCENE = stringPreferencesKey("background_scene")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
+        val TAB_COLOR_APPS = longPreferencesKey("tab_color_apps")
+        val TAB_COLOR_MAINT = longPreferencesKey("tab_color_maint")
+        val TAB_COLOR_NAV = longPreferencesKey("tab_color_nav")
+        val TAB_COLOR_MEDIA = longPreferencesKey("tab_color_media")
+        val TAB_COLOR_VEHICLE = longPreferencesKey("tab_color_vehicle")
+        val TAB_COLOR_CUSTOM = longPreferencesKey("tab_color_custom")
         val SPEEDOMETER_STYLE = stringPreferencesKey("speedometer_style")
+        val SPEEDOMETER_SIZE = stringPreferencesKey("speedometer_size")
         val EYE_COMFORT_LEVEL = floatPreferencesKey("eye_comfort_level")
         val SELECTED_CITY_ID = stringPreferencesKey("selected_city_id")
         val TIRE_PRESSURE_UNIT = stringPreferencesKey("tire_pressure_unit")
         val SPEED_LIMIT_KMH = intPreferencesKey("speed_limit_kmh")
+        val SCREEN_DIMENSION_MODE = stringPreferencesKey("screen_dimension_mode")
+        val AUTO_UI_SCALE = booleanPreferencesKey("auto_ui_scale")
+        val MANUAL_UI_SCALE = floatPreferencesKey("manual_ui_scale")
+        val CAR_SPLIT_RATIO = floatPreferencesKey("car_split_ratio")
+        val SCREEN_MARGIN_DP = intPreferencesKey("screen_margin_dp")
+        val VEHICLE_NAME = stringPreferencesKey("vehicle_name")
+        val SPEEDOMETER_CUSTOM_SCALE = floatPreferencesKey("speedometer_custom_scale")
+        val HUD_BG_STYLE = stringPreferencesKey("hud_bg_style")
+        val HUD_BG_ALPHA = floatPreferencesKey("hud_bg_alpha")
+        val TAB_BG_ALPHA = floatPreferencesKey("tab_bg_alpha")
+        val COMPASS_CUSTOM_SCALE = floatPreferencesKey("compass_custom_scale")
+        val TRIP_B_KM = doublePreferencesKey("trip_b_km")
+        val TRIP_CUSTOM_SCALE = floatPreferencesKey("trip_custom_scale")
+        val VISIBLE_DOCK_TABS = stringPreferencesKey("visible_dock_tabs")
+        val SHOW_HOME_VEHICLE_HERO = booleanPreferencesKey("show_home_vehicle_hero")
+        val SHOW_HOME_SPEEDOMETER = booleanPreferencesKey("show_home_speedometer")
+        val SHOW_HOME_TRIP_METER = booleanPreferencesKey("show_home_trip_meter")
+        val SHOW_TILE_ENGINE_TEMP = booleanPreferencesKey("show_tile_engine_temp")
+        val SHOW_TILE_TIRE_PRESSURE = booleanPreferencesKey("show_tile_tire_pressure")
+        val SHOW_TILE_MAINTENANCE = booleanPreferencesKey("show_tile_maintenance")
+        val SHOW_TILE_NAVIGATION = booleanPreferencesKey("show_tile_navigation")
+        val SHOW_TOP_COMPASS = booleanPreferencesKey("show_top_compass")
+        val SHOW_TOP_WEATHER = booleanPreferencesKey("show_top_weather")
+        val SHOW_TOP_DIMENSIONS = booleanPreferencesKey("show_top_dimensions")
+        val SHOW_TOP_CONNECTIVITY = booleanPreferencesKey("show_top_connectivity")
+        val SHOW_TOP_MINI_MAP = booleanPreferencesKey("show_top_mini_map")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
+        val accent = CockpitAccentTheme.fromId(
+            prefs[Keys.ACCENT_THEME] ?: CockpitAccentTheme.LUXURY_GOLD.id
+        )
+        val defaultTab = TabColorConfig(
+            apps = accent.secondary,
+            navigation = Color(0xFFF59E0B),
+            media = Color(0xFFFB923C),
+            maintenance = accent.primary,
+            vehicle = accent.primary,
+            customize = Color(0xFFCBD5E1)
+        )
+        val tabColors = TabColorConfig(
+            apps = prefs[Keys.TAB_COLOR_APPS]?.let { Color(it.toInt()) } ?: defaultTab.apps,
+            navigation = prefs[Keys.TAB_COLOR_NAV]?.let { Color(it.toInt()) } ?: defaultTab.navigation,
+            media = prefs[Keys.TAB_COLOR_MEDIA]?.let { Color(it.toInt()) } ?: defaultTab.media,
+            maintenance = prefs[Keys.TAB_COLOR_MAINT]?.let { Color(it.toInt()) } ?: defaultTab.maintenance,
+            vehicle = prefs[Keys.TAB_COLOR_VEHICLE]?.let { Color(it.toInt()) } ?: defaultTab.vehicle,
+            customize = prefs[Keys.TAB_COLOR_CUSTOM]?.let { Color(it.toInt()) } ?: defaultTab.customize
+        )
+        val visibleTabs = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
+            if (raw.isEmpty()) emptyList()
+            else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+        } ?: DEFAULT_DOCK_TABS_ORDER
+
         CockpitSettings(
             odometerKm = prefs[Keys.ODOMETER_KM] ?: 42_500.0,
             tripKm = prefs[Keys.TRIP_KM] ?: 148.4,
-            accentTheme = CockpitAccentTheme.fromId(prefs[Keys.ACCENT_THEME] ?: CockpitAccentTheme.CYAN_CARBON.id),
-            speedometerStyle = SpeedometerStyle.fromId(prefs[Keys.SPEEDOMETER_STYLE] ?: SpeedometerStyle.CLASSIC_ANALOG.id),
+            tripBKm = prefs[Keys.TRIP_B_KM] ?: 36.2,
+            tripCustomScale = (prefs[Keys.TRIP_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.75f, 1.55f),
+            backgroundScene = CockpitBackgroundScene.fromId(
+                prefs[Keys.BACKGROUND_SCENE] ?: CockpitBackgroundScene.SANDS.id
+            ),
+            accentTheme = accent,
+            tabColors = tabColors,
+            speedometerStyle = SpeedometerStyle.fromId(
+                prefs[Keys.SPEEDOMETER_STYLE] ?: SpeedometerStyle.CLASSIC_ANALOG.id
+            ),
+            speedometerSize = SpeedometerSize.fromId(
+                prefs[Keys.SPEEDOMETER_SIZE] ?: SpeedometerSize.MEDIUM.id
+            ),
             eyeComfortLevel = prefs[Keys.EYE_COMFORT_LEVEL] ?: 0.08f,
             selectedCityId = prefs[Keys.SELECTED_CITY_ID] ?: "riyadh",
-            tirePressureUnit = TirePressureUnit.fromId(prefs[Keys.TIRE_PRESSURE_UNIT] ?: TirePressureUnit.PSI.id),
-            speedLimitKmh = prefs[Keys.SPEED_LIMIT_KMH] ?: 60
+            tirePressureUnit = TirePressureUnit.fromId(
+                prefs[Keys.TIRE_PRESSURE_UNIT] ?: TirePressureUnit.PSI.id
+            ),
+            speedLimitKmh = prefs[Keys.SPEED_LIMIT_KMH] ?: 60,
+            screenDimensionMode = ScreenDimensionMode.fromId(
+                prefs[Keys.SCREEN_DIMENSION_MODE] ?: ScreenDimensionMode.AUTO.id
+            ),
+            autoUiScale = prefs[Keys.AUTO_UI_SCALE] ?: true,
+            manualUiScale = (prefs[Keys.MANUAL_UI_SCALE] ?: 1.0f).coerceIn(0.82f, 1.20f),
+            carSplitRatio = (prefs[Keys.CAR_SPLIT_RATIO] ?: 0.50f).coerceIn(0.36f, 0.64f),
+            screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 8).coerceIn(0, 28),
+            vehicleName = prefs[Keys.VEHICLE_NAME]?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
+            speedometerCustomScale = (prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.25f).coerceIn(0.75f, 1.65f),
+            hudBackgroundStyle = HudBackgroundStyle.fromId(
+                prefs[Keys.HUD_BG_STYLE] ?: HudBackgroundStyle.THEME_HARMONY.id
+            ),
+            hudBackgroundAlpha = (prefs[Keys.HUD_BG_ALPHA] ?: 0.28f).coerceIn(0.05f, 0.85f),
+            tabBackgroundAlpha = (prefs[Keys.TAB_BG_ALPHA] ?: 0.34f).coerceIn(0.05f, 0.88f),
+            compassCustomScale = (prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.18f).coerceIn(0.85f, 1.55f),
+            visibleDockTabs = visibleTabs,
+            showHomeVehicleHero = prefs[Keys.SHOW_HOME_VEHICLE_HERO] ?: true,
+            showHomeSpeedometer = prefs[Keys.SHOW_HOME_SPEEDOMETER] ?: true,
+            showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
+            showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
+            showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
+            showTileMaintenance = prefs[Keys.SHOW_TILE_MAINTENANCE] ?: true,
+            showTileNavigation = prefs[Keys.SHOW_TILE_NAVIGATION] ?: true,
+            showTopCompass = prefs[Keys.SHOW_TOP_COMPASS] ?: true,
+            showTopWeather = prefs[Keys.SHOW_TOP_WEATHER] ?: true,
+            showTopDimensions = prefs[Keys.SHOW_TOP_DIMENSIONS] ?: true,
+            showTopConnectivity = prefs[Keys.SHOW_TOP_CONNECTIVITY] ?: true,
+            showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true
         )
     }
 
     suspend fun setOdometerKm(value: Double) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.ODOMETER_KM] = value.coerceAtLeast(0.0)
-        }
+        context.cockpitDataStore.edit { it[Keys.ODOMETER_KM] = value.coerceAtLeast(0.0) }
     }
 
     suspend fun addDistanceKm(deltaKm: Double) {
@@ -81,50 +292,268 @@ class CockpitPreferencesRepository(private val context: Context) {
         context.cockpitDataStore.edit { prefs ->
             val currentOdo = prefs[Keys.ODOMETER_KM] ?: 42_500.0
             val currentTrip = prefs[Keys.TRIP_KM] ?: 148.4
+            val currentTripB = prefs[Keys.TRIP_B_KM] ?: 36.2
             prefs[Keys.ODOMETER_KM] = currentOdo + deltaKm
             prefs[Keys.TRIP_KM] = currentTrip + deltaKm
+            prefs[Keys.TRIP_B_KM] = currentTripB + deltaKm
         }
     }
 
     suspend fun resetTrip() {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.TRIP_KM] = 0.0
+        context.cockpitDataStore.edit { it[Keys.TRIP_KM] = 0.0 }
+    }
+
+    suspend fun resetTripB() {
+        context.cockpitDataStore.edit { it[Keys.TRIP_B_KM] = 0.0 }
+    }
+
+    suspend fun resetAllTripMeters() {
+        context.cockpitDataStore.edit {
+            it[Keys.TRIP_KM] = 0.0
+            it[Keys.TRIP_B_KM] = 0.0
         }
     }
 
-    suspend fun setAccentTheme(theme: CockpitAccentTheme) {
+    suspend fun resetAllMetersIncludingOdometer() {
+        context.cockpitDataStore.edit {
+            it[Keys.TRIP_KM] = 0.0
+            it[Keys.TRIP_B_KM] = 0.0
+            it[Keys.ODOMETER_KM] = 0.0
+        }
+    }
+
+    suspend fun setTripCustomScale(scale: Float) {
+        context.cockpitDataStore.edit { it[Keys.TRIP_CUSTOM_SCALE] = scale.coerceIn(0.75f, 1.55f) }
+    }
+
+    suspend fun setDockTabVisible(route: String, visible: Boolean) {
+        if (route !in DEFAULT_DOCK_TABS_ORDER) return
         context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.ACCENT_THEME] = theme.id
+            val current = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
+                if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+            } ?: DEFAULT_DOCK_TABS_ORDER
+            val updated = if (visible) {
+                if (route in current) current else current + route
+            } else {
+                current.filterNot { it == route }
+            }
+            prefs[Keys.VISIBLE_DOCK_TABS] = updated.joinToString(",")
+        }
+    }
+
+    suspend fun moveDockTab(route: String, delta: Int) {
+        context.cockpitDataStore.edit { prefs ->
+            val current = (prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
+                if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+            } ?: DEFAULT_DOCK_TABS_ORDER).toMutableList()
+            val idx = current.indexOf(route)
+            if (idx == -1) return@edit
+            val targetIdx = (idx + delta).coerceIn(0, current.lastIndex)
+            if (idx != targetIdx) {
+                val item = current.removeAt(idx)
+                current.add(targetIdx, item)
+                prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun setHomeWidgetVisible(widgetKey: String, visible: Boolean) {
+        context.cockpitDataStore.edit { prefs ->
+            when (widgetKey) {
+                "vehicle_hero" -> prefs[Keys.SHOW_HOME_VEHICLE_HERO] = visible
+                "speedometer" -> prefs[Keys.SHOW_HOME_SPEEDOMETER] = visible
+                "trip_meter" -> prefs[Keys.SHOW_HOME_TRIP_METER] = visible
+                "tile_engine_temp" -> prefs[Keys.SHOW_TILE_ENGINE_TEMP] = visible
+                "tile_tire_pressure" -> prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = visible
+                "tile_maintenance" -> prefs[Keys.SHOW_TILE_MAINTENANCE] = visible
+                "tile_navigation" -> prefs[Keys.SHOW_TILE_NAVIGATION] = visible
+            }
+        }
+    }
+
+    suspend fun setTopIconVisible(iconKey: String, visible: Boolean) {
+        context.cockpitDataStore.edit { prefs ->
+            when (iconKey) {
+                "compass" -> prefs[Keys.SHOW_TOP_COMPASS] = visible
+                "weather" -> prefs[Keys.SHOW_TOP_WEATHER] = visible
+                "dimensions" -> prefs[Keys.SHOW_TOP_DIMENSIONS] = visible
+                "connectivity" -> prefs[Keys.SHOW_TOP_CONNECTIVITY] = visible
+                "mini_map" -> prefs[Keys.SHOW_TOP_MINI_MAP] = visible
+            }
+        }
+    }
+
+    suspend fun resetLayoutToDefault() {
+        context.cockpitDataStore.edit { prefs ->
+            prefs[Keys.VISIBLE_DOCK_TABS] = DEFAULT_DOCK_TABS_ORDER.joinToString(",")
+            prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
+            prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
+            prefs[Keys.SHOW_HOME_TRIP_METER] = true
+            prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
+            prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = true
+            prefs[Keys.SHOW_TILE_MAINTENANCE] = true
+            prefs[Keys.SHOW_TILE_NAVIGATION] = true
+            prefs[Keys.SHOW_TOP_COMPASS] = true
+            prefs[Keys.SHOW_TOP_WEATHER] = true
+            prefs[Keys.SHOW_TOP_DIMENSIONS] = true
+            prefs[Keys.SHOW_TOP_CONNECTIVITY] = true
+            prefs[Keys.SHOW_TOP_MINI_MAP] = true
+        }
+    }
+
+    suspend fun setBackgroundScene(scene: CockpitBackgroundScene) {
+        context.cockpitDataStore.edit { it[Keys.BACKGROUND_SCENE] = scene.id }
+    }
+
+    suspend fun setAccentTheme(theme: CockpitAccentTheme) {
+        context.cockpitDataStore.edit { it[Keys.ACCENT_THEME] = theme.id }
+    }
+
+    suspend fun applyReadyThemePreset(preset: ReadyThemePreset) {
+        context.cockpitDataStore.edit { prefs ->
+            prefs[Keys.BACKGROUND_SCENE] = preset.scene.id
+            prefs[Keys.ACCENT_THEME] = preset.accent.id
+            if (preset.tabColors.size >= 5) {
+                prefs[Keys.TAB_COLOR_APPS] = preset.tabColors[0].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_NAV] = preset.tabColors[1].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_MEDIA] = preset.tabColors[2].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_MAINT] = preset.tabColors[0].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_VEHICLE] = preset.tabColors[3].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_CUSTOM] = preset.tabColors[4].toArgb().toLong()
+            }
+        }
+    }
+
+    suspend fun setTabColor(route: String, color: Color) {
+        val argb = color.toArgb().toLong()
+        context.cockpitDataStore.edit { prefs ->
+            when (route) {
+                "apps" -> prefs[Keys.TAB_COLOR_APPS] = argb
+                "navigation" -> prefs[Keys.TAB_COLOR_NAV] = argb
+                "media" -> prefs[Keys.TAB_COLOR_MEDIA] = argb
+                "maintenance" -> prefs[Keys.TAB_COLOR_MAINT] = argb
+                "vehicle" -> prefs[Keys.TAB_COLOR_VEHICLE] = argb
+                "customize" -> prefs[Keys.TAB_COLOR_CUSTOM] = argb
+            }
+        }
+    }
+
+    suspend fun setAllTabsColor(color: Color) {
+        val argb = color.toArgb().toLong()
+        context.cockpitDataStore.edit { prefs ->
+            prefs[Keys.TAB_COLOR_APPS] = argb
+            prefs[Keys.TAB_COLOR_NAV] = argb
+            prefs[Keys.TAB_COLOR_MEDIA] = argb
+            prefs[Keys.TAB_COLOR_MAINT] = argb
+            prefs[Keys.TAB_COLOR_VEHICLE] = argb
+            prefs[Keys.TAB_COLOR_CUSTOM] = argb
         }
     }
 
     suspend fun setSpeedometerStyle(style: SpeedometerStyle) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.SPEEDOMETER_STYLE] = style.id
+        context.cockpitDataStore.edit { it[Keys.SPEEDOMETER_STYLE] = style.id }
+    }
+
+    suspend fun setSpeedometerSize(size: SpeedometerSize) {
+        val mappedScale = when (size) {
+            SpeedometerSize.SMALL -> 0.90f
+            SpeedometerSize.MEDIUM -> 1.25f
+            SpeedometerSize.LARGE -> 1.55f
         }
+        context.cockpitDataStore.edit {
+            it[Keys.SPEEDOMETER_SIZE] = size.id
+            it[Keys.SPEEDOMETER_CUSTOM_SCALE] = mappedScale
+        }
+    }
+
+    suspend fun setSpeedometerCustomScale(scale: Float) {
+        val clamped = scale.coerceIn(0.75f, 1.65f)
+        val nearestSize = when {
+            clamped < 1.05f -> SpeedometerSize.SMALL
+            clamped > 1.38f -> SpeedometerSize.LARGE
+            else -> SpeedometerSize.MEDIUM
+        }
+        context.cockpitDataStore.edit {
+            it[Keys.SPEEDOMETER_CUSTOM_SCALE] = clamped
+            it[Keys.SPEEDOMETER_SIZE] = nearestSize.id
+        }
+    }
+
+    suspend fun setVehicleName(name: String) {
+        val cleaned = name.trim().ifEmpty { "هافال H9 بلاك إيديشن" }
+        context.cockpitDataStore.edit { it[Keys.VEHICLE_NAME] = cleaned }
+    }
+
+    suspend fun setHudBackgroundStyle(style: HudBackgroundStyle) {
+        context.cockpitDataStore.edit { it[Keys.HUD_BG_STYLE] = style.id }
+    }
+
+    suspend fun setHudBackgroundAlpha(alpha: Float) {
+        context.cockpitDataStore.edit { it[Keys.HUD_BG_ALPHA] = alpha.coerceIn(0.05f, 0.85f) }
+    }
+
+    suspend fun setTabBackgroundAlpha(alpha: Float) {
+        context.cockpitDataStore.edit { it[Keys.TAB_BG_ALPHA] = alpha.coerceIn(0.05f, 0.88f) }
+    }
+
+    suspend fun setAllTransparency(alpha: Float) {
+        val clamped = alpha.coerceIn(0.05f, 0.85f)
+        context.cockpitDataStore.edit {
+            it[Keys.HUD_BG_ALPHA] = clamped
+            it[Keys.TAB_BG_ALPHA] = clamped
+        }
+    }
+
+    suspend fun setCompassCustomScale(scale: Float) {
+        context.cockpitDataStore.edit { it[Keys.COMPASS_CUSTOM_SCALE] = scale.coerceIn(0.85f, 1.55f) }
     }
 
     suspend fun setEyeComfortLevel(level: Float) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.EYE_COMFORT_LEVEL] = level.coerceIn(0f, 0.5f)
-        }
+        context.cockpitDataStore.edit { it[Keys.EYE_COMFORT_LEVEL] = level.coerceIn(0f, 0.5f) }
     }
 
     suspend fun setSelectedCityId(cityId: String) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.SELECTED_CITY_ID] = cityId
-        }
+        context.cockpitDataStore.edit { it[Keys.SELECTED_CITY_ID] = cityId }
     }
 
     suspend fun setTirePressureUnit(unit: TirePressureUnit) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.TIRE_PRESSURE_UNIT] = unit.id
-        }
+        context.cockpitDataStore.edit { it[Keys.TIRE_PRESSURE_UNIT] = unit.id }
     }
 
     suspend fun setSpeedLimitKmh(limit: Int) {
-        context.cockpitDataStore.edit { prefs ->
-            prefs[Keys.SPEED_LIMIT_KMH] = limit.coerceIn(40, 200)
+        context.cockpitDataStore.edit { it[Keys.SPEED_LIMIT_KMH] = limit.coerceIn(40, 200) }
+    }
+
+    suspend fun setScreenDimensionMode(mode: ScreenDimensionMode) {
+        context.cockpitDataStore.edit { it[Keys.SCREEN_DIMENSION_MODE] = mode.id }
+    }
+
+    suspend fun setAutoUiScale(auto: Boolean) {
+        context.cockpitDataStore.edit { it[Keys.AUTO_UI_SCALE] = auto }
+    }
+
+    suspend fun setManualUiScale(scale: Float) {
+        context.cockpitDataStore.edit {
+            it[Keys.AUTO_UI_SCALE] = false
+            it[Keys.MANUAL_UI_SCALE] = scale.coerceIn(0.82f, 1.20f)
+        }
+    }
+
+    suspend fun setCarSplitRatio(ratio: Float) {
+        context.cockpitDataStore.edit { it[Keys.CAR_SPLIT_RATIO] = ratio.coerceIn(0.36f, 0.64f) }
+    }
+
+    suspend fun setScreenMarginDp(marginDp: Int) {
+        context.cockpitDataStore.edit { it[Keys.SCREEN_MARGIN_DP] = marginDp.coerceIn(0, 28) }
+    }
+
+    suspend fun resetScreenDimensionsToAuto() {
+        context.cockpitDataStore.edit {
+            it[Keys.SCREEN_DIMENSION_MODE] = ScreenDimensionMode.AUTO.id
+            it[Keys.AUTO_UI_SCALE] = true
+            it[Keys.MANUAL_UI_SCALE] = 1.0f
+            it[Keys.CAR_SPLIT_RATIO] = 0.50f
+            it[Keys.SCREEN_MARGIN_DP] = 8
         }
     }
 }

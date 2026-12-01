@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface MaintenanceDao {
-    @Query("SELECT * FROM maintenance_items ORDER BY sortOrder ASC")
+    @Query("SELECT * FROM maintenance_items ORDER BY sortOrder ASC, lastServiceDateMillis DESC")
     fun observeMaintenanceItems(): Flow<List<MaintenanceItemEntity>>
 
     @Query("SELECT * FROM maintenance_items")
@@ -19,6 +19,9 @@ interface MaintenanceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<MaintenanceItemEntity>)
+
+    @Query("DELETE FROM maintenance_items WHERE id = :id")
+    suspend fun deleteItemById(id: String)
 
     @Query("SELECT * FROM service_history ORDER BY serviceDateMillis DESC LIMIT 30")
     fun observeServiceHistory(): Flow<List<ServiceHistoryEntity>>

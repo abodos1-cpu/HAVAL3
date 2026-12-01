@@ -4,6 +4,8 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.apps.DeviceAppsLoader
+import com.example.data.apps.InstalledAppInfo
 import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
 import com.example.data.local.AppDatabase
@@ -12,15 +14,23 @@ import com.example.data.local.MaintenanceRepository
 import com.example.data.local.ServiceHistoryEntity
 import com.example.data.preferences.CockpitPreferencesRepository
 import com.example.data.preferences.CockpitSettings
+import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.ScreenDimensionMode
+import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
-import com.example.data.telemetry.DriveGear
+import com.example.data.telemetry.SystemConnectivityMonitor
+import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.VehicleTelemetryManager
 import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
+import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.CockpitAccentTheme
+import com.example.ui.theme.CockpitBackgroundScene
+import com.example.ui.theme.ReadyThemePreset
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -36,9 +46,10 @@ import java.util.Locale
 
 enum class CockpitDestination(val route: String, val labelAr: String) {
     COCKPIT("cockpit", "الرئيسية"),
-    APPS_MAINTENANCE("maintenance", "التطبيقات"),
+    APPS("apps", "التطبيقات"),
     NAVIGATION("navigation", "الخرائط"),
     MEDIA("media", "الموسيقى"),
+    MAINTENANCE("maintenance", "الصيانة"),
     VEHICLE("vehicle", "السيارة"),
     CUSTOMIZE("customize", "الإعدادات")
 }
@@ -69,11 +80,14 @@ data class ClockDateState(
 data class CockpitUiState(
     val settings: CockpitSettings = CockpitSettings(),
     val telemetry: VehicleTelemetryState = VehicleTelemetryState(),
+    val connectivity: SystemConnectivityState = SystemConnectivityState(),
     val music: MusicPlayerState = MusicPlayerState(),
     val weather: WeatherUiState = WeatherUiState.Loading,
     val clockDate: ClockDateState = ClockDateState(),
     val maintenanceCards: List<MaintenanceCardModel> = emptyList(),
     val serviceHistory: List<ServiceHistoryEntity> = emptyList(),
+    val deviceApps: List<InstalledAppInfo> = emptyList(),
+    val isDeviceAppsLoading: Boolean = true,
     val hasLocationPermission: Boolean = false
 )
 
@@ -83,6 +97,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val maintenanceRepo = MaintenanceRepository(db.maintenanceDao())
     private val weatherService = WeatherService()
     private val audioEngine = CarAudioEngine(application, viewModelScope)
+    private val connectivityMonitor = SystemConnectivityMonitor(application)
 
     private val telemetryManager = VehicleTelemetryManager(
         context = application,
@@ -95,27 +110,36 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val weatherFlow = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
     private val clockFlow = MutableStateFlow(buildClockDateState())
     private val locationPermissionFlow = MutableStateFlow(false)
+    private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
+    private val deviceAppsLoadingFlow = MutableStateFlow(true)
 
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
         telemetryManager.state,
+        connectivityMonitor.state,
         audioEngine.state,
         weatherFlow,
         clockFlow,
         maintenanceRepo.maintenanceItems,
         maintenanceRepo.serviceHistory,
-        locationPermissionFlow
+        locationPermissionFlow,
+        deviceAppsFlow,
+        deviceAppsLoadingFlow
     ) { values ->
         val settings = values[0] as CockpitSettings
         val telemetry = values[1] as VehicleTelemetryState
-        val music = values[2] as MusicPlayerState
-        val weather = values[3] as WeatherUiState
-        val clockDate = values[4] as ClockDateState
+        val connectivity = values[2] as SystemConnectivityState
+        val music = values[3] as MusicPlayerState
+        val weather = values[4] as WeatherUiState
+        val clockDate = values[5] as ClockDateState
         @Suppress("UNCHECKED_CAST")
-        val items = values[5] as List<MaintenanceItemEntity>
+        val items = values[6] as List<MaintenanceItemEntity>
         @Suppress("UNCHECKED_CAST")
-        val history = values[6] as List<ServiceHistoryEntity>
-        val hasPerm = values[7] as Boolean
+        val history = values[7] as List<ServiceHistoryEntity>
+        val hasPerm = values[8] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val apps = values[9] as List<InstalledAppInfo>
+        val appsLoading = values[10] as Boolean
 
         val cards = items.map { item ->
             val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
@@ -134,11 +158,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         CockpitUiState(
             settings = settings,
             telemetry = telemetry,
+            connectivity = connectivity,
             music = music,
             weather = weather,
             clockDate = clockDate,
             maintenanceCards = cards,
             serviceHistory = history,
+            deviceApps = apps,
+            isDeviceAppsLoading = appsLoading,
             hasLocationPermission = hasPerm
         )
     }.stateIn(
@@ -148,12 +175,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     )
 
     init {
-        viewModelScope.launch {
+        startClockTicker()
+        viewModelScope.launch(Dispatchers.IO) {
+            connectivityMonitor.startMonitoring()
+            telemetryManager.startCompassUpdates()
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
+            delay(180L)
+            refreshDeviceApps()
             refreshWeather()
         }
-        startClockTicker()
+    }
+
+    fun refreshDeviceApps() {
+        viewModelScope.launch {
+            deviceAppsLoadingFlow.value = true
+            deviceAppsFlow.value = DeviceAppsLoader.loadInstalledApps(getApplication())
+            deviceAppsLoadingFlow.value = false
+        }
     }
 
     private fun startClockTicker() {
@@ -211,7 +250,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // Telemetry & Drive Controls
-    fun selectGear(gear: DriveGear) = telemetryManager.selectGear(gear)
     fun toggleDemoSimulation() = telemetryManager.toggleDemoSimulation()
     fun toggleLowTirePressureDemo() = telemetryManager.toggleLowTirePressureDemo()
 
@@ -228,6 +266,42 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.resetTrip() }
     }
 
+    fun resetTripBMeter() {
+        viewModelScope.launch { prefsRepo.resetTripB() }
+    }
+
+    fun resetAllTripMeters() {
+        viewModelScope.launch { prefsRepo.resetAllTripMeters() }
+    }
+
+    fun resetAllMetersIncludingOdometer() {
+        viewModelScope.launch { prefsRepo.resetAllMetersIncludingOdometer() }
+    }
+
+    fun setTripCustomScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setTripCustomScale(scale) }
+    }
+
+    fun setDockTabVisible(route: String, visible: Boolean) {
+        viewModelScope.launch { prefsRepo.setDockTabVisible(route, visible) }
+    }
+
+    fun moveDockTab(route: String, delta: Int) {
+        viewModelScope.launch { prefsRepo.moveDockTab(route, delta) }
+    }
+
+    fun setHomeWidgetVisible(widgetKey: String, visible: Boolean) {
+        viewModelScope.launch { prefsRepo.setHomeWidgetVisible(widgetKey, visible) }
+    }
+
+    fun setTopIconVisible(iconKey: String, visible: Boolean) {
+        viewModelScope.launch { prefsRepo.setTopIconVisible(iconKey, visible) }
+    }
+
+    fun resetLayoutToDefault() {
+        viewModelScope.launch { prefsRepo.resetLayoutToDefault() }
+    }
+
     fun resetMaintenanceItem(item: MaintenanceItemEntity, notes: String) {
         viewModelScope.launch {
             val odo = prefsRepo.settingsFlow.first().odometerKm
@@ -241,9 +315,49 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun addCustomMaintenanceReminder(titleAr: String, subtitleAr: String, intervalKm: Int) {
+        viewModelScope.launch {
+            val odo = prefsRepo.settingsFlow.first().odometerKm
+            maintenanceRepo.addCustomReminder(titleAr, subtitleAr, intervalKm, odo)
+        }
+    }
+
+    fun updateCustomMaintenanceReminder(
+        item: MaintenanceItemEntity,
+        newTitleAr: String,
+        newSubtitleAr: String,
+        newIntervalKm: Int
+    ) {
+        viewModelScope.launch {
+            maintenanceRepo.updateCustomReminder(item, newTitleAr, newSubtitleAr, newIntervalKm)
+        }
+    }
+
+    fun deleteCustomMaintenanceReminder(id: String) {
+        viewModelScope.launch {
+            maintenanceRepo.deleteCustomReminder(id)
+        }
+    }
+
     // Customization
+    fun selectBackgroundScene(scene: CockpitBackgroundScene) {
+        viewModelScope.launch { prefsRepo.setBackgroundScene(scene) }
+    }
+
+    fun applyReadyThemePreset(preset: ReadyThemePreset) {
+        viewModelScope.launch { prefsRepo.applyReadyThemePreset(preset) }
+    }
+
     fun selectAccentTheme(theme: CockpitAccentTheme) {
         viewModelScope.launch { prefsRepo.setAccentTheme(theme) }
+    }
+
+    fun setTabColor(route: String, color: Color) {
+        viewModelScope.launch { prefsRepo.setTabColor(route, color) }
+    }
+
+    fun setAllTabsColor(color: Color) {
+        viewModelScope.launch { prefsRepo.setAllTabsColor(color) }
     }
 
     fun selectSpeedometerStyle(style: SpeedometerStyle) {
@@ -257,6 +371,38 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val next = styles[(styles.indexOf(current) + 1) % styles.size]
             prefsRepo.setSpeedometerStyle(next)
         }
+    }
+
+    fun selectSpeedometerSize(size: SpeedometerSize) {
+        viewModelScope.launch { prefsRepo.setSpeedometerSize(size) }
+    }
+
+    fun setSpeedometerCustomScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setSpeedometerCustomScale(scale) }
+    }
+
+    fun setVehicleName(name: String) {
+        viewModelScope.launch { prefsRepo.setVehicleName(name) }
+    }
+
+    fun setHudBackgroundStyle(style: HudBackgroundStyle) {
+        viewModelScope.launch { prefsRepo.setHudBackgroundStyle(style) }
+    }
+
+    fun setHudBackgroundAlpha(alpha: Float) {
+        viewModelScope.launch { prefsRepo.setHudBackgroundAlpha(alpha) }
+    }
+
+    fun setTabBackgroundAlpha(alpha: Float) {
+        viewModelScope.launch { prefsRepo.setTabBackgroundAlpha(alpha) }
+    }
+
+    fun setAllTransparency(alpha: Float) {
+        viewModelScope.launch { prefsRepo.setAllTransparency(alpha) }
+    }
+
+    fun setCompassCustomScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setCompassCustomScale(scale) }
     }
 
     fun setEyeComfortLevel(level: Float) {
@@ -280,6 +426,30 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setScreenDimensionMode(mode: ScreenDimensionMode) {
+        viewModelScope.launch { prefsRepo.setScreenDimensionMode(mode) }
+    }
+
+    fun setAutoUiScale(auto: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoUiScale(auto) }
+    }
+
+    fun setManualUiScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setManualUiScale(scale) }
+    }
+
+    fun setCarSplitRatio(ratio: Float) {
+        viewModelScope.launch { prefsRepo.setCarSplitRatio(ratio) }
+    }
+
+    fun setScreenMarginDp(marginDp: Int) {
+        viewModelScope.launch { prefsRepo.setScreenMarginDp(marginDp) }
+    }
+
+    fun resetScreenDimensionsToAuto() {
+        viewModelScope.launch { prefsRepo.resetScreenDimensionsToAuto() }
+    }
+
     // Music Player
     fun togglePlayPause() = audioEngine.togglePlayPause()
     fun nextTrack() = audioEngine.nextTrack()
@@ -295,5 +465,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
         audioEngine.release()
         telemetryManager.release()
+        connectivityMonitor.release()
     }
 }

@@ -1,6 +1,9 @@
 package com.example
 
 import com.example.data.local.MaintenanceItemEntity
+import com.example.data.preferences.SpeedometerSize
+import com.example.data.telemetry.compassDirectionAr
+import com.example.data.telemetry.formatCoordinatesCompact
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import org.junit.Assert.assertEquals
@@ -45,5 +48,24 @@ class ExampleUnitTest {
         val resetDriven = (currentOdometer - resetItem.lastServiceKm).coerceAtLeast(0.0)
         val resetConsumed = ((resetDriven / resetItem.intervalKm.toDouble()) * 100.0).toInt()
         assertEquals(0, resetConsumed)
+    }
+
+    @Test
+    fun compassDirectionAndSpeedometerSizeResolveCorrectly() {
+        assertEquals("شمال", compassDirectionAr(0f))
+        assertEquals("شمال", compassDirectionAr(355f))
+        assertEquals("شمال شرق", compassDirectionAr(45f))
+        assertEquals("شرق", compassDirectionAr(90f))
+        assertEquals("جنوب", compassDirectionAr(180f))
+        assertEquals("غرب", compassDirectionAr(270f))
+
+        assertEquals(SpeedometerSize.SMALL, SpeedometerSize.fromId("small"))
+        assertEquals(SpeedometerSize.MEDIUM, SpeedometerSize.fromId("medium"))
+        assertEquals(SpeedometerSize.LARGE, SpeedometerSize.fromId("large"))
+        assertEquals(SpeedometerSize.MEDIUM, SpeedometerSize.fromId("unknown"))
+
+        assertEquals("بانتظار GPS", formatCoordinatesCompact(null, null))
+        assertEquals("24.7136°N, 46.6753°E", formatCoordinatesCompact(24.7136, 46.6753))
+        assertEquals("33.8688°S, 151.2093°W", formatCoordinatesCompact(-33.8688, -151.2093))
     }
 }

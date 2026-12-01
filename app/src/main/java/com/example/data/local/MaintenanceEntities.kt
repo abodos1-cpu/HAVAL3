@@ -11,7 +11,8 @@ data class MaintenanceItemEntity(
     val intervalKm: Int,
     val lastServiceKm: Double,
     val lastServiceDateMillis: Long,
-    val sortOrder: Int
+    val sortOrder: Int,
+    val isCustom: Boolean = false
 )
 
 @Entity(tableName = "service_history")

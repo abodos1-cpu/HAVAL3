@@ -1,0 +1,184 @@
+package com.example.data.telemetry
+
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class SystemConnectivityState(
+    val isInternetConnected: Boolean = false,
+    val isNetworkConnected: Boolean = false,
+    val isBluetoothConnected: Boolean = false
+)
+
+class SystemConnectivityMonitor(private val context: Context) {
+    private val _state = MutableStateFlow(SystemConnectivityState())
+    val state: StateFlow<SystemConnectivityState> = _state.asStateFlow()
+
+    private val connectivityManager =
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val bluetoothManager =
+        context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = refreshNetworkState()
+        override fun onLost(network: Network) = refreshNetworkState()
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+            refreshNetworkState()
+        }
+    }
+
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshBluetoothState()
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshBluetoothState()
+        }
+    }
+
+    private val bluetoothReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            refreshBluetoothState()
+        }
+    }
+
+    @Volatile
+    private var started = false
+
+    fun startMonitoring() {
+        if (started) return
+        started = true
+        refreshNetworkState()
+        refreshBluetoothState()
+
+        try {
+            connectivityManager?.registerDefaultNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+
+        try {
+            audioManager?.registerAudioDeviceCallback(audioDeviceCallback, mainHandler)
+        } catch (_: Exception) {
+        }
+
+        try {
+            val filter = IntentFilter().apply {
+                addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
+                addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+                addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(bluetoothReceiver, filter)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun refreshAll() {
+        refreshNetworkState()
+        refreshBluetoothState()
+    }
+
+    private fun refreshNetworkState() {
+        val cm = connectivityManager
+        if (cm == null) {
+            _state.update { it.copy(isInternetConnected = false, isNetworkConnected = false) }
+            return
+        }
+
+        val activeNetwork = cm.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+
+        val hasNetworkTransport = caps != null && (
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            )
+
+        val hasInternet = caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+        _state.update {
+            it.copy(
+                isNetworkConnected = hasNetworkTransport,
+                isInternetConnected = hasInternet || (hasNetworkTransport && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+            )
+        }
+    }
+
+    private fun refreshBluetoothState() {
+        val hasAudioBtDevice = try {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any { dev ->
+                dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    dev.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (dev.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                            dev.type == AudioDeviceInfo.TYPE_BLE_SPEAKER))
+            } == true
+        } catch (_: Exception) {
+            false
+        }
+
+        val hasPanBtNetwork = try {
+            val caps = connectivityManager?.activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+            caps?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) == true
+        } catch (_: Exception) {
+            false
+        }
+
+        val isBtAdapterEnabled = try {
+            bluetoothManager?.adapter?.isEnabled == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+
+        _state.update {
+            it.copy(isBluetoothConnected = hasAudioBtDevice || hasPanBtNetwork || isBtAdapterEnabled)
+        }
+    }
+
+    fun release() {
+        try {
+            connectivityManager?.unregisterNetworkCallback(networkCallback)
+        } catch (_: Exception) {
+        }
+        try {
+            audioManager?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        } catch (_: Exception) {
+        }
+        try {
+            context.unregisterReceiver(bluetoothReceiver)
+        } catch (_: Exception) {
+        }
+    }
+}

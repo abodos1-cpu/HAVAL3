@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 @Database(
     entities = [MaintenanceItemEntity::class, ServiceHistoryEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -24,7 +24,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "haval_h9_cockpit.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }
@@ -46,7 +49,8 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
                 intervalKm = 10_000,
                 lastServiceKm = (currentOdometerKm - 6_400.0).coerceAtLeast(0.0),
                 lastServiceDateMillis = now - 74L * dayMs,
-                sortOrder = 1
+                sortOrder = 1,
+                isCustom = false
             ),
             MaintenanceItemEntity(
                 id = "gearbox_oil",
@@ -55,7 +59,8 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
                 intervalKm = 60_000,
                 lastServiceKm = (currentOdometerKm - 24_000.0).coerceAtLeast(0.0),
                 lastServiceDateMillis = now - 210L * dayMs,
-                sortOrder = 2
+                sortOrder = 2,
+                isCustom = false
             ),
             MaintenanceItemEntity(
                 id = "fuel_filter",
@@ -64,7 +69,8 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
                 intervalKm = 40_000,
                 lastServiceKm = (currentOdometerKm - 33_200.0).coerceAtLeast(0.0),
                 lastServiceDateMillis = now - 310L * dayMs,
-                sortOrder = 3
+                sortOrder = 3,
+                isCustom = false
             )
         )
         dao.upsertAll(defaults)
@@ -94,6 +100,46 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
     }
 
     suspend fun updateInterval(item: MaintenanceItemEntity, newIntervalKm: Int) {
-        dao.upsertItem(item.copy(intervalKm = newIntervalKm.coerceIn(1000, 150_000)))
+        dao.upsertItem(item.copy(intervalKm = newIntervalKm.coerceIn(500, 200_000)))
+    }
+
+    suspend fun addCustomReminder(
+        titleAr: String,
+        subtitleAr: String,
+        intervalKm: Int,
+        currentOdometerKm: Double
+    ) {
+        val existingCount = dao.getAllItemsOnce().size
+        val now = System.currentTimeMillis()
+        val entity = MaintenanceItemEntity(
+            id = "custom_$now",
+            titleAr = titleAr.trim(),
+            subtitleAr = subtitleAr.trim().ifEmpty { "تذكير صيانة مخصص" },
+            intervalKm = intervalKm.coerceIn(500, 200_000),
+            lastServiceKm = currentOdometerKm,
+            lastServiceDateMillis = now,
+            sortOrder = 10 + existingCount,
+            isCustom = true
+        )
+        dao.upsertItem(entity)
+    }
+
+    suspend fun updateCustomReminder(
+        item: MaintenanceItemEntity,
+        newTitleAr: String,
+        newSubtitleAr: String,
+        newIntervalKm: Int
+    ) {
+        dao.upsertItem(
+            item.copy(
+                titleAr = newTitleAr.trim().ifEmpty { item.titleAr },
+                subtitleAr = newSubtitleAr.trim().ifEmpty { "تذكير صيانة مخصص" },
+                intervalKm = newIntervalKm.coerceIn(500, 200_000)
+            )
+        )
+    }
+
+    suspend fun deleteCustomReminder(id: String) {
+        dao.deleteItemById(id)
     }
 }

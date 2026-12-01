@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.preferences.SpeedometerSize
+import com.example.data.preferences.SpeedometerStyle
 import com.example.ui.CockpitUiState
 import com.example.ui.components.SpeedometerCard
 import com.example.ui.components.ThermalGaugesCard
@@ -17,7 +19,8 @@ import com.example.ui.components.TpmsCard
 fun VehicleTelemetryScreen(
     state: CockpitUiState,
     isWide: Boolean,
-    onCycleSpeedometerStyle: () -> Unit,
+    onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
+    onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onToggleTireTest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -34,9 +37,11 @@ fun VehicleTelemetryScreen(
                 speedLimitKmh = state.settings.speedLimitKmh,
                 odometerKm = state.settings.odometerKm,
                 tripKm = state.settings.tripKm,
-                gear = state.telemetry.gear,
+                compassBearingDeg = state.telemetry.compassBearingDeg,
                 style = state.settings.speedometerStyle,
-                onCycleStyle = onCycleSpeedometerStyle,
+                size = state.settings.speedometerSize,
+                onSelectStyle = onSelectSpeedometerStyle,
+                onSelectSize = onSelectSpeedometerSize,
                 modifier = Modifier.weight(1f)
             )
             Column(
@@ -69,9 +74,11 @@ fun VehicleTelemetryScreen(
                 speedLimitKmh = state.settings.speedLimitKmh,
                 odometerKm = state.settings.odometerKm,
                 tripKm = state.settings.tripKm,
-                gear = state.telemetry.gear,
+                compassBearingDeg = state.telemetry.compassBearingDeg,
                 style = state.settings.speedometerStyle,
-                onCycleStyle = onCycleSpeedometerStyle
+                size = state.settings.speedometerSize,
+                onSelectStyle = onSelectSpeedometerStyle,
+                onSelectSize = onSelectSpeedometerSize
             )
             ThermalGaugesCard(
                 engineTempC = state.telemetry.engineTempC,
