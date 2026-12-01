@@ -34,14 +34,12 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -112,28 +110,19 @@ fun TopStatusBar(
     clockDate: ClockDateState,
     weather: WeatherUiState,
     connectivity: SystemConnectivityState,
-    compassBearingDeg: Float,
-    hasLiveCompassSensor: Boolean,
-    compassScale: Float,
     hudBackgroundStyle: HudBackgroundStyle,
     hudBackgroundAlpha: Float,
     isMiniMapOpen: Boolean,
     hasGpsLock: Boolean,
-    latitude: Double?,
-    longitude: Double?,
     selectedCityId: String,
     isCompact: Boolean,
     canNavigateBack: Boolean,
-    isEditLayoutMode: Boolean = false,
-    showTopCompass: Boolean = true,
     showTopWeather: Boolean = true,
     showTopDimensions: Boolean = true,
     showTopConnectivity: Boolean = true,
     showTopMiniMap: Boolean = true,
     onBackToHome: () -> Unit,
     onOpenScreenDimensions: () -> Unit,
-    onOpenLayoutEditor: () -> Unit,
-    onCompassScaleChange: (Float) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onToggleMiniMap: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
@@ -166,8 +155,8 @@ fun TopStatusBar(
     ) {
         if (isCompact) {
             Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(
@@ -182,17 +171,8 @@ fun TopStatusBar(
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Text(
-                                text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = TextPrimary,
-                                modifier = Modifier.testTag("top_clock_block")
-                            )
                             if (showTopWeather) {
                                 ProfessionalWeatherPill(
                                     weather = weather,
@@ -200,16 +180,26 @@ fun TopStatusBar(
                                     onClick = { showCityPicker = true }
                                 )
                             }
+                            Text(
+                                text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = TextPrimary,
+                                modifier = Modifier.testTag("top_clock_block")
+                            )
                         }
                     }
                 }
-                if (showTopConnectivity || showTopMiniMap) {
+                if (showTopConnectivity || showTopMiniMap || showTopDimensions) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LiveConnectivityStatusCluster(
@@ -224,57 +214,25 @@ fun TopStatusBar(
                                 onRequestLocationPermission = onRequestLocationPermission,
                                 onToggleMiniMap = onToggleMiniMap
                             )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (showTopCompass) {
-                        LiveCompassIndicator(
-                            bearingDeg = compassBearingDeg,
-                            hasLiveSensor = hasLiveCompassSensor,
-                            hasGpsLock = hasGpsLock,
-                            latitude = latitude,
-                            longitude = longitude,
-                            compassScale = compassScale,
-                            surfaceColor = glassColor,
-                            accentColor = accent.primary,
-                            onScaleChange = onCompassScaleChange,
-                            onRequestLocationPermission = onRequestLocationPermission,
-                            modifier = Modifier.weight(1f)
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LayoutCustomizeButton(
-                            accentColor = accent.primary,
-                            surfaceColor = glassColor,
-                            isActive = isEditLayoutMode,
-                            onClick = onOpenLayoutEditor
-                        )
-                        if (showTopDimensions) {
-                            ScreenDimensionsButton(
-                                accentColor = accent.primary,
-                                surfaceColor = glassColor,
-                                onClick = onOpenScreenDimensions
-                            )
+                            if (showTopDimensions) {
+                                ScreenDimensionsButton(
+                                    accentColor = accent.primary,
+                                    surfaceColor = glassColor,
+                                    onClick = onOpenScreenDimensions
+                                )
+                            }
                         }
                     }
                 }
             }
         } else {
-            // Wide Car Head Unit Header: < HAVAL on left, Resizable GPS Compass+Coords + Layout/Dimensions center, Single Weather + Clock + Live Connectivity + Mini Map popup on right
+            // Wide Car Head Unit Header: < HAVAL on left, Dimensions + Weather + GPS/Net/BT/MiniMap shifted leftward, Clock on trailing edge
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     HavalLogoHeader(
@@ -283,24 +241,15 @@ fun TopStatusBar(
                         onClick = onBackToHome
                     )
 
+                    Spacer(modifier = Modifier.width(6.dp))
+
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start)
                     ) {
-                        if (showTopCompass) {
-                            LiveCompassIndicator(
-                                bearingDeg = compassBearingDeg,
-                                hasLiveSensor = hasLiveCompassSensor,
-                                hasGpsLock = hasGpsLock,
-                                latitude = latitude,
-                                longitude = longitude,
-                                compassScale = compassScale,
-                                surfaceColor = glassColor,
-                                accentColor = accent.primary,
-                                onScaleChange = onCompassScaleChange,
-                                onRequestLocationPermission = onRequestLocationPermission
-                            )
-                        }
                         if (showTopDimensions) {
                             ScreenDimensionsButton(
                                 accentColor = accent.primary,
@@ -308,18 +257,6 @@ fun TopStatusBar(
                                 onClick = onOpenScreenDimensions
                             )
                         }
-                        LayoutCustomizeButton(
-                            accentColor = accent.primary,
-                            surfaceColor = glassColor,
-                            isActive = isEditLayoutMode,
-                            onClick = onOpenLayoutEditor
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
                         if (showTopWeather) {
                             ProfessionalWeatherPill(
                                 weather = weather,
@@ -333,13 +270,29 @@ fun TopStatusBar(
                             hasGpsLock = hasGpsLock,
                             isMiniMapOpen = isMiniMapOpen,
                             surfaceColor = glassColor,
-                            compact = false,
+                            compact = true,
                             showConnectivity = showTopConnectivity,
                             showMiniMap = showTopMiniMap,
                             onRequestLocationPermission = onRequestLocationPermission,
                             onToggleMiniMap = onToggleMiniMap
                         )
                     }
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Text(
+                        text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .testTag("top_clock_block")
+                    )
                 }
             }
         }
@@ -378,12 +331,12 @@ fun LiveCompassIndicator(
 ) {
     val normalizedTarget = ((bearingDeg % 360f) + 360f) % 360f
     var continuousAngle by remember { mutableFloatStateOf(normalizedTarget) }
-    var pinchScale by remember(compassScale) { mutableFloatStateOf(compassScale.coerceIn(0.85f, 1.55f)) }
+    var pinchScale by remember(compassScale) { mutableFloatStateOf(compassScale.coerceIn(0.78f, 1.45f)) }
     var showCompassSizeDialog by remember { mutableStateOf(false) }
 
-    val activeScale = pinchScale.coerceIn(0.85f, 1.55f)
+    val activeScale = pinchScale.coerceIn(0.78f, 1.45f)
     val dialSize by animateDpAsState(
-        targetValue = (38f * activeScale).dp,
+        targetValue = (30f * activeScale).dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "compass_dial_size"
     )
@@ -407,8 +360,9 @@ fun LiveCompassIndicator(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
-                .heightIn(min = (48f * activeScale.coerceAtLeast(1f)).dp)
-                .clip(RoundedCornerShape(15.dp))
+                .heightIn(min = 48.dp)
+                .widthIn(min = 160.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var zoomed = false
@@ -418,7 +372,7 @@ fun LiveCompassIndicator(
                                 val zoom = event.calculateZoom()
                                 if (abs(zoom - 1f) > 0.005f) {
                                     zoomed = true
-                                    pinchScale = (pinchScale * zoom).coerceIn(0.85f, 1.55f)
+                                    pinchScale = (pinchScale * zoom).coerceIn(0.78f, 1.45f)
                                     event.changes.forEach { it.consume() }
                                 }
                             }
@@ -430,19 +384,19 @@ fun LiveCompassIndicator(
                 }
                 .clickable { showCompassSizeDialog = true }
                 .testTag("live_compass_indicator"),
-            color = surfaceColor,
-            shape = RoundedCornerShape(15.dp),
+            color = surfaceColor.copy(alpha = (surfaceColor.alpha + 0.16f).coerceAtMost(0.86f)),
+            shape = RoundedCornerShape(14.dp),
             border = BorderStroke(
                 1.dp,
                 if (hasGpsLock) StatusOptimal.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.45f)
             )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = (10f * activeScale).dp, vertical = 5.dp),
+                modifier = Modifier.padding(horizontal = (8f * activeScale.coerceIn(0.85f, 1.25f)).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(9.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                // Rotating Compass Dial (enlarged & resizable)
+                // Compact Rotating Compass Dial integrated above vehicle hero
                 Canvas(modifier = Modifier.size(dialSize)) {
                     val radius = size.minDimension / 2f
                     drawCircle(
@@ -519,7 +473,8 @@ fun LiveCompassIndicator(
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontFamily = ChakraPetchFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp
+                                fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp,
+                                fontFeatureSettings = "tnum"
                             ),
                             color = accentColor
                         )
@@ -544,7 +499,8 @@ fun LiveCompassIndicator(
                             text = coordsText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = ChakraPetchFontFamily,
-                                fontSize = (10f * activeScale.coerceIn(0.9f, 1.25f)).sp
+                                fontSize = (10f * activeScale.coerceIn(0.9f, 1.25f)).sp,
+                                fontFeatureSettings = "tnum"
                             ),
                             color = if (latitude != null) TextPrimary else TextSecondary,
                             maxLines = 1,
@@ -584,7 +540,7 @@ fun LiveCompassIndicator(
                                 pinchScale = it
                                 onScaleChange(it)
                             },
-                            valueRange = 0.85f..1.55f,
+                            valueRange = 0.78f..1.45f,
                             colors = SliderDefaults.colors(
                                 thumbColor = accentColor,
                                 activeTrackColor = accentColor,
@@ -596,9 +552,9 @@ fun LiveCompassIndicator(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             listOf(
-                                "صغير" to 0.90f,
-                                "متوسط" to 1.18f,
-                                "كبير" to 1.48f
+                                "مصغرة" to 0.85f,
+                                "متوسطة" to 1.00f,
+                                "كبيرة" to 1.32f
                             ).forEach { (label, preset) ->
                                 val selected = abs(activeScale - preset) < 0.08f
                                 Surface(
@@ -661,25 +617,25 @@ private fun HavalLogoHeader(
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag("haval_header_logo"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             contentDescription = "العودة للشاشة الرئيسية",
             tint = if (canNavigateBack) accentColor else TextSecondary,
-            modifier = Modifier.size(26.dp)
+            modifier = Modifier.size(22.dp)
         )
         Text(
             text = "HAVAL",
             style = TextStyle(
                 fontFamily = ChakraPetchFontFamily,
-                fontSize = 23.sp,
+                fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
                 fontStyle = FontStyle.Italic,
-                letterSpacing = 4.sp,
+                letterSpacing = 2.5.sp,
                 brush = Brush.verticalGradient(
                     colors = listOf(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0))
                 )
@@ -715,7 +671,7 @@ private fun LiveConnectivityStatusCluster(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.testTag("top_connectivity_cluster")
     ) {
         if (!compact) {
@@ -723,11 +679,12 @@ private fun LiveConnectivityStatusCluster(
                 text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontFamily = ChakraPetchFontFamily,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum"
                 ),
                 color = TextPrimary,
                 modifier = Modifier
-                    .padding(end = 4.dp)
+                    .padding(end = 2.dp)
                     .testTag("top_clock_block")
             )
         }
@@ -751,16 +708,6 @@ private fun LiveConnectivityStatusCluster(
                 contentDescription = if (connectivity.isInternetConnected) "الإنترنت متصل" else "الإنترنت مقطوع",
                 testTag = "status_internet_chip",
                 onClick = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) }
-            )
-
-            ConnectivityStatusChip(
-                icon = Icons.Rounded.SignalCellularAlt,
-                label = "شبكة",
-                isConnected = connectivity.isNetworkConnected,
-                surfaceColor = surfaceColor,
-                contentDescription = if (connectivity.isNetworkConnected) "الشبكة متصلة" else "الشبكة مقطوعة",
-                testTag = "status_network_chip",
-                onClick = { openAndroidSettings(Settings.ACTION_WIRELESS_SETTINGS) }
             )
 
             ConnectivityStatusChip(
@@ -798,16 +745,16 @@ private fun ConnectivityStatusChip(
     Surface(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .widthIn(min = 38.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .widthIn(min = 34.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
         color = surfaceColor,
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -815,12 +762,12 @@ private fun ConnectivityStatusChip(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = statusColor,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = statusColor,
@@ -840,12 +787,12 @@ private fun MiniGoogleMapShortcut(
     val statusColor = if (isConnected) StatusOptimal else StatusCritical
     Surface(
         modifier = Modifier
-            .size(width = 52.dp, height = 48.dp)
-            .clip(RoundedCornerShape(11.dp))
+            .size(width = 46.dp, height = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
         color = Color(0x990A1624),
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(10.dp),
         border = BorderStroke(if (isSelected) 2.dp else 1.5.dp, if (isSelected) accent.primary else statusColor.copy(alpha = 0.85f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -923,18 +870,19 @@ fun ProfessionalWeatherPill(
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .widthIn(max = 122.dp)
+            .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onClick)
             .testTag("weather_pill"),
         color = surfaceColor,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(11.dp),
         border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 when (weather) {
                     is WeatherUiState.Loading -> {
@@ -942,19 +890,20 @@ fun ProfessionalWeatherPill(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "جاري تحديث الطقس",
                             tint = accent.primary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "تحديث الطقس...",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary
+                            text = "الطقس...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1
                         )
                     }
 
                     is WeatherUiState.Ready -> {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(22.dp)
                                 .clip(CircleShape)
                                 .background(accent.primarySoft),
                             contentAlignment = Alignment.Center
@@ -963,33 +912,34 @@ fun ProfessionalWeatherPill(
                                 imageVector = weatherIcon(weather.weatherCode, weather.isDay),
                                 contentDescription = weather.conditionAr,
                                 tint = weatherIconTint(weather.weatherCode, weather.isDay, accent.primary),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                         Column {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Text(
-                                    text = "${weather.temperatureC}°C",
-                                    style = MaterialTheme.typography.titleMedium.copy(
+                                    text = "${weather.temperatureC}°",
+                                    style = MaterialTheme.typography.labelLarge.copy(
                                         fontFamily = ChakraPetchFontFamily,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
                                     ),
                                     color = TextPrimary
                                 )
                                 Text(
                                     text = weather.cityNameAr,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
                                     color = accent.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Text(
-                                text = "${weather.conditionAr} • رياح ${weather.windKmh} كم/س",
-                                style = MaterialTheme.typography.labelSmall,
+                                text = weather.conditionAr,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
                                 color = TextSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1002,54 +952,16 @@ fun ProfessionalWeatherPill(
                             imageVector = Icons.Rounded.Cloud,
                             contentDescription = "حالة الطقس",
                             tint = TextSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "${weather.cityNameAr} • ${weather.messageAr}",
+                            text = weather.cityNameAr,
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            maxLines = 1
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LayoutCustomizeButton(
-    accentColor: Color,
-    surfaceColor: Color,
-    isActive: Boolean,
-    onClick: () -> Unit
-) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(
-            modifier = Modifier
-                .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onClick)
-                .testTag("edit_layout_button"),
-            color = if (isActive) accentColor else surfaceColor,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = if (isActive) 0.9f else 0.45f))
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.DashboardCustomize,
-                    contentDescription = "تعديل التبويبات والأيقونات",
-                    tint = if (isActive) ObsidianBlack else accentColor,
-                    modifier = Modifier.size(17.dp)
-                )
-                Text(
-                    text = "الواجهة",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (isActive) ObsidianBlack else TextPrimary
-                )
             }
         }
     }
@@ -1065,28 +977,29 @@ private fun ScreenDimensionsButton(
         Surface(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onClick)
                 .testTag("screen_dimensions_button"),
             color = surfaceColor,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.AspectRatio,
                     contentDescription = "تعديل أبعاد الشاشة",
                     tint = accentColor,
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Text(
                     text = "الأبعاد",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary,
+                    maxLines = 1
                 )
             }
         }

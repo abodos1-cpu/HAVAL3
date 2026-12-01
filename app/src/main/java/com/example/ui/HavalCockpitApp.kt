@@ -10,10 +10,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -220,20 +222,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 clockDate = state.clockDate,
                                 weather = state.weather,
                                 connectivity = state.connectivity,
-                                compassBearingDeg = state.telemetry.compassBearingDeg,
-                                hasLiveCompassSensor = state.telemetry.hasLiveCompassSensor,
-                                compassScale = state.settings.compassCustomScale,
                                 hudBackgroundStyle = state.settings.hudBackgroundStyle,
                                 hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
                                 isMiniMapOpen = showMiniMapOverlay,
                                 hasGpsLock = state.telemetry.hasGpsLock,
-                                latitude = state.telemetry.latitude,
-                                longitude = state.telemetry.longitude,
                                 selectedCityId = state.settings.selectedCityId,
                                 isCompact = !isWideScreen,
                                 canNavigateBack = currentDestination != CockpitDestination.COCKPIT,
-                                isEditLayoutMode = isEditLayoutMode,
-                                showTopCompass = state.settings.showTopCompass,
                                 showTopWeather = state.settings.showTopWeather,
                                 showTopDimensions = state.settings.showTopDimensions,
                                 showTopConnectivity = state.settings.showTopConnectivity,
@@ -243,8 +238,6 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     currentDestination = CockpitDestination.COCKPIT
                                 },
                                 onOpenScreenDimensions = { showScreenDimensionsDialog = true },
-                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
-                                onCompassScaleChange = viewModel::setCompassCustomScale,
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onToggleMiniMap = { showMiniMapOverlay = !showMiniMapOverlay },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
@@ -259,74 +252,45 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             ) {
                                 AnimatedContent(
                                     targetState = currentDestination,
+                                    transitionSpec = {
+                                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                    },
                                     label = "cockpit_stage"
                                 ) { dest ->
                                     when (dest) {
                                         CockpitDestination.COCKPIT -> {
-                                            if (isWideScreen) {
-                                                HomeCockpitStage(
-                                                    state = state,
-                                                    isWide = true,
-                                                    carSplitRatio = state.settings.carSplitRatio,
-                                                    isShortScreen = isShortScreen,
-                                                    isEditLayoutMode = isEditLayoutMode,
-                                                    onExitEditLayoutMode = { isEditLayoutMode = false },
-                                                    onOpenLayoutEditor = { showLayoutEditorDialog = true },
-                                                    onToggleHomeWidget = viewModel::setHomeWidgetVisible,
-                                                    onCycleSpeedometerStyle = viewModel::cycleSpeedometerStyle,
-                                                    onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
-                                                    onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                    onSetSpeedometerScale = viewModel::setSpeedometerCustomScale,
-                                                    onSetTripScale = viewModel::setTripCustomScale,
-                                                    onResetTripA = viewModel::resetTripMeter,
-                                                    onResetTripB = viewModel::resetTripBMeter,
-                                                    onResetAllTrips = viewModel::resetAllTripMeters,
-                                                    onResetAllIncludingOdometer = viewModel::resetAllMetersIncludingOdometer,
-                                                    onSelectHudBackgroundStyle = viewModel::setHudBackgroundStyle,
-                                                    onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
-                                                    onUpdateVehicleName = viewModel::setVehicleName,
-                                                    onCycleStreetSpeedLimit = viewModel::cycleStreetSpeedLimit,
-                                                    onNavigate = {
-                                                        isEditLayoutMode = false
-                                                        currentDestination = it
-                                                    },
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            } else {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .verticalScroll(rememberScrollState())
-                                                ) {
-                                                    HomeCockpitStage(
-                                                        state = state,
-                                                        isWide = false,
-                                                        carSplitRatio = state.settings.carSplitRatio,
-                                                        isShortScreen = isShortScreen,
-                                                        isEditLayoutMode = isEditLayoutMode,
-                                                        onExitEditLayoutMode = { isEditLayoutMode = false },
-                                                        onOpenLayoutEditor = { showLayoutEditorDialog = true },
-                                                        onToggleHomeWidget = viewModel::setHomeWidgetVisible,
-                                                        onCycleSpeedometerStyle = viewModel::cycleSpeedometerStyle,
-                                                        onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
-                                                        onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                        onSetSpeedometerScale = viewModel::setSpeedometerCustomScale,
-                                                        onSetTripScale = viewModel::setTripCustomScale,
-                                                        onResetTripA = viewModel::resetTripMeter,
-                                                        onResetTripB = viewModel::resetTripBMeter,
-                                                        onResetAllTrips = viewModel::resetAllTripMeters,
-                                                        onResetAllIncludingOdometer = viewModel::resetAllMetersIncludingOdometer,
-                                                        onSelectHudBackgroundStyle = viewModel::setHudBackgroundStyle,
-                                                        onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
-                                                        onUpdateVehicleName = viewModel::setVehicleName,
-                                                        onCycleStreetSpeedLimit = viewModel::cycleStreetSpeedLimit,
-                                                        onNavigate = {
-                                                            isEditLayoutMode = false
-                                                            currentDestination = it
-                                                        }
-                                                    )
-                                                }
-                                            }
+                                            HomeCockpitStage(
+                                                state = state,
+                                                isWide = isWideScreen,
+                                                carSplitRatio = state.settings.carSplitRatio,
+                                                isShortScreen = isShortScreen,
+                                                isEditLayoutMode = isEditLayoutMode,
+                                                onExitEditLayoutMode = { isEditLayoutMode = false },
+                                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
+                                                onToggleHomeWidget = viewModel::setHomeWidgetVisible,
+                                                onCycleSpeedometerStyle = viewModel::cycleSpeedometerStyle,
+                                                onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
+                                                onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
+                                                onSetSpeedometerScale = viewModel::setSpeedometerCustomScale,
+                                                onSetTripScale = viewModel::setTripCustomScale,
+                                                onResetTripA = viewModel::resetTripMeter,
+                                                onResetTripB = viewModel::resetTripBMeter,
+                                                onResetAllTrips = viewModel::resetAllTripMeters,
+                                                onResetAllIncludingOdometer = viewModel::resetAllMetersIncludingOdometer,
+                                                onSelectHudBackgroundStyle = viewModel::setHudBackgroundStyle,
+                                                onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
+                                                onCompassScaleChange = viewModel::setCompassCustomScale,
+                                                onRequestLocationPermission = requestLocationPermissions,
+                                                onUpdateVehicleName = viewModel::setVehicleName,
+                                                onCycleStreetSpeedLimit = viewModel::cycleStreetSpeedLimit,
+                                                onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
+                                                onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
+                                                onNavigate = {
+                                                    isEditLayoutMode = false
+                                                    currentDestination = it
+                                                },
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
 
                                         CockpitDestination.APPS -> {
@@ -463,7 +427,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onResetScreenDimensionsAuto = viewModel::resetScreenDimensionsToAuto,
                                                     onEyeComfortChange = viewModel::setEyeComfortLevel,
                                                     onPressureUnitChange = viewModel::setTirePressureUnit,
-                                                    onSpeedLimitChange = viewModel::setSpeedLimitKmh
+                                                    onSpeedLimitChange = viewModel::setSpeedLimitKmh,
+                                                    onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
+                                                    onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled
                                                 )
                                             }
                                         }
@@ -475,6 +441,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 currentDestination = currentDestination,
                                 state = state,
                                 isShortScreen = isShortScreen,
+                                isEditLayoutMode = isEditLayoutMode,
                                 onSelect = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false

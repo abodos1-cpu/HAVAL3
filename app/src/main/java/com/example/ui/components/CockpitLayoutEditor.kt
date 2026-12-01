@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -183,6 +185,8 @@ fun CockpitLayoutEditorContent(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val context = LocalContext.current
+    val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(context)
     var activeSection by remember { mutableStateOf(LayoutEditorSection.DOCK_TABS) }
 
     Column(
@@ -262,6 +266,57 @@ fun CockpitLayoutEditorContent(
 
         when (activeSection) {
             LayoutEditorSection.QUICK_NAV -> {
+                Text(
+                    text = if (isDefaultLauncher) "الحالة: التطبيق يعمل الآن كشاشة رئيسية بديلة" else "الشاشة الرئيسية للنظام (Launcher):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isDefaultLauncher) accent.primary else TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { LauncherUtils.openHomeLauncherSettings(context) }
+                            .testTag("layout_set_home_launcher_button"),
+                        color = accent.primarySoft,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Home, contentDescription = "تعيين كشاشة رئيسية", tint = accent.primary, modifier = Modifier.size(18.dp))
+                            Text("تعيين / تبديل الرئيسية", style = MaterialTheme.typography.labelMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { LauncherUtils.returnToStockHomeLauncher(context) }
+                            .testTag("layout_return_stock_home_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, CockpitOutline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "العودة للشاشة الأصلية", tint = accent.primary, modifier = Modifier.size(18.dp))
+                            Text("العودة للشاشة الأصلية", style = MaterialTheme.typography.labelMedium, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
                 Text("انتقال سريع وسلس إلى أي شاشة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val quickDestinations = listOf(
                     Triple(CockpitDestination.COCKPIT, "الشاشة الرئيسية", Icons.Rounded.Home),
@@ -406,8 +461,7 @@ fun CockpitLayoutEditorContent(
                     Triple("trip_meter", "عداد الرحلات (Trip A / B / ODO)" to Icons.Rounded.Route, settings.showHomeTripMeter),
                     Triple("tile_engine_temp", "أيقونة حرارة المحرك والقير" to Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),
                     Triple("tile_tire_pressure", "أيقونة ضغط الإطارات" to Icons.Rounded.TireRepair, settings.showTileTirePressure),
-                    Triple("tile_maintenance", "أيقونة تذكير الصيانة" to Icons.Rounded.Build, settings.showTileMaintenance),
-                    Triple("tile_navigation", "أيقونة خريطة الملاحة" to Icons.Rounded.Map, settings.showTileNavigation)
+                    Triple("tile_maintenance", "أيقونة تذكير الصيانة" to Icons.Rounded.Build, settings.showTileMaintenance)
                 )
                 homeItems.forEach { (key, titleIcon, enabled) ->
                     LayoutToggleRow(
@@ -422,12 +476,12 @@ fun CockpitLayoutEditorContent(
             }
 
             LayoutEditorSection.TOP_ICONS -> {
-                Text("إضافة أو إزالة أيقونات الشريط العلوي:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("إضافة أو إزالة أيقونات الشريط العلوي والبوصلة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val topItems = listOf(
-                    Triple("compass", "البوصلة المباشرة والإحداثيات" to Icons.Rounded.Explore, settings.showTopCompass),
+                    Triple("compass", "البوصلة والإحداثيات فوق السيارة" to Icons.Rounded.Explore, settings.showTopCompass),
                     Triple("weather", "أيقونة الطقس ودرجة الحرارة" to Icons.Rounded.WbSunny, settings.showTopWeather),
                     Triple("dimensions", "زر أبعاد الشاشة" to Icons.Rounded.AspectRatio, settings.showTopDimensions),
-                    Triple("connectivity", "GPS والإنترنت والشبكة والبلوتوث" to Icons.Rounded.GpsFixed, settings.showTopConnectivity),
+                    Triple("connectivity", "GPS والإنترنت والبلوتوث" to Icons.Rounded.GpsFixed, settings.showTopConnectivity),
                     Triple("mini_map", "أيقونة الخريطة المصغرة العائمة" to Icons.Rounded.Navigation, settings.showTopMiniMap)
                 )
                 topItems.forEach { (key, titleIcon, enabled) ->

@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -112,6 +114,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val locationPermissionFlow = MutableStateFlow(false)
     private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
+    private var toneGenerator: ToneGenerator? = null
+    private var lastHandledStreetEventId: Long = 0L
+    private var lastOverspeedBeepMillis: Long = 0L
+    private var wasOverSpeedLimit: Boolean = false
 
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
@@ -170,12 +176,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
+        started = SharingStarted.Eagerly,
         initialValue = CockpitUiState()
     )
 
     init {
         startClockTicker()
+        observeSpeedAndStreetAlerts()
         viewModelScope.launch(Dispatchers.IO) {
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
@@ -184,6 +191,50 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             delay(180L)
             refreshDeviceApps()
             refreshWeather()
+        }
+    }
+
+    private fun observeSpeedAndStreetAlerts() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(prefsRepo.settingsFlow, telemetryManager.state) { settings, telemetry ->
+                settings to telemetry
+            }.collect { (settings, telemetry) ->
+                val soundEnabled = settings.speedAlertSoundEnabled
+                val effectiveLimit = if (settings.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null) {
+                    telemetry.gpsRoadSpeedLimitKmh
+                } else {
+                    settings.speedLimitKmh
+                }
+
+                // Audible chime when entering a newly detected street
+                if (telemetry.streetEntryEventId > lastHandledStreetEventId) {
+                    lastHandledStreetEventId = telemetry.streetEntryEventId
+                    if (soundEnabled && telemetry.showStreetEntryAlert && telemetry.currentStreetName != null) {
+                        playToneSafe(ToneGenerator.TONE_PROP_BEEP2, 160)
+                    }
+                }
+
+                // Audible warning alert when exceeding speed limit (on threshold crossing + throttled repeat every 5s)
+                val isOver = telemetry.speedKmh > effectiveLimit && telemetry.speedKmh > 0
+                val now = System.currentTimeMillis()
+                if (isOver) {
+                    if ((!wasOverSpeedLimit || now - lastOverspeedBeepMillis >= 5000L) && soundEnabled) {
+                        lastOverspeedBeepMillis = now
+                        playToneSafe(ToneGenerator.TONE_PROP_ACK, 220)
+                    }
+                }
+                wasOverSpeedLimit = isOver
+            }
+        }
+    }
+
+    private fun playToneSafe(toneType: Int, durationMs: Int) {
+        try {
+            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75).also {
+                toneGenerator = it
+            }
+            tg.startTone(toneType, durationMs)
+        } catch (_: Exception) {
         }
     }
 
@@ -417,6 +468,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setSpeedLimitKmh(limit) }
     }
 
+    fun setGpsAutoSpeedLimit(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setGpsAutoSpeedLimit(enabled) }
+    }
+
+    fun setSpeedAlertSoundEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSpeedAlertSoundEnabled(enabled) }
+    }
+
     fun cycleStreetSpeedLimit() {
         viewModelScope.launch {
             val presets = listOf(40, 60, 80, 100, 120)
@@ -466,5 +525,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         audioEngine.release()
         telemetryManager.release()
         connectivityMonitor.release()
+        try {
+            toneGenerator?.release()
+            toneGenerator = null
+        } catch (_: Exception) {
+        }
     }
 }

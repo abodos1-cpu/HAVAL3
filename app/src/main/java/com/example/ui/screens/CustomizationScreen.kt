@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness4
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -53,6 +56,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +71,7 @@ import com.example.data.preferences.TirePressureUnit
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.CockpitDestination
 import com.example.ui.components.CockpitLayoutEditorContent
+import com.example.ui.components.LauncherUtils
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsControlsBody
 import com.example.ui.components.ScreenMetricsInfo
@@ -156,12 +161,24 @@ fun CustomizationScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(160.dp)
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                accent.primary.copy(alpha = 0.22f),
+                                ObsidianBlack
+                            ),
+                            radius = 520f
+                        )
+                    )
             ) {
                 AsyncImage(
                     model = R.drawable.img_user_haval_h9,
                     contentDescription = settings.vehicleName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth()
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.CenterEnd,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 )
                 Box(
                     modifier = Modifier
@@ -169,8 +186,8 @@ fun CustomizationScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    ObsidianBlack.copy(alpha = 0.90f),
-                                    ObsidianBlack.copy(alpha = 0.35f)
+                                    ObsidianBlack.copy(alpha = 0.88f),
+                                    ObsidianBlack.copy(alpha = 0.20f)
                                 )
                             )
                         )
@@ -266,7 +283,95 @@ fun CustomizationScreen(
             )
         }
 
-        // 0. Screen Dimensions & Automatic All-Screen Adaptation
+        // 0. Android Car Home Launcher Mode & Instant Revert
+        val launcherContext = LocalContext.current
+        val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(launcherContext)
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.52f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("home_launcher_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Home, contentDescription = null, tint = accent.primary)
+                    Text("التشغيل كشاشة رئيسية بديلة للسيارة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+                Text(
+                    text = if (isDefaultLauncher) {
+                        "الحالة الحالية: هذا التطبيق معيّن الآن كالشاشة الرئيسية الافتراضية. يمكنك العودة للشاشة الأصلية في أي وقت."
+                    } else {
+                        "يمكنك تعيين التطبيق كواجهة رئيسية عند الضغط على زر الهوم في شاشة السيارة، والعودة للشاشة الأصلية بضغطة زر."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isDefaultLauncher) accent.primary else TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { LauncherUtils.openHomeLauncherSettings(launcherContext) }
+                            .testTag("set_default_launcher_button"),
+                        color = accent.primary,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Home, contentDescription = "تعيين كشاشة رئيسية", tint = ObsidianBlack, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isDefaultLauncher) "تغيير الشاشة الافتراضية" else "تعيين كشاشة رئيسية",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = ObsidianBlack
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { LauncherUtils.returnToStockHomeLauncher(launcherContext) }
+                            .testTag("return_stock_launcher_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ExitToApp, contentDescription = "العودة للشاشة الأصلية", tint = accent.primary, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "العودة للشاشة الأصلية",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 0.2 Screen Dimensions & Automatic All-Screen Adaptation
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -846,9 +951,9 @@ fun CustomizationScreen(
                     )
                 }
                 Slider(
-                    value = settings.compassCustomScale.coerceIn(0.85f, 1.55f),
+                    value = settings.compassCustomScale.coerceIn(0.78f, 1.45f),
                     onValueChange = onCompassScaleChange,
-                    valueRange = 0.85f..1.55f,
+                    valueRange = 0.78f..1.45f,
                     colors = SliderDefaults.colors(
                         thumbColor = accent.primary,
                         activeTrackColor = accent.primary,

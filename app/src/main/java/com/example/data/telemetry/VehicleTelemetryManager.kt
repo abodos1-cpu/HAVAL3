@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,12 @@ data class VehicleTelemetryState(
     val frontRightTire: TireInfo = TireInfo("FR", "أمامي يمين", 35, 34),
     val rearLeftTire: TireInfo = TireInfo("RL", "خلفي يسار", 34, 32),
     val rearRightTire: TireInfo = TireInfo("RR", "خلفي يمين", 34, 32),
-    val spareTirePsi: Int = 36
+    val spareTirePsi: Int = 36,
+    val currentStreetName: String? = null,
+    val gpsRoadSpeedLimitKmh: Int? = null,
+    val roadSpeedSourceAr: String = "يدوي",
+    val showStreetEntryAlert: Boolean = false,
+    val streetEntryEventId: Long = 0L
 )
 
 fun compassDirectionAr(degrees: Float): String {
@@ -100,6 +106,12 @@ class VehicleTelemetryManager(
     private var lastLocation: Location? = null
     private var lastGpsMoveMillis: Long = 0L
     private var demoJob: Job? = null
+    private val roadSpeedService = RoadSpeedService(context)
+    private var lastRoadLookupLat: Double? = null
+    private var lastRoadLookupLon: Double? = null
+    private var lastRoadLookupMillis: Long = 0L
+    private var roadLookupJob: Job? = null
+    private var streetAlertHideJob: Job? = null
 
     private val gravity = FloatArray(3)
     private val geomagnetic = FloatArray(3)
@@ -241,6 +253,53 @@ class VehicleTelemetryManager(
                 )
             }
         }
+        maybeRefreshRoadSpeedInfo(location.latitude, location.longitude)
+    }
+
+    private fun maybeRefreshRoadSpeedInfo(lat: Double, lon: Double) {
+        val now = System.currentTimeMillis()
+        val prevLat = lastRoadLookupLat
+        val prevLon = lastRoadLookupLon
+        val distMeters = if (prevLat != null && prevLon != null) {
+            val res = FloatArray(1)
+            Location.distanceBetween(prevLat, prevLon, lat, lon, res)
+            res[0]
+        } else {
+            Float.MAX_VALUE
+        }
+        val elapsed = now - lastRoadLookupMillis
+        if (prevLat != null && distMeters < 35f && elapsed < 12_000L) return
+
+        lastRoadLookupLat = lat
+        lastRoadLookupLon = lon
+        lastRoadLookupMillis = now
+
+        roadLookupJob?.cancel()
+        roadLookupJob = scope.launch(Dispatchers.IO) {
+            val info = roadSpeedService.lookupRoadInfo(lat, lon) ?: return@launch
+            val newStreet = info.streetName?.trim()?.takeIf { it.isNotEmpty() }
+            val newLimit = info.speedLimitKmh
+            val oldStreet = _state.value.currentStreetName?.trim()
+            val enteredNewStreet = newStreet != null && !newStreet.equals(oldStreet, ignoreCase = true)
+
+            _state.update { current ->
+                current.copy(
+                    currentStreetName = newStreet ?: current.currentStreetName,
+                    gpsRoadSpeedLimitKmh = newLimit ?: current.gpsRoadSpeedLimitKmh,
+                    roadSpeedSourceAr = info.sourceLabelAr,
+                    showStreetEntryAlert = if (enteredNewStreet) true else current.showStreetEntryAlert,
+                    streetEntryEventId = if (enteredNewStreet) current.streetEntryEventId + 1L else current.streetEntryEventId
+                )
+            }
+
+            if (enteredNewStreet) {
+                streetAlertHideJob?.cancel()
+                streetAlertHideJob = scope.launch {
+                    delay(6500L)
+                    _state.update { it.copy(showStreetEntryAlert = false) }
+                }
+            }
+        }
     }
 
     private val locationListener = object : LocationListener {
@@ -375,6 +434,11 @@ class VehicleTelemetryManager(
                         longitude = if (current.hasGpsLock) current.longitude else simLon
                     )
                 }
+                val activeLat = _state.value.latitude ?: simLat
+                val activeLon = _state.value.longitude ?: simLon
+                if (tick == 0 || tick % 10 == 0) {
+                    maybeRefreshRoadSpeedInfo(activeLat, activeLon)
+                }
                 if (tick % 2 == 0 && speed > 0) {
                     onDistanceTraveledKm(speed / 3600.0)
                 }
@@ -402,6 +466,8 @@ class VehicleTelemetryManager(
 
     fun release() {
         demoJob?.cancel()
+        roadLookupJob?.cancel()
+        streetAlertHideJob?.cancel()
         try {
             sensorManager?.unregisterListener(compassSensorListener)
         } catch (_: Exception) {

@@ -3,6 +3,7 @@ package com.example.data.preferences
 import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -15,8 +16,11 @@ import androidx.compose.ui.graphics.lerp
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePreset
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 private val Context.cockpitDataStore by preferencesDataStore(name = "haval_h9_prefs")
 
@@ -143,7 +147,7 @@ data class CockpitSettings(
     val hudBackgroundStyle: HudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
     val hudBackgroundAlpha: Float = 0.28f,
     val tabBackgroundAlpha: Float = 0.34f,
-    val compassCustomScale: Float = 1.18f,
+    val compassCustomScale: Float = 1.0f,
     val visibleDockTabs: List<String> = DEFAULT_DOCK_TABS_ORDER,
     val showHomeVehicleHero: Boolean = true,
     val showHomeSpeedometer: Boolean = true,
@@ -151,15 +155,22 @@ data class CockpitSettings(
     val showTileEngineTemp: Boolean = true,
     val showTileTirePressure: Boolean = true,
     val showTileMaintenance: Boolean = true,
-    val showTileNavigation: Boolean = true,
+    val showTileNavigation: Boolean = false,
     val showTopCompass: Boolean = true,
     val showTopWeather: Boolean = true,
     val showTopDimensions: Boolean = true,
     val showTopConnectivity: Boolean = true,
-    val showTopMiniMap: Boolean = true
+    val showTopMiniMap: Boolean = true,
+    val gpsAutoSpeedLimit: Boolean = true,
+    val speedAlertSoundEnabled: Boolean = true
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
+    private suspend inline fun updatePrefs(crossinline block: (MutablePreferences) -> Unit) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            context.cockpitDataStore.edit { prefs -> block(prefs) }
+        }
+    }
     private object Keys {
         val ODOMETER_KM = doublePreferencesKey("odometer_km")
         val TRIP_KM = doublePreferencesKey("trip_km")
@@ -203,6 +214,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_TOP_DIMENSIONS = booleanPreferencesKey("show_top_dimensions")
         val SHOW_TOP_CONNECTIVITY = booleanPreferencesKey("show_top_connectivity")
         val SHOW_TOP_MINI_MAP = booleanPreferencesKey("show_top_mini_map")
+        val GPS_AUTO_SPEED_LIMIT = booleanPreferencesKey("gps_auto_speed_limit")
+        val SPEED_ALERT_SOUND_ENABLED = booleanPreferencesKey("speed_alert_sound_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -266,7 +279,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             ),
             hudBackgroundAlpha = (prefs[Keys.HUD_BG_ALPHA] ?: 0.28f).coerceIn(0.05f, 0.85f),
             tabBackgroundAlpha = (prefs[Keys.TAB_BG_ALPHA] ?: 0.34f).coerceIn(0.05f, 0.88f),
-            compassCustomScale = (prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.18f).coerceIn(0.85f, 1.55f),
+            compassCustomScale = (prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.78f, 1.45f),
             visibleDockTabs = visibleTabs,
             showHomeVehicleHero = prefs[Keys.SHOW_HOME_VEHICLE_HERO] ?: true,
             showHomeSpeedometer = prefs[Keys.SHOW_HOME_SPEEDOMETER] ?: true,
@@ -274,22 +287,24 @@ class CockpitPreferencesRepository(private val context: Context) {
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
             showTileMaintenance = prefs[Keys.SHOW_TILE_MAINTENANCE] ?: true,
-            showTileNavigation = prefs[Keys.SHOW_TILE_NAVIGATION] ?: true,
+            showTileNavigation = prefs[Keys.SHOW_TILE_NAVIGATION] ?: false,
             showTopCompass = prefs[Keys.SHOW_TOP_COMPASS] ?: true,
             showTopWeather = prefs[Keys.SHOW_TOP_WEATHER] ?: true,
             showTopDimensions = prefs[Keys.SHOW_TOP_DIMENSIONS] ?: true,
             showTopConnectivity = prefs[Keys.SHOW_TOP_CONNECTIVITY] ?: true,
-            showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true
+            showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true,
+            gpsAutoSpeedLimit = prefs[Keys.GPS_AUTO_SPEED_LIMIT] ?: true,
+            speedAlertSoundEnabled = prefs[Keys.SPEED_ALERT_SOUND_ENABLED] ?: true
         )
     }
 
     suspend fun setOdometerKm(value: Double) {
-        context.cockpitDataStore.edit { it[Keys.ODOMETER_KM] = value.coerceAtLeast(0.0) }
+        updatePrefs { it[Keys.ODOMETER_KM] = value.coerceAtLeast(0.0) }
     }
 
     suspend fun addDistanceKm(deltaKm: Double) {
         if (deltaKm <= 0.0) return
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             val currentOdo = prefs[Keys.ODOMETER_KM] ?: 42_500.0
             val currentTrip = prefs[Keys.TRIP_KM] ?: 148.4
             val currentTripB = prefs[Keys.TRIP_B_KM] ?: 36.2
@@ -300,22 +315,22 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetTrip() {
-        context.cockpitDataStore.edit { it[Keys.TRIP_KM] = 0.0 }
+        updatePrefs { it[Keys.TRIP_KM] = 0.0 }
     }
 
     suspend fun resetTripB() {
-        context.cockpitDataStore.edit { it[Keys.TRIP_B_KM] = 0.0 }
+        updatePrefs { it[Keys.TRIP_B_KM] = 0.0 }
     }
 
     suspend fun resetAllTripMeters() {
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.TRIP_KM] = 0.0
             it[Keys.TRIP_B_KM] = 0.0
         }
     }
 
     suspend fun resetAllMetersIncludingOdometer() {
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.TRIP_KM] = 0.0
             it[Keys.TRIP_B_KM] = 0.0
             it[Keys.ODOMETER_KM] = 0.0
@@ -323,12 +338,12 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setTripCustomScale(scale: Float) {
-        context.cockpitDataStore.edit { it[Keys.TRIP_CUSTOM_SCALE] = scale.coerceIn(0.75f, 1.55f) }
+        updatePrefs { it[Keys.TRIP_CUSTOM_SCALE] = scale.coerceIn(0.75f, 1.55f) }
     }
 
     suspend fun setDockTabVisible(route: String, visible: Boolean) {
         if (route !in DEFAULT_DOCK_TABS_ORDER) return
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             val current = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
                 if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
             } ?: DEFAULT_DOCK_TABS_ORDER
@@ -342,12 +357,12 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun moveDockTab(route: String, delta: Int) {
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             val current = (prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
                 if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
             } ?: DEFAULT_DOCK_TABS_ORDER).toMutableList()
             val idx = current.indexOf(route)
-            if (idx == -1) return@edit
+            if (idx == -1) return@updatePrefs
             val targetIdx = (idx + delta).coerceIn(0, current.lastIndex)
             if (idx != targetIdx) {
                 val item = current.removeAt(idx)
@@ -358,7 +373,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setHomeWidgetVisible(widgetKey: String, visible: Boolean) {
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             when (widgetKey) {
                 "vehicle_hero" -> prefs[Keys.SHOW_HOME_VEHICLE_HERO] = visible
                 "speedometer" -> prefs[Keys.SHOW_HOME_SPEEDOMETER] = visible
@@ -372,7 +387,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setTopIconVisible(iconKey: String, visible: Boolean) {
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             when (iconKey) {
                 "compass" -> prefs[Keys.SHOW_TOP_COMPASS] = visible
                 "weather" -> prefs[Keys.SHOW_TOP_WEATHER] = visible
@@ -384,7 +399,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetLayoutToDefault() {
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             prefs[Keys.VISIBLE_DOCK_TABS] = DEFAULT_DOCK_TABS_ORDER.joinToString(",")
             prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
@@ -392,7 +407,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
             prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = true
             prefs[Keys.SHOW_TILE_MAINTENANCE] = true
-            prefs[Keys.SHOW_TILE_NAVIGATION] = true
+            prefs[Keys.SHOW_TILE_NAVIGATION] = false
             prefs[Keys.SHOW_TOP_COMPASS] = true
             prefs[Keys.SHOW_TOP_WEATHER] = true
             prefs[Keys.SHOW_TOP_DIMENSIONS] = true
@@ -402,15 +417,15 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setBackgroundScene(scene: CockpitBackgroundScene) {
-        context.cockpitDataStore.edit { it[Keys.BACKGROUND_SCENE] = scene.id }
+        updatePrefs { it[Keys.BACKGROUND_SCENE] = scene.id }
     }
 
     suspend fun setAccentTheme(theme: CockpitAccentTheme) {
-        context.cockpitDataStore.edit { it[Keys.ACCENT_THEME] = theme.id }
+        updatePrefs { it[Keys.ACCENT_THEME] = theme.id }
     }
 
     suspend fun applyReadyThemePreset(preset: ReadyThemePreset) {
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             prefs[Keys.BACKGROUND_SCENE] = preset.scene.id
             prefs[Keys.ACCENT_THEME] = preset.accent.id
             if (preset.tabColors.size >= 5) {
@@ -426,7 +441,7 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setTabColor(route: String, color: Color) {
         val argb = color.toArgb().toLong()
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             when (route) {
                 "apps" -> prefs[Keys.TAB_COLOR_APPS] = argb
                 "navigation" -> prefs[Keys.TAB_COLOR_NAV] = argb
@@ -440,7 +455,7 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setAllTabsColor(color: Color) {
         val argb = color.toArgb().toLong()
-        context.cockpitDataStore.edit { prefs ->
+        updatePrefs { prefs ->
             prefs[Keys.TAB_COLOR_APPS] = argb
             prefs[Keys.TAB_COLOR_NAV] = argb
             prefs[Keys.TAB_COLOR_MEDIA] = argb
@@ -451,7 +466,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSpeedometerStyle(style: SpeedometerStyle) {
-        context.cockpitDataStore.edit { it[Keys.SPEEDOMETER_STYLE] = style.id }
+        updatePrefs { it[Keys.SPEEDOMETER_STYLE] = style.id }
     }
 
     suspend fun setSpeedometerSize(size: SpeedometerSize) {
@@ -460,7 +475,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             SpeedometerSize.MEDIUM -> 1.25f
             SpeedometerSize.LARGE -> 1.55f
         }
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.SPEEDOMETER_SIZE] = size.id
             it[Keys.SPEEDOMETER_CUSTOM_SCALE] = mappedScale
         }
@@ -473,7 +488,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             clamped > 1.38f -> SpeedometerSize.LARGE
             else -> SpeedometerSize.MEDIUM
         }
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.SPEEDOMETER_CUSTOM_SCALE] = clamped
             it[Keys.SPEEDOMETER_SIZE] = nearestSize.id
         }
@@ -481,74 +496,82 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setVehicleName(name: String) {
         val cleaned = name.trim().ifEmpty { "هافال H9 بلاك إيديشن" }
-        context.cockpitDataStore.edit { it[Keys.VEHICLE_NAME] = cleaned }
+        updatePrefs { it[Keys.VEHICLE_NAME] = cleaned }
     }
 
     suspend fun setHudBackgroundStyle(style: HudBackgroundStyle) {
-        context.cockpitDataStore.edit { it[Keys.HUD_BG_STYLE] = style.id }
+        updatePrefs { it[Keys.HUD_BG_STYLE] = style.id }
     }
 
     suspend fun setHudBackgroundAlpha(alpha: Float) {
-        context.cockpitDataStore.edit { it[Keys.HUD_BG_ALPHA] = alpha.coerceIn(0.05f, 0.85f) }
+        updatePrefs { it[Keys.HUD_BG_ALPHA] = alpha.coerceIn(0.05f, 0.85f) }
     }
 
     suspend fun setTabBackgroundAlpha(alpha: Float) {
-        context.cockpitDataStore.edit { it[Keys.TAB_BG_ALPHA] = alpha.coerceIn(0.05f, 0.88f) }
+        updatePrefs { it[Keys.TAB_BG_ALPHA] = alpha.coerceIn(0.05f, 0.88f) }
     }
 
     suspend fun setAllTransparency(alpha: Float) {
         val clamped = alpha.coerceIn(0.05f, 0.85f)
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.HUD_BG_ALPHA] = clamped
             it[Keys.TAB_BG_ALPHA] = clamped
         }
     }
 
     suspend fun setCompassCustomScale(scale: Float) {
-        context.cockpitDataStore.edit { it[Keys.COMPASS_CUSTOM_SCALE] = scale.coerceIn(0.85f, 1.55f) }
+        updatePrefs { it[Keys.COMPASS_CUSTOM_SCALE] = scale.coerceIn(0.78f, 1.45f) }
     }
 
     suspend fun setEyeComfortLevel(level: Float) {
-        context.cockpitDataStore.edit { it[Keys.EYE_COMFORT_LEVEL] = level.coerceIn(0f, 0.5f) }
+        updatePrefs { it[Keys.EYE_COMFORT_LEVEL] = level.coerceIn(0f, 0.5f) }
     }
 
     suspend fun setSelectedCityId(cityId: String) {
-        context.cockpitDataStore.edit { it[Keys.SELECTED_CITY_ID] = cityId }
+        updatePrefs { it[Keys.SELECTED_CITY_ID] = cityId }
     }
 
     suspend fun setTirePressureUnit(unit: TirePressureUnit) {
-        context.cockpitDataStore.edit { it[Keys.TIRE_PRESSURE_UNIT] = unit.id }
+        updatePrefs { it[Keys.TIRE_PRESSURE_UNIT] = unit.id }
     }
 
     suspend fun setSpeedLimitKmh(limit: Int) {
-        context.cockpitDataStore.edit { it[Keys.SPEED_LIMIT_KMH] = limit.coerceIn(40, 200) }
+        updatePrefs { it[Keys.SPEED_LIMIT_KMH] = limit.coerceIn(40, 200) }
+    }
+
+    suspend fun setGpsAutoSpeedLimit(enabled: Boolean) {
+        updatePrefs { it[Keys.GPS_AUTO_SPEED_LIMIT] = enabled }
+    }
+
+    suspend fun setSpeedAlertSoundEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.SPEED_ALERT_SOUND_ENABLED] = enabled }
     }
 
     suspend fun setScreenDimensionMode(mode: ScreenDimensionMode) {
-        context.cockpitDataStore.edit { it[Keys.SCREEN_DIMENSION_MODE] = mode.id }
+        updatePrefs { it[Keys.SCREEN_DIMENSION_MODE] = mode.id }
     }
 
     suspend fun setAutoUiScale(auto: Boolean) {
-        context.cockpitDataStore.edit { it[Keys.AUTO_UI_SCALE] = auto }
+        updatePrefs { it[Keys.AUTO_UI_SCALE] = auto }
     }
 
     suspend fun setManualUiScale(scale: Float) {
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.AUTO_UI_SCALE] = false
             it[Keys.MANUAL_UI_SCALE] = scale.coerceIn(0.82f, 1.20f)
         }
     }
 
     suspend fun setCarSplitRatio(ratio: Float) {
-        context.cockpitDataStore.edit { it[Keys.CAR_SPLIT_RATIO] = ratio.coerceIn(0.36f, 0.64f) }
+        updatePrefs { it[Keys.CAR_SPLIT_RATIO] = ratio.coerceIn(0.36f, 0.64f) }
     }
 
     suspend fun setScreenMarginDp(marginDp: Int) {
-        context.cockpitDataStore.edit { it[Keys.SCREEN_MARGIN_DP] = marginDp.coerceIn(0, 28) }
+        updatePrefs { it[Keys.SCREEN_MARGIN_DP] = marginDp.coerceIn(0, 28) }
     }
 
     suspend fun resetScreenDimensionsToAuto() {
-        context.cockpitDataStore.edit {
+        updatePrefs {
             it[Keys.SCREEN_DIMENSION_MODE] = ScreenDimensionMode.AUTO.id
             it[Keys.AUTO_UI_SCALE] = true
             it[Keys.MANUAL_UI_SCALE] = 1.0f

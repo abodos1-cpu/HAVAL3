@@ -19,12 +19,14 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MusicNote
@@ -72,7 +74,8 @@ fun BottomCarbonDock(
     onSelect: (CockpitDestination) -> Unit,
     onOpenLayoutEditor: () -> Unit = {},
     modifier: Modifier = Modifier,
-    isShortScreen: Boolean = false
+    isShortScreen: Boolean = false,
+    isEditLayoutMode: Boolean = false
 ) {
     val context = LocalContext.current
     val accent = LocalCockpitAccent.current
@@ -166,37 +169,53 @@ fun BottomCarbonDock(
             modifier = modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 10.dp, vertical = if (isShortScreen) 4.dp else 8.dp)
+                .padding(horizontal = 10.dp, vertical = if (isShortScreen) 3.dp else 6.dp)
         ) {
-            val fitAllTabs = maxWidth >= 560.dp || tabs.size <= 3
+            val fitAllTabs = maxWidth >= 520.dp || tabs.size <= 3
 
             if (tabs.isEmpty()) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenLayoutEditor)
-                        .testTag("bottom_dock_empty_customize"),
-                    color = glassBase,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier.padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onOpenLayoutEditor)
+                            .testTag("bottom_dock_empty_customize"),
+                        color = glassBase,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
                     ) {
-                        Text(
-                            text = "إضافة وتعديل التبويبات السفلية +",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = accent.primary
-                        )
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "إضافة وتعديل التبويبات السفلية +",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = accent.primary
+                            )
+                        }
                     }
+                    DockLayoutEditorButton(
+                        isEditLayoutMode = isEditLayoutMode,
+                        isShortScreen = isShortScreen,
+                        glassBaseColor = glassBase,
+                        tabAlpha = tabAlpha,
+                        accentColor = accent.primary,
+                        onClick = onOpenLayoutEditor,
+                        modifier = Modifier.widthIn(min = 82.dp)
+                    )
                 }
             } else if (fitAllTabs) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEach { tab ->
                         DockTabItem(
@@ -217,13 +236,23 @@ fun BottomCarbonDock(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    DockLayoutEditorButton(
+                        isEditLayoutMode = isEditLayoutMode,
+                        isShortScreen = isShortScreen,
+                        glassBaseColor = glassBase,
+                        tabAlpha = tabAlpha,
+                        accentColor = accent.primary,
+                        onClick = onOpenLayoutEditor,
+                        modifier = Modifier.weight(0.86f)
+                    )
                 }
             } else {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     tabs.forEach { tab ->
                         DockTabItem(
@@ -241,9 +270,113 @@ fun BottomCarbonDock(
                                     onSelect(tab.destination)
                                 }
                             },
-                            modifier = Modifier.width(98.dp)
+                            modifier = Modifier.width(88.dp)
                         )
                     }
+                    DockLayoutEditorButton(
+                        isEditLayoutMode = isEditLayoutMode,
+                        isShortScreen = isShortScreen,
+                        glassBaseColor = glassBase,
+                        tabAlpha = tabAlpha,
+                        accentColor = accent.primary,
+                        onClick = onOpenLayoutEditor,
+                        modifier = Modifier.width(80.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DockLayoutEditorButton(
+    isEditLayoutMode: Boolean,
+    isShortScreen: Boolean,
+    glassBaseColor: Color,
+    tabAlpha: Float,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderBrush = Brush.verticalGradient(
+        colors = if (isEditLayoutMode) {
+            listOf(accentColor.copy(alpha = 0.95f), accentColor.copy(alpha = 0.35f))
+        } else {
+            listOf(accentColor.copy(alpha = 0.55f), Color.White.copy(alpha = 0.14f))
+        }
+    )
+
+    Surface(
+        modifier = modifier
+            .heightIn(min = if (isShortScreen) 52.dp else 62.dp)
+            .clip(RoundedCornerShape(15.dp))
+            .clickable(onClick = onClick)
+            .testTag("edit_layout_button"),
+        color = Color.Transparent,
+        shape = RoundedCornerShape(15.dp),
+        border = BorderStroke(1.dp, borderBrush)
+    ) {
+        Box(
+            modifier = Modifier
+                .background(
+                    Brush.verticalGradient(
+                        colors = if (isEditLayoutMode) {
+                            listOf(
+                                accentColor.copy(alpha = (tabAlpha * 0.55f + 0.14f).coerceAtMost(0.45f)),
+                                glassBaseColor.copy(alpha = (tabAlpha + 0.14f).coerceAtMost(0.88f))
+                            )
+                        } else {
+                            listOf(
+                                glassBaseColor.copy(alpha = tabAlpha),
+                                glassBaseColor.copy(alpha = (tabAlpha * 0.78f).coerceAtLeast(0.04f))
+                            )
+                        }
+                    )
+                )
+                .drawBehind {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f),
+                                Color.Transparent
+                            )
+                        ),
+                        start = Offset(0f, 1.dp.toPx()),
+                        end = Offset(size.width, 1.dp.toPx()),
+                        strokeWidth = 2.dp.toPx()
+                    )
+                }
+                .padding(horizontal = 5.dp, vertical = if (isShortScreen) 6.dp else 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DashboardCustomize,
+                    contentDescription = "تعديل الواجهة والأيقونات",
+                    tint = accentColor,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "الواجهة",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (isEditLayoutMode) FontWeight.Bold else FontWeight.SemiBold
+                    ),
+                    color = if (isEditLayoutMode) accentColor else TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!isShortScreen) {
+                    Text(
+                        text = "تخصيص",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -271,12 +404,12 @@ private fun DockTabItem(
 
     Surface(
         modifier = modifier
-            .heightIn(min = if (isShortScreen) 60.dp else 74.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .heightIn(min = if (isShortScreen) 52.dp else 62.dp)
+            .clip(RoundedCornerShape(15.dp))
             .clickable(onClick = onClick)
             .testTag("bottom_dock_${tab.destination.route}"),
         color = Color.Transparent,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(15.dp),
         border = BorderStroke(1.dp, borderBrush)
     ) {
         Box(
@@ -310,35 +443,37 @@ private fun DockTabItem(
                         strokeWidth = 2.dp.toPx()
                     )
                 }
-                .padding(horizontal = 6.dp, vertical = 10.dp),
+                .padding(horizontal = 5.dp, vertical = if (isShortScreen) 6.dp else 8.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tab.titleAr,
                     tint = if (isSelected) tabColor else tabColor.copy(alpha = 0.90f),
-                    modifier = Modifier.size(23.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = tab.titleAr,
-                    style = MaterialTheme.typography.titleMedium.copy(
+                    style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                     ),
                     color = if (isSelected) tabColor else TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = tab.badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (!isShortScreen) {
+                    Text(
+                        text = tab.badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
