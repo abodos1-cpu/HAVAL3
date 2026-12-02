@@ -22,12 +22,14 @@ import com.example.data.telemetry.parseGearboxTempC
 import com.example.data.telemetry.parseOsmMaxSpeedKmh
 import com.example.data.telemetry.parseTpmsQuadFrame
 import com.example.data.telemetry.parseVehicleSpeedKmh
+import com.example.data.update.AppUpdateChecker
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.resolveCockpitTextColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -158,5 +160,23 @@ class ExampleUnitTest {
         assertEquals(34, tpms?.rlPsi)
         assertEquals(35, tpms?.rrPsi)
         assertEquals(32, tpms?.flTempC)
+    }
+
+    @Test
+    fun appUpdateVersionParsingAndUrlValidationWorks() {
+        assertEquals(4, AppUpdateChecker.extractBuildCodeFromTag("v2.2-b4"))
+        assertEquals(3, AppUpdateChecker.extractBuildCodeFromTag("v2.1-c3"))
+        assertNull(AppUpdateChecker.extractBuildCodeFromTag("v2.1"))
+
+        assertEquals("2.2", AppUpdateChecker.extractVersionNameFromTag("v2.2-b4"))
+        assertTrue(AppUpdateChecker.compareVersionNames("2.2", "2.1") > 0)
+        assertEquals(0, AppUpdateChecker.compareVersionNames("2.1", "2.1.0"))
+
+        assertNotNull(
+            AppUpdateChecker.sanitizeRepoUrl(
+                "https://github.com/abodos1-cpu/HAVAL3/releases/latest/download/car-launcher.apk"
+            )
+        )
+        assertNull(AppUpdateChecker.sanitizeRepoUrl("https://evil.example.com/fake.apk"))
     }
 }

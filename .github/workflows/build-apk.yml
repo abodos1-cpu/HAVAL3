@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -48,10 +51,27 @@ jobs:
           gradle-version: '9.3.1'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug -Dkotlin.compiler.execution.strategy=daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Haval-H9-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish Direct APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+          VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          TAG="v${VERSION_NAME}-b${VERSION_CODE}"
+          cp app/build/outputs/apk/debug/app-debug.apk car-launcher.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" car-launcher.apk --clobber
+          else
+            gh release create "$TAG" car-launcher.apk \
+              --title "car-launcher v${VERSION_NAME} (Build ${VERSION_CODE})" \
+              --notes "تحديث مباشر لتطبيق شاشة هافال H9 (v${VERSION_NAME} - رقم البناء ${VERSION_CODE}). يُثبّت مباشرة فوق النسخة القديمة بدون حذف." \
+              --latest
+          fi

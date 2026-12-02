@@ -84,6 +84,7 @@ import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.ui.CockpitDestination
+import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.CockpitLayoutEditorContent
 import com.example.ui.components.LauncherUtils
 import com.example.ui.components.Obd2ConnectionCard
@@ -410,6 +411,9 @@ fun CustomizationScreen(
                 }
             }
         }
+
+        // 0.05 In-App GitHub Release Auto-Updater (abodos1-cpu/HAVAL3)
+        AppUpdateCard(cardGlassColor = cardGlassColor)
 
         // 0.1 OBD-II Multi-Adapter Connection (HAVAL H9 + Auto-Connect)
         Obd2ConnectionCard(
