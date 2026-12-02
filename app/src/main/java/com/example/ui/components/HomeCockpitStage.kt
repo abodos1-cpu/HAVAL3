@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.SpeedometerSize
@@ -723,6 +724,8 @@ private fun VehicleHeroPanel(
                 val heroImageRequest = remember(heroContext) {
                     ImageRequest.Builder(heroContext)
                         .data(R.drawable.img_user_haval_h9)
+                        .precision(Precision.INEXACT)
+                        .size(960, 560)
                         .build()
                 }
                 AsyncImage(

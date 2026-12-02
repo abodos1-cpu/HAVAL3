@@ -13,6 +13,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.ui.theme.CockpitBackgroundScene
 
@@ -37,12 +38,14 @@ fun ScenicBackgroundCanvas(
     val imageRequest = remember(scene, context, isThumbnail) {
         ImageRequest.Builder(context)
             .data(scene.drawableRes())
+            .precision(Precision.INEXACT)
+            .allowRgb565(true)
+            .crossfade(false)
             .apply {
                 if (isThumbnail) {
                     size(240, 150)
-                    crossfade(false)
                 } else {
-                    crossfade(280)
+                    size(1280, 720)
                 }
             }
             .build()
