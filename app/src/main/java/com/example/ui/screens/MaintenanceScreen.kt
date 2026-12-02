@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OilBarrel
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -56,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -70,6 +73,7 @@ import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.StatusCritical
@@ -139,12 +143,12 @@ fun MaintenanceDashboardScreen(
                         Text(
                             text = "نظام تتبع المسافات والصيانة",
                             style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
+                            color = LocalCockpitTextColors.current.heading
                         )
                         Text(
                             text = "حساب المسافات المقطوعة، نسب الاستهلاك، وإضافة تذكيرات مخصصة",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            color = LocalCockpitTextColors.current.secondary
                         )
                     }
                     Surface(
@@ -689,11 +693,13 @@ private fun CustomReminderDialog(
             }
         },
         confirmButton = {
+            val ctx = LocalContext.current
             Button(
                 onClick = {
                     val cleanTitle = title.trim()
                     val km = kmInput.toIntOrNull()?.coerceIn(500, 200_000) ?: 10_000
                     if (cleanTitle.isNotEmpty()) {
+                        Toast.makeText(ctx, "تم حفظ التذكير ✓", Toast.LENGTH_SHORT).show()
                         onSave(cleanTitle, subtitle.trim(), km)
                     }
                 },
@@ -703,7 +709,9 @@ private fun CustomReminderDialog(
                     contentColor = ObsidianBlack
                 )
             ) {
-                Text("حفظ التذكير")
+                Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("حفظ التذكير", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -731,14 +739,20 @@ private fun ConfirmResetDialog(
             Text("هل تمت صيانة «${item.titleAr}»؟ سيتم تصفير عداد الاستهلاك عند القراءة الحالية (${String.format("%,.0f", odometerKm)} كم) وحفظ العملية في السجل.")
         },
         confirmButton = {
+            val ctx = LocalContext.current
             Button(
-                onClick = onConfirm,
+                onClick = {
+                    Toast.makeText(ctx, "تم حفظ وإعادة تعيين الصيانة ✓", Toast.LENGTH_SHORT).show()
+                    onConfirm()
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LocalCockpitAccent.current.primary,
                     contentColor = ObsidianBlack
                 )
             ) {
-                Text("تأكيد وإعادة تعيين")
+                Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("حفظ وتأكيد", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -773,14 +787,20 @@ private fun EditNumberDialog(
             )
         },
         confirmButton = {
+            val ctx = LocalContext.current
             Button(
-                onClick = { onSave(input) },
+                onClick = {
+                    Toast.makeText(ctx, "تم الحفظ ✓", Toast.LENGTH_SHORT).show()
+                    onSave(input)
+                },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LocalCockpitAccent.current.primary,
                     contentColor = ObsidianBlack
                 )
             ) {
-                Text("حفظ")
+                Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text("حفظ", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

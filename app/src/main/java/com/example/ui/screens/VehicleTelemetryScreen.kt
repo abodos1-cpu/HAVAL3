@@ -10,7 +10,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
+import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.CockpitUiState
+import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.SpeedometerCard
 import com.example.ui.components.ThermalGaugesCard
 import com.example.ui.components.TpmsCard
@@ -22,43 +24,64 @@ fun VehicleTelemetryScreen(
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onToggleTireTest: () -> Unit,
+    onToggleObdAutoConnect: (Boolean) -> Unit = {},
+    onSelectObdAdapterType: (ObdAdapterType) -> Unit = {},
+    onOpenObdDevicePicker: () -> Unit = {},
+    onAutoConnectObdNow: () -> Unit = {},
+    onDisconnectObd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (isWide) {
-        Row(
+        Column(
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("vehicle_telemetry_screen"),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SpeedometerCard(
-                speedKmh = state.telemetry.speedKmh,
-                rpm = state.telemetry.rpm,
-                speedLimitKmh = state.settings.speedLimitKmh,
-                odometerKm = state.settings.odometerKm,
-                tripKm = state.settings.tripKm,
-                compassBearingDeg = state.telemetry.compassBearingDeg,
-                style = state.settings.speedometerStyle,
-                size = state.settings.speedometerSize,
-                onSelectStyle = onSelectSpeedometerStyle,
-                onSelectSize = onSelectSpeedometerSize,
-                modifier = Modifier.weight(1f)
+            Obd2ConnectionCard(
+                settings = state.settings,
+                obdSnapshot = state.obdSnapshot,
+                onToggleAutoConnect = onToggleObdAutoConnect,
+                onSelectAdapterType = onSelectObdAdapterType,
+                onOpenDevicePicker = onOpenObdDevicePicker,
+                onAutoConnectNow = onAutoConnectObdNow,
+                onDisconnect = onDisconnectObd
             )
-            Column(
-                modifier = Modifier.weight(1.1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                ThermalGaugesCard(
-                    engineTempC = state.telemetry.engineTempC,
-                    gearboxTempC = state.telemetry.gearboxTempC,
-                    batteryVolts = state.telemetry.batteryVolts,
-                    fuelPercent = state.telemetry.fuelPercent
+                SpeedometerCard(
+                    speedKmh = state.telemetry.speedKmh,
+                    rpm = state.telemetry.rpm,
+                    speedLimitKmh = state.settings.speedLimitKmh,
+                    odometerKm = state.settings.odometerKm,
+                    tripKm = state.settings.tripKm,
+                    compassBearingDeg = state.telemetry.compassBearingDeg,
+                    style = state.settings.speedometerStyle,
+                    size = state.settings.speedometerSize,
+                    onSelectStyle = onSelectSpeedometerStyle,
+                    onSelectSize = onSelectSpeedometerSize,
+                    modifier = Modifier.weight(1f)
                 )
-                TpmsCard(
-                    telemetry = state.telemetry,
-                    unit = state.settings.tirePressureUnit,
-                    onToggleTireTest = onToggleTireTest
-                )
+                Column(
+                    modifier = Modifier.weight(1.1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ThermalGaugesCard(
+                        engineTempC = state.telemetry.engineTempC,
+                        gearboxTempC = state.telemetry.gearboxTempC,
+                        batteryVolts = state.telemetry.batteryVolts,
+                        fuelPercent = state.telemetry.fuelPercent,
+                        isObdLiveEngine = state.telemetry.hasLiveEngineTemp,
+                        isObdLiveGearbox = state.telemetry.hasLiveGearboxTemp
+                    )
+                    TpmsCard(
+                        telemetry = state.telemetry,
+                        unit = state.settings.tirePressureUnit,
+                        onToggleTireTest = onToggleTireTest
+                    )
+                }
             }
         }
     } else {
@@ -68,6 +91,15 @@ fun VehicleTelemetryScreen(
                 .testTag("vehicle_telemetry_screen"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Obd2ConnectionCard(
+                settings = state.settings,
+                obdSnapshot = state.obdSnapshot,
+                onToggleAutoConnect = onToggleObdAutoConnect,
+                onSelectAdapterType = onSelectObdAdapterType,
+                onOpenDevicePicker = onOpenObdDevicePicker,
+                onAutoConnectNow = onAutoConnectObdNow,
+                onDisconnect = onDisconnectObd
+            )
             SpeedometerCard(
                 speedKmh = state.telemetry.speedKmh,
                 rpm = state.telemetry.rpm,
@@ -84,7 +116,9 @@ fun VehicleTelemetryScreen(
                 engineTempC = state.telemetry.engineTempC,
                 gearboxTempC = state.telemetry.gearboxTempC,
                 batteryVolts = state.telemetry.batteryVolts,
-                fuelPercent = state.telemetry.fuelPercent
+                fuelPercent = state.telemetry.fuelPercent,
+                isObdLiveEngine = state.telemetry.hasLiveEngineTemp,
+                isObdLiveGearbox = state.telemetry.hasLiveGearboxTemp
             )
             TpmsCard(
                 telemetry = state.telemetry,

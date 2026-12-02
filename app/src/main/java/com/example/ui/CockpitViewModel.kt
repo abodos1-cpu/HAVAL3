@@ -4,23 +4,32 @@ import android.app.Application
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
+import com.example.data.audio.QuranStationCategory
 import com.example.data.local.AppDatabase
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.MaintenanceRepository
 import com.example.data.local.ServiceHistoryEntity
+import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitPreferencesRepository
 import com.example.data.preferences.CockpitSettings
+import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.ScreenDimensionMode
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
+import com.example.data.preferences.TopIconsAlignment
+import com.example.data.telemetry.Obd2Manager
+import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.ObdDeviceCandidate
+import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.data.telemetry.SystemConnectivityMonitor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.VehicleTelemetryManager
@@ -28,11 +37,11 @@ import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
-import androidx.compose.ui.graphics.Color
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePreset
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -50,7 +59,7 @@ enum class CockpitDestination(val route: String, val labelAr: String) {
     COCKPIT("cockpit", "الرئيسية"),
     APPS("apps", "التطبيقات"),
     NAVIGATION("navigation", "الخرائط"),
-    MEDIA("media", "الموسيقى"),
+    MEDIA("media", "القرآن"),
     MAINTENANCE("maintenance", "الصيانة"),
     VEHICLE("vehicle", "السيارة"),
     CUSTOMIZE("customize", "الإعدادات")
@@ -79,6 +88,13 @@ data class ClockDateState(
     val dateTextAr: String = ""
 )
 
+data class MaintenanceReminderBanner(
+    val id: String,
+    val titleAr: String,
+    val detailAr: String,
+    val isCritical: Boolean
+)
+
 data class CockpitUiState(
     val settings: CockpitSettings = CockpitSettings(),
     val telemetry: VehicleTelemetryState = VehicleTelemetryState(),
@@ -90,7 +106,12 @@ data class CockpitUiState(
     val serviceHistory: List<ServiceHistoryEntity> = emptyList(),
     val deviceApps: List<InstalledAppInfo> = emptyList(),
     val isDeviceAppsLoading: Boolean = true,
-    val hasLocationPermission: Boolean = false
+    val hasLocationPermission: Boolean = false,
+    val overspeedAlertActive: Boolean = false,
+    val activeMaintenanceAlert: MaintenanceReminderBanner? = null,
+    val isAlertTonePlaying: Boolean = false,
+    val obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
+    val obdDevices: List<ObdDeviceCandidate> = emptyList()
 )
 
 class CockpitViewModel(application: Application) : AndroidViewModel(application) {
@@ -100,6 +121,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val weatherService = WeatherService()
     private val audioEngine = CarAudioEngine(application, viewModelScope)
     private val connectivityMonitor = SystemConnectivityMonitor(application)
+    private val obd2Manager = Obd2Manager(application, viewModelScope)
 
     private val telemetryManager = VehicleTelemetryManager(
         context = application,
@@ -114,10 +136,38 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val locationPermissionFlow = MutableStateFlow(false)
     private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
+
+    private val overspeedAlertActiveFlow = MutableStateFlow(false)
+    private val activeMaintenanceAlertFlow = MutableStateFlow<MaintenanceReminderBanner?>(null)
+    private val isAlertTonePlayingFlow = MutableStateFlow(false)
+
     private var toneGenerator: ToneGenerator? = null
+    private var alertToneJob: Job? = null
+    private var overspeedLingerJob: Job? = null
+    private var maintenanceBannerJob: Job? = null
+
     private var lastHandledStreetEventId: Long = 0L
-    private var lastOverspeedBeepMillis: Long = 0L
+    private var lastOverspeedAlarmMillis: Long = 0L
     private var wasOverSpeedLimit: Boolean = false
+    private val notifiedMaintenanceKeys = mutableSetOf<String>()
+
+    private data class AlertUiBundle(
+        val overspeedActive: Boolean,
+        val maintenanceBanner: MaintenanceReminderBanner?,
+        val isTonePlaying: Boolean,
+        val obdSnapshot: ObdLiveSnapshot,
+        val obdDevices: List<ObdDeviceCandidate>
+    )
+
+    private val alertsFlow = combine(
+        overspeedAlertActiveFlow,
+        activeMaintenanceAlertFlow,
+        isAlertTonePlayingFlow,
+        obd2Manager.snapshot,
+        obd2Manager.discoveredDevices
+    ) { overspeed, maintenance, tonePlaying, obdSnap, obdDevs ->
+        AlertUiBundle(overspeed, maintenance, tonePlaying, obdSnap, obdDevs)
+    }
 
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
@@ -130,7 +180,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         maintenanceRepo.serviceHistory,
         locationPermissionFlow,
         deviceAppsFlow,
-        deviceAppsLoadingFlow
+        deviceAppsLoadingFlow,
+        alertsFlow
     ) { values ->
         val settings = values[0] as CockpitSettings
         val telemetry = values[1] as VehicleTelemetryState
@@ -146,6 +197,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         @Suppress("UNCHECKED_CAST")
         val apps = values[9] as List<InstalledAppInfo>
         val appsLoading = values[10] as Boolean
+        val alertBundle = values[11] as AlertUiBundle
 
         val cards = items.map { item ->
             val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
@@ -172,7 +224,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             serviceHistory = history,
             deviceApps = apps,
             isDeviceAppsLoading = appsLoading,
-            hasLocationPermission = hasPerm
+            hasLocationPermission = hasPerm,
+            overspeedAlertActive = alertBundle.overspeedActive,
+            activeMaintenanceAlert = alertBundle.maintenanceBanner,
+            isAlertTonePlaying = alertBundle.isTonePlaying,
+            obdSnapshot = alertBundle.obdSnapshot,
+            obdDevices = alertBundle.obdDevices
         )
     }.stateIn(
         scope = viewModelScope,
@@ -183,14 +240,42 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     init {
         startClockTicker()
         observeSpeedAndStreetAlerts()
+        observeMaintenanceReminders()
+        observeObd2Connection()
         viewModelScope.launch(Dispatchers.IO) {
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
+            obd2Manager.startMonitoring(
+                autoConnect = initialSettings.obdAutoConnect,
+                adapterType = initialSettings.obdAdapterType,
+                savedAddress = initialSettings.obdPreferredDeviceAddress,
+                host = initialSettings.obdWifiHost,
+                port = initialSettings.obdWifiPort
+            )
             delay(180L)
             refreshDeviceApps()
             refreshWeather()
+        }
+    }
+
+    private fun observeObd2Connection() {
+        viewModelScope.launch(Dispatchers.Default) {
+            obd2Manager.snapshot.collect { snap ->
+                telemetryManager.applyObdSnapshot(snap)
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.settingsFlow.collect { s ->
+                obd2Manager.updateConfig(
+                    autoConnect = s.obdAutoConnect,
+                    adapterType = s.obdAdapterType,
+                    savedAddress = s.obdPreferredDeviceAddress,
+                    host = s.obdWifiHost,
+                    port = s.obdWifiPort
+                )
+            }
         }
     }
 
@@ -206,21 +291,30 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     settings.speedLimitKmh
                 }
 
-                // Audible chime when entering a newly detected street
+                // Trigger 10s loud alert & 30s street banner on entering a new street
                 if (telemetry.streetEntryEventId > lastHandledStreetEventId) {
                     lastHandledStreetEventId = telemetry.streetEntryEventId
                     if (soundEnabled && telemetry.showStreetEntryAlert && telemetry.currentStreetName != null) {
-                        playToneSafe(ToneGenerator.TONE_PROP_BEEP2, 160)
+                        playLoudTenSecondAlert()
                     }
                 }
 
-                // Audible warning alert when exceeding speed limit (on threshold crossing + throttled repeat every 5s)
+                // Trigger 10s loud alarm & 30s persistent on-screen overspeed banner when exceeding limit
                 val isOver = telemetry.speedKmh > effectiveLimit && telemetry.speedKmh > 0
                 val now = System.currentTimeMillis()
                 if (isOver) {
-                    if ((!wasOverSpeedLimit || now - lastOverspeedBeepMillis >= 5000L) && soundEnabled) {
-                        lastOverspeedBeepMillis = now
-                        playToneSafe(ToneGenerator.TONE_PROP_ACK, 220)
+                    overspeedAlertActiveFlow.value = true
+                    overspeedLingerJob?.cancel()
+                    if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 30_000L) && soundEnabled) {
+                        lastOverspeedAlarmMillis = now
+                        playLoudTenSecondAlert()
+                    }
+                } else if (wasOverSpeedLimit && overspeedAlertActiveFlow.value) {
+                    // Keep warning visible for 30 seconds unless user explicitly dismisses it
+                    overspeedLingerJob?.cancel()
+                    overspeedLingerJob = viewModelScope.launch {
+                        delay(30_000L)
+                        overspeedAlertActiveFlow.value = false
                     }
                 }
                 wasOverSpeedLimit = isOver
@@ -228,14 +322,106 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun playToneSafe(toneType: Int, durationMs: Int) {
-        try {
-            val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75).also {
-                toneGenerator = it
+    private fun observeMaintenanceReminders() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(prefsRepo.settingsFlow, maintenanceRepo.maintenanceItems) { settings, items ->
+                settings to items
+            }.collect { (settings, items) ->
+                if (items.isEmpty()) return@collect
+                val alertCards = items.map { item ->
+                    val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
+                    val remaining = (item.intervalKm - driven).coerceAtLeast(0.0)
+                    val consumed = ((driven / item.intervalKm.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                    val remainPct = (100 - consumed).coerceIn(0, 100)
+                    MaintenanceCardModel(item, driven, remaining, consumed, remainPct)
+                }.filter { it.statusLevel != MaintenanceStatusLevel.OPTIMAL }
+
+                // Clean out keys that returned to OPTIMAL after service reset
+                val activeKeys = alertCards.map { "${it.entity.id}_${it.statusLevel.name}" }.toSet()
+                notifiedMaintenanceKeys.retainAll(activeKeys)
+
+                val newlyDue = alertCards
+                    .sortedByDescending { it.consumedPercent }
+                    .firstOrNull { "${it.entity.id}_${it.statusLevel.name}" !in notifiedMaintenanceKeys }
+
+                if (newlyDue != null) {
+                    notifiedMaintenanceKeys.add("${newlyDue.entity.id}_${newlyDue.statusLevel.name}")
+                    val isCrit = newlyDue.statusLevel == MaintenanceStatusLevel.CRITICAL
+                    val detail = if (isCrit) {
+                        "تجاوز الاستهلاك ${newlyDue.consumedPercent}% — المتبقي ${String.format("%,.0f", newlyDue.remainingKm)} كم"
+                    } else {
+                        "اقترب موعد الصيانة (${newlyDue.consumedPercent}%) — المتبقي ${String.format("%,.0f", newlyDue.remainingKm)} كم"
+                    }
+                    triggerMaintenanceReminderAlert(
+                        banner = MaintenanceReminderBanner(
+                            id = newlyDue.entity.id,
+                            titleAr = "تذكير صيانة: ${newlyDue.entity.titleAr}",
+                            detailAr = detail,
+                            isCritical = isCrit
+                        ),
+                        playSound = settings.speedAlertSoundEnabled
+                    )
+                }
             }
-            tg.startTone(toneType, durationMs)
+        }
+    }
+
+    private fun triggerMaintenanceReminderAlert(
+        banner: MaintenanceReminderBanner,
+        playSound: Boolean
+    ) {
+        activeMaintenanceAlertFlow.value = banner
+        maintenanceBannerJob?.cancel()
+        maintenanceBannerJob = viewModelScope.launch {
+            delay(30_000L)
+            activeMaintenanceAlertFlow.value = null
+        }
+        if (playSound) {
+            playLoudTenSecondAlert()
+        }
+    }
+
+    /** Plays a high-volume alarm tone on STREAM_ALARM for 10 full seconds. */
+    fun playLoudTenSecondAlert() {
+        alertToneJob?.cancel()
+        alertToneJob = viewModelScope.launch(Dispatchers.Default) {
+            isAlertTonePlayingFlow.value = true
+            try {
+                val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also {
+                    toneGenerator = it
+                }
+                val startTime = System.currentTimeMillis()
+                while (isActive && System.currentTimeMillis() - startTime < 10_000L) {
+                    tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 480)
+                    delay(620L)
+                }
+                try {
+                    tg.stopTone()
+                } catch (_: Exception) {
+                }
+            } catch (_: Exception) {
+            } finally {
+                isAlertTonePlayingFlow.value = false
+            }
+        }
+    }
+
+    fun stopAlertTone() {
+        alertToneJob?.cancel()
+        isAlertTonePlayingFlow.value = false
+        try {
+            toneGenerator?.stopTone()
         } catch (_: Exception) {
         }
+    }
+
+    fun dismissActiveAlerts() {
+        stopAlertTone()
+        overspeedLingerJob?.cancel()
+        overspeedAlertActiveFlow.value = false
+        maintenanceBannerJob?.cancel()
+        activeMaintenanceAlertFlow.value = null
+        telemetryManager.dismissStreetEntryAlert()
     }
 
     fun refreshDeviceApps() {
@@ -357,6 +543,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val odo = prefsRepo.settingsFlow.first().odometerKm
             maintenanceRepo.resetMaintenanceItem(item, odo, notes)
+            activeMaintenanceAlertFlow.value?.let {
+                if (it.id == item.id) activeMaintenanceAlertFlow.value = null
+            }
         }
     }
 
@@ -370,6 +559,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val odo = prefsRepo.settingsFlow.first().odometerKm
             maintenanceRepo.addCustomReminder(titleAr, subtitleAr, intervalKm, odo)
+            val soundEnabled = prefsRepo.settingsFlow.first().speedAlertSoundEnabled
+            triggerMaintenanceReminderAlert(
+                banner = MaintenanceReminderBanner(
+                    id = "created_${System.currentTimeMillis()}",
+                    titleAr = "تم تفعيل تذكير: $titleAr",
+                    detailAr = "سيتم تنبيهك كل ${String.format("%,d", intervalKm)} كم",
+                    isCritical = false
+                ),
+                playSound = soundEnabled
+            )
         }
     }
 
@@ -473,7 +672,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setSpeedAlertSoundEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setSpeedAlertSoundEnabled(enabled) }
+        viewModelScope.launch {
+            prefsRepo.setSpeedAlertSoundEnabled(enabled)
+            if (!enabled) stopAlertTone()
+        }
     }
 
     fun cycleStreetSpeedLimit() {
@@ -505,11 +707,90 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setScreenMarginDp(marginDp) }
     }
 
+    fun setTopBarAutoMode(auto: Boolean) {
+        viewModelScope.launch { prefsRepo.setTopBarAutoMode(auto) }
+    }
+
+    fun setTopBarIconsAlignment(alignment: TopIconsAlignment) {
+        viewModelScope.launch { prefsRepo.setTopBarIconsAlignment(alignment) }
+    }
+
+    fun setTopBarIconsScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setTopBarIconsScale(scale) }
+    }
+
+    fun setFontFamilyPreset(preset: CockpitFontFamilyPreset) {
+        viewModelScope.launch { prefsRepo.setFontFamilyPreset(preset) }
+    }
+
+    fun setFontScaleMultiplier(scale: Float) {
+        viewModelScope.launch { prefsRepo.setFontScaleMultiplier(scale) }
+    }
+
+    fun setBoldTextEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setBoldTextEnabled(enabled) }
+    }
+
+    fun setFontColorPreset(preset: CockpitTextColorPreset) {
+        viewModelScope.launch { prefsRepo.setFontColorPreset(preset) }
+    }
+
     fun resetScreenDimensionsToAuto() {
         viewModelScope.launch { prefsRepo.resetScreenDimensionsToAuto() }
     }
 
-    // Music Player
+    // OBD-II Multi-Adapter Controls
+    fun onBluetoothPermissionResult(granted: Boolean) {
+        if (granted) {
+            obd2Manager.refreshBondedDevices()
+            if (uiState.value.settings.obdAutoConnect) {
+                obd2Manager.tryAutoConnectIfIdle(silentIfNone = true)
+            }
+        }
+    }
+
+    fun setObdAutoConnect(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setObdAutoConnect(enabled) }
+    }
+
+    fun setObdAdapterType(type: ObdAdapterType) {
+        viewModelScope.launch { prefsRepo.setObdAdapterType(type) }
+    }
+
+    fun scanObdDevices() {
+        obd2Manager.refreshBondedDevices()
+        obd2Manager.startBleDiscovery()
+    }
+
+    fun connectObdDevice(device: ObdDeviceCandidate) {
+        viewModelScope.launch {
+            prefsRepo.setObdPreferredDevice(device.name, device.address)
+            val chosenType = uiState.value.settings.obdAdapterType.let {
+                if (it == ObdAdapterType.AUTO_SMART) device.adapterType else it
+            }
+            obd2Manager.connectByAddress(device.address, chosenType)
+        }
+    }
+
+    fun connectObdWifi(host: String, port: Int) {
+        viewModelScope.launch {
+            prefsRepo.setObdAdapterType(ObdAdapterType.WIFI_TCP)
+            prefsRepo.setObdWifiEndpoint(host, port)
+            obd2Manager.connectWifi(host, port)
+        }
+    }
+
+    fun autoConnectObdNow() {
+        obd2Manager.refreshBondedDevices()
+        obd2Manager.tryAutoConnectIfIdle(silentIfNone = false)
+    }
+
+    fun disconnectObd() {
+        obd2Manager.disconnect(userInitiated = true)
+    }
+
+    // Quran Radio & Audio Player
+    fun selectQuranCategory(category: QuranStationCategory) = audioEngine.selectCategory(category)
     fun togglePlayPause() = audioEngine.togglePlayPause()
     fun nextTrack() = audioEngine.nextTrack()
     fun previousTrack() = audioEngine.previousTrack()
@@ -522,6 +803,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        alertToneJob?.cancel()
+        overspeedLingerJob?.cancel()
+        maintenanceBannerJob?.cancel()
+        obd2Manager.release()
         audioEngine.release()
         telemetryManager.release()
         connectivityMonitor.release()

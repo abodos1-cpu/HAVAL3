@@ -13,6 +13,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.compose.ui.graphics.lerp
+import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePreset
@@ -78,6 +79,44 @@ enum class HudBackgroundStyle(val id: String, val labelAr: String, val swatchCol
 
     companion object {
         fun fromId(id: String): HudBackgroundStyle =
+            entries.firstOrNull { it.id == id } ?: THEME_HARMONY
+    }
+}
+
+enum class TopIconsAlignment(val id: String, val labelAr: String) {
+    AUTO("auto", "تلقائي"),
+    LEFT("left", "يسار"),
+    CENTER("center", "منتصف"),
+    RIGHT("right", "يمين");
+
+    companion object {
+        fun fromId(id: String): TopIconsAlignment =
+            entries.firstOrNull { it.id == id } ?: AUTO
+    }
+}
+
+enum class CockpitFontFamilyPreset(val id: String, val labelAr: String) {
+    CAIRO("cairo", "القاهرة (Cairo)"),
+    TAJAWAL("tajawal", "تجوال (Tajawal)"),
+    ALMARAI("almarai", "المراعي (Almarai)"),
+    READEX("readex", "ريدكس (Readex Pro)");
+
+    companion object {
+        fun fromId(id: String): CockpitFontFamilyPreset =
+            entries.firstOrNull { it.id == id } ?: CAIRO
+    }
+}
+
+enum class CockpitTextColorPreset(val id: String, val labelAr: String, val swatchColor: Color) {
+    THEME_HARMONY("theme_harmony", "متناغم مع الثيم", Color(0xFFE5B84B)),
+    PURE_WHITE("pure_white", "أبيض ناصع", Color(0xFFFFFFFF)),
+    WARM_GOLD("warm_gold", "ذهبي دافئ", Color(0xFFFDE68A)),
+    ICE_CYAN("ice_cyan", "أزرق ثلجي", Color(0xFFBAE6FD)),
+    MINT_LIGHT("mint_light", "أخضر هادئ", Color(0xFFA7F3D0)),
+    SOFT_ROSE("soft_rose", "وردي فاتح", Color(0xFFFECDD3));
+
+    companion object {
+        fun fromId(id: String): CockpitTextColorPreset =
             entries.firstOrNull { it.id == id } ?: THEME_HARMONY
     }
 }
@@ -162,7 +201,20 @@ data class CockpitSettings(
     val showTopConnectivity: Boolean = true,
     val showTopMiniMap: Boolean = true,
     val gpsAutoSpeedLimit: Boolean = true,
-    val speedAlertSoundEnabled: Boolean = true
+    val speedAlertSoundEnabled: Boolean = true,
+    val topBarAutoMode: Boolean = true,
+    val topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
+    val topBarIconsScale: Float = 0.94f,
+    val fontFamilyPreset: CockpitFontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+    val fontScaleMultiplier: Float = 1.12f,
+    val boldTextEnabled: Boolean = true,
+    val fontColorPreset: CockpitTextColorPreset = CockpitTextColorPreset.THEME_HARMONY,
+    val obdAutoConnect: Boolean = true,
+    val obdAdapterType: ObdAdapterType = ObdAdapterType.AUTO_SMART,
+    val obdPreferredDeviceName: String = "",
+    val obdPreferredDeviceAddress: String = "",
+    val obdWifiHost: String = "192.168.0.10",
+    val obdWifiPort: Int = 35000
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -216,6 +268,19 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_TOP_MINI_MAP = booleanPreferencesKey("show_top_mini_map")
         val GPS_AUTO_SPEED_LIMIT = booleanPreferencesKey("gps_auto_speed_limit")
         val SPEED_ALERT_SOUND_ENABLED = booleanPreferencesKey("speed_alert_sound_enabled")
+        val TOP_BAR_AUTO_MODE = booleanPreferencesKey("top_bar_auto_mode")
+        val TOP_BAR_ICONS_ALIGNMENT = stringPreferencesKey("top_bar_icons_alignment")
+        val TOP_BAR_ICONS_SCALE = floatPreferencesKey("top_bar_icons_scale")
+        val FONT_FAMILY_PRESET = stringPreferencesKey("font_family_preset")
+        val FONT_SCALE_MULTIPLIER = floatPreferencesKey("font_scale_multiplier")
+        val BOLD_TEXT_ENABLED = booleanPreferencesKey("bold_text_enabled")
+        val FONT_COLOR_PRESET = stringPreferencesKey("font_color_preset")
+        val OBD_AUTO_CONNECT = booleanPreferencesKey("obd_auto_connect")
+        val OBD_ADAPTER_TYPE = stringPreferencesKey("obd_adapter_type")
+        val OBD_DEVICE_NAME = stringPreferencesKey("obd_device_name")
+        val OBD_DEVICE_ADDRESS = stringPreferencesKey("obd_device_address")
+        val OBD_WIFI_HOST = stringPreferencesKey("obd_wifi_host")
+        val OBD_WIFI_PORT = intPreferencesKey("obd_wifi_port")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -294,7 +359,28 @@ class CockpitPreferencesRepository(private val context: Context) {
             showTopConnectivity = prefs[Keys.SHOW_TOP_CONNECTIVITY] ?: true,
             showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true,
             gpsAutoSpeedLimit = prefs[Keys.GPS_AUTO_SPEED_LIMIT] ?: true,
-            speedAlertSoundEnabled = prefs[Keys.SPEED_ALERT_SOUND_ENABLED] ?: true
+            speedAlertSoundEnabled = prefs[Keys.SPEED_ALERT_SOUND_ENABLED] ?: true,
+            topBarAutoMode = prefs[Keys.TOP_BAR_AUTO_MODE] ?: true,
+            topBarIconsAlignment = TopIconsAlignment.fromId(
+                prefs[Keys.TOP_BAR_ICONS_ALIGNMENT] ?: TopIconsAlignment.LEFT.id
+            ),
+            topBarIconsScale = (prefs[Keys.TOP_BAR_ICONS_SCALE] ?: 0.94f).coerceIn(0.75f, 1.30f),
+            fontFamilyPreset = CockpitFontFamilyPreset.fromId(
+                prefs[Keys.FONT_FAMILY_PRESET] ?: CockpitFontFamilyPreset.CAIRO.id
+            ),
+            fontScaleMultiplier = (prefs[Keys.FONT_SCALE_MULTIPLIER] ?: 1.12f).coerceIn(0.92f, 1.36f),
+            boldTextEnabled = prefs[Keys.BOLD_TEXT_ENABLED] ?: true,
+            fontColorPreset = CockpitTextColorPreset.fromId(
+                prefs[Keys.FONT_COLOR_PRESET] ?: CockpitTextColorPreset.THEME_HARMONY.id
+            ),
+            obdAutoConnect = prefs[Keys.OBD_AUTO_CONNECT] ?: true,
+            obdAdapterType = ObdAdapterType.fromId(
+                prefs[Keys.OBD_ADAPTER_TYPE] ?: ObdAdapterType.AUTO_SMART.id
+            ),
+            obdPreferredDeviceName = prefs[Keys.OBD_DEVICE_NAME] ?: "",
+            obdPreferredDeviceAddress = prefs[Keys.OBD_DEVICE_ADDRESS] ?: "",
+            obdWifiHost = prefs[Keys.OBD_WIFI_HOST]?.takeIf { it.isNotBlank() } ?: "192.168.0.10",
+            obdWifiPort = prefs[Keys.OBD_WIFI_PORT] ?: 35000
         )
     }
 
@@ -570,6 +656,66 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { it[Keys.SCREEN_MARGIN_DP] = marginDp.coerceIn(0, 28) }
     }
 
+    suspend fun setTopBarAutoMode(auto: Boolean) {
+        updatePrefs { it[Keys.TOP_BAR_AUTO_MODE] = auto }
+    }
+
+    suspend fun setTopBarIconsAlignment(alignment: TopIconsAlignment) {
+        updatePrefs {
+            it[Keys.TOP_BAR_ICONS_ALIGNMENT] = alignment.id
+            if (alignment != TopIconsAlignment.AUTO) {
+                it[Keys.TOP_BAR_AUTO_MODE] = false
+            } else {
+                it[Keys.TOP_BAR_AUTO_MODE] = true
+            }
+        }
+    }
+
+    suspend fun setTopBarIconsScale(scale: Float) {
+        updatePrefs {
+            it[Keys.TOP_BAR_AUTO_MODE] = false
+            it[Keys.TOP_BAR_ICONS_SCALE] = scale.coerceIn(0.75f, 1.30f)
+        }
+    }
+
+    suspend fun setFontFamilyPreset(preset: CockpitFontFamilyPreset) {
+        updatePrefs { it[Keys.FONT_FAMILY_PRESET] = preset.id }
+    }
+
+    suspend fun setFontScaleMultiplier(scale: Float) {
+        updatePrefs { it[Keys.FONT_SCALE_MULTIPLIER] = scale.coerceIn(0.92f, 1.36f) }
+    }
+
+    suspend fun setBoldTextEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.BOLD_TEXT_ENABLED] = enabled }
+    }
+
+    suspend fun setFontColorPreset(preset: CockpitTextColorPreset) {
+        updatePrefs { it[Keys.FONT_COLOR_PRESET] = preset.id }
+    }
+
+    suspend fun setObdAutoConnect(enabled: Boolean) {
+        updatePrefs { it[Keys.OBD_AUTO_CONNECT] = enabled }
+    }
+
+    suspend fun setObdAdapterType(type: ObdAdapterType) {
+        updatePrefs { it[Keys.OBD_ADAPTER_TYPE] = type.id }
+    }
+
+    suspend fun setObdPreferredDevice(name: String, address: String) {
+        updatePrefs {
+            it[Keys.OBD_DEVICE_NAME] = name
+            it[Keys.OBD_DEVICE_ADDRESS] = address
+        }
+    }
+
+    suspend fun setObdWifiEndpoint(host: String, port: Int) {
+        updatePrefs {
+            it[Keys.OBD_WIFI_HOST] = host.trim().ifEmpty { "192.168.0.10" }
+            it[Keys.OBD_WIFI_PORT] = port.coerceIn(1, 65535)
+        }
+    }
+
     suspend fun resetScreenDimensionsToAuto() {
         updatePrefs {
             it[Keys.SCREEN_DIMENSION_MODE] = ScreenDimensionMode.AUTO.id
@@ -577,6 +723,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.MANUAL_UI_SCALE] = 1.0f
             it[Keys.CAR_SPLIT_RATIO] = 0.50f
             it[Keys.SCREEN_MARGIN_DP] = 8
+            it[Keys.TOP_BAR_AUTO_MODE] = true
+            it[Keys.TOP_BAR_ICONS_ALIGNMENT] = TopIconsAlignment.LEFT.id
+            it[Keys.TOP_BAR_ICONS_SCALE] = 0.94f
         }
     }
 }

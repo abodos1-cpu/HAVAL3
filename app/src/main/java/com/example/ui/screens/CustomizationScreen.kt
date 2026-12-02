@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,13 +30,19 @@ import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -43,6 +50,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,20 +67,26 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
+import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.ScreenDimensionMode
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
+import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.resolveHudGlassColor
+import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.ui.CockpitDestination
 import com.example.ui.components.CockpitLayoutEditorContent
 import com.example.ui.components.LauncherUtils
+import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsControlsBody
 import com.example.ui.components.ScreenMetricsInfo
@@ -80,12 +95,14 @@ import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ReadyThemePreset
 import com.example.ui.theme.ReadyThemePresets
 import com.example.ui.theme.TabColorSwatches
-import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.fontFamilyForPreset
+import kotlin.math.roundToInt
 
 @Composable
 fun CustomizationScreen(
@@ -119,13 +136,30 @@ fun CustomizationScreen(
     onManualUiScaleChange: (Float) -> Unit,
     onCarSplitRatioChange: (Float) -> Unit,
     onScreenMarginChange: (Int) -> Unit,
+    onToggleTopBarAutoMode: (Boolean) -> Unit,
+    onSelectTopBarAlignment: (TopIconsAlignment) -> Unit,
+    onTopBarScaleChange: (Float) -> Unit,
     onResetScreenDimensionsAuto: () -> Unit,
+    onSelectFontFamily: (CockpitFontFamilyPreset) -> Unit,
+    onFontScaleChange: (Float) -> Unit,
+    onToggleBoldText: (Boolean) -> Unit,
+    onSelectFontColor: (CockpitTextColorPreset) -> Unit,
     onEyeComfortChange: (Float) -> Unit,
     onPressureUnitChange: (TirePressureUnit) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
+    onToggleGpsAutoSpeedLimit: (Boolean) -> Unit,
+    onToggleSpeedAlertSound: (Boolean) -> Unit,
+    obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
+    onToggleObdAutoConnect: (Boolean) -> Unit = {},
+    onSelectObdAdapterType: (ObdAdapterType) -> Unit = {},
+    onOpenObdDevicePicker: () -> Unit = {},
+    onAutoConnectObdNow: () -> Unit = {},
+    onDisconnectObd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
     val cardGlassColor = resolveHudGlassColor(
         style = settings.hudBackgroundStyle,
         accent = accent,
@@ -138,7 +172,7 @@ fun CustomizationScreen(
     val editableTabs = listOf(
         CockpitDestination.APPS to "التطبيقات",
         CockpitDestination.NAVIGATION to "الخرائط",
-        CockpitDestination.MEDIA to "الموسيقى",
+        CockpitDestination.MEDIA to "القرآن",
         CockpitDestination.MAINTENANCE to "الصيانة",
         CockpitDestination.VEHICLE to "السيارة",
         CockpitDestination.CUSTOMIZE to "الإعدادات"
@@ -150,7 +184,7 @@ fun CustomizationScreen(
             .testTag("customization_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Black Haval H9 Hero Banner with Editable Vehicle Name
+        // Vehicle Hero Banner with Editable Vehicle Name
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
@@ -230,9 +264,9 @@ fun CustomizationScreen(
                         }
                     }
                     Text(
-                        text = "اختر ثيم 4K الجاهز المتناسق، أو خصص ألوان التبويبات واسم السيارة وحجم عداد السرعة",
+                        text = "خصّص الثيم والخطوط والألوان وأبعاد الشاشة والتنبيهات مع حفظ فوري",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary
+                        color = textColors.primary
                     )
                 }
             }
@@ -242,8 +276,8 @@ fun CustomizationScreen(
             AlertDialog(
                 onDismissRequest = { showEditNameDialog = false },
                 containerColor = CockpitCard,
-                titleContentColor = TextPrimary,
-                textContentColor = TextSecondary,
+                titleContentColor = textColors.heading,
+                textContentColor = textColors.secondary,
                 title = { Text("تعديل اسم السيارة", style = MaterialTheme.typography.titleLarge) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -255,8 +289,8 @@ fun CustomizationScreen(
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = accent.primary,
                                 unfocusedBorderColor = CockpitOutline,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
+                                focusedTextColor = textColors.primary,
+                                unfocusedTextColor = textColors.primary
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -266,13 +300,20 @@ fun CustomizationScreen(
                     }
                 },
                 confirmButton = {
-                    TextButton(
+                    Button(
                         onClick = {
                             onUpdateVehicleName(draftVehicleName)
+                            Toast.makeText(context, "تم حفظ اسم السيارة ✓", Toast.LENGTH_SHORT).show()
                             showEditNameDialog = false
-                        }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent.primary,
+                            contentColor = ObsidianBlack
+                        )
                     ) {
-                        Text("حفظ", color = accent.primary)
+                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("حفظ", fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -284,8 +325,7 @@ fun CustomizationScreen(
         }
 
         // 0. Android Car Home Launcher Mode & Instant Revert
-        val launcherContext = LocalContext.current
-        val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(launcherContext)
+        val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(context)
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -303,16 +343,16 @@ fun CustomizationScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Home, contentDescription = null, tint = accent.primary)
-                    Text("التشغيل كشاشة رئيسية بديلة للسيارة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("التشغيل كشاشة رئيسية بديلة للسيارة", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
                 }
                 Text(
                     text = if (isDefaultLauncher) {
                         "الحالة الحالية: هذا التطبيق معيّن الآن كالشاشة الرئيسية الافتراضية. يمكنك العودة للشاشة الأصلية في أي وقت."
                     } else {
-                        "يمكنك تعيين التطبيق كواجهة رئيسية عند الضغط على زر الهوم في شاشة السيارة، والعودة للشاشة الأصلية بضغطة زر."
+                        "يمكنك تعيين car-launcher كواجهة رئيسية عند الضغط على زر الهوم في شاشة السيارة، والعودة للشاشة الأصلية بضغطة زر."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (isDefaultLauncher) accent.primary else TextSecondary
+                    color = if (isDefaultLauncher) accent.primary else textColors.secondary
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -323,7 +363,7 @@ fun CustomizationScreen(
                             .weight(1f)
                             .heightIn(min = 50.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { LauncherUtils.openHomeLauncherSettings(launcherContext) }
+                            .clickable { LauncherUtils.openHomeLauncherSettings(context) }
                             .testTag("set_default_launcher_button"),
                         color = accent.primary,
                         shape = RoundedCornerShape(14.dp)
@@ -347,7 +387,7 @@ fun CustomizationScreen(
                             .weight(1f)
                             .heightIn(min = 50.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable { LauncherUtils.returnToStockHomeLauncher(launcherContext) }
+                            .clickable { LauncherUtils.returnToStockHomeLauncher(context) }
                             .testTag("return_stock_launcher_button"),
                         color = CockpitCardElevated,
                         shape = RoundedCornerShape(14.dp),
@@ -363,7 +403,7 @@ fun CustomizationScreen(
                             Text(
                                 text = "العودة للشاشة الأصلية",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary
+                                color = textColors.primary
                             )
                         }
                     }
@@ -371,7 +411,18 @@ fun CustomizationScreen(
             }
         }
 
-        // 0.2 Screen Dimensions & Automatic All-Screen Adaptation
+        // 0.1 OBD-II Multi-Adapter Connection (HAVAL H9 + Auto-Connect)
+        Obd2ConnectionCard(
+            settings = settings,
+            obdSnapshot = obdSnapshot,
+            onToggleAutoConnect = onToggleObdAutoConnect,
+            onSelectAdapterType = onSelectObdAdapterType,
+            onOpenDevicePicker = onOpenObdDevicePicker,
+            onAutoConnectNow = onAutoConnectObdNow,
+            onDisconnect = onDisconnectObd
+        )
+
+        // 0.2 Screen Dimensions, Top Bar Alignment/Size/Auto Mode & All-Screen Adaptation
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -389,7 +440,7 @@ fun CustomizationScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = accent.primary)
-                    Text("أبعاد الشاشة والتكيف التلقائي", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("أبعاد الشاشة وأيقونات الشريط العلوي", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
                 }
 
                 ScreenDimensionsControlsBody(
@@ -400,6 +451,9 @@ fun CustomizationScreen(
                     onManualScaleChange = onManualUiScaleChange,
                     onCarSplitChange = onCarSplitRatioChange,
                     onMarginChange = onScreenMarginChange,
+                    onToggleTopBarAutoMode = onToggleTopBarAutoMode,
+                    onSelectTopBarAlignment = onSelectTopBarAlignment,
+                    onTopBarScaleChange = onTopBarScaleChange,
                     onResetAuto = onResetScreenDimensionsAuto
                 )
             }
@@ -423,7 +477,7 @@ fun CustomizationScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accent.primary)
-                    Text("تعديل التبويبات والأيقونات والتنقل السهل", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("تعديل التبويبات والأيقونات والتنقل السهل", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
                 }
 
                 CockpitLayoutEditorContent(
@@ -440,7 +494,7 @@ fun CustomizationScreen(
             }
         }
 
-        // 1. Unified 4K Ready-Made Themes (all backgrounds live strictly inside Themes)
+        // 1. Unified 4K Ready-Made Themes
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -451,13 +505,12 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = accent.primary)
-                    Text("ثيمات 4K الجاهزة بألوان متناسقة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = "ثيمات 4K الجاهزة بألوان متناسقة",
+                    saveTag = "save_themes_button",
+                    toastText = "تم حفظ الثيم ✓"
+                )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ReadyThemePresets.presets.forEach { preset ->
@@ -497,12 +550,12 @@ fun CustomizationScreen(
                                         Text(
                                             text = preset.titleAr,
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = TextPrimary
+                                            color = textColors.heading
                                         )
                                         Text(
                                             text = preset.subtitleAr,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary
+                                            color = textColors.secondary
                                         )
                                     }
                                 }
@@ -530,6 +583,146 @@ fun CustomizationScreen(
             }
         }
 
+        // 1.5 Typography, Boldness & Font Color Customization
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("typography_customization_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.TextFormat,
+                    title = "الخطوط ووضوح العناوين وتلوين الخط",
+                    saveTag = "save_typography_button",
+                    toastText = "تم حفظ إعدادات الخطوط والألوان ✓"
+                )
+
+                Text("نوع الخط:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CockpitFontFamilyPreset.entries.forEach { preset ->
+                        val active = preset == settings.fontFamilyPreset
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectFontFamily(preset) }
+                                .testTag("font_family_${preset.id}"),
+                            color = if (active) accent.primary else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = preset.labelAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontFamily = fontFamilyForPreset(preset),
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (active) ObsidianBlack else textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.FormatSize, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "حجم الخطوط والعناوين: ${(settings.fontScaleMultiplier * 100).roundToInt()}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = textColors.primary
+                    )
+                }
+                Slider(
+                    value = settings.fontScaleMultiplier.coerceIn(0.95f, 1.40f),
+                    onValueChange = onFontScaleChange,
+                    valueRange = 0.95f..1.40f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent.primary,
+                        activeTrackColor = accent.primary,
+                        inactiveTrackColor = CockpitOutline
+                    ),
+                    modifier = Modifier.testTag("settings_font_scale_slider")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("تعريض الخط وتوضيح التفاصيل", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                        Text("يجعل عناوين التبويبات والأزرار أسمك وأوضح أثناء القيادة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    }
+                    Switch(
+                        checked = settings.boldTextEnabled,
+                        onCheckedChange = onToggleBoldText,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("settings_bold_text_switch")
+                    )
+                }
+
+                Text("لون الكتابات والعناوين:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CockpitTextColorPreset.entries.forEach { preset ->
+                        val active = preset == settings.fontColorPreset
+                        val previewColor = if (preset == CockpitTextColorPreset.THEME_HARMONY) accent.primary else preset.swatchColor
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectFontColor(preset) }
+                                .padding(4.dp)
+                                .testTag("font_color_${preset.id}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(previewColor),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (active) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = ObsidianBlack)
+                                }
+                            }
+                            Text(
+                                text = preset.labelAr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (active) accent.primary else textColors.secondary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 2. Customize Colors of All Tabs
         Surface(
             color = cardGlassColor,
@@ -541,15 +734,14 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Tab, contentDescription = null, tint = accent.primary)
-                    Text("تعديل ألوان جميع التبويبات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Tab,
+                    title = "تعديل ألوان جميع التبويبات",
+                    saveTag = "save_tab_colors_button",
+                    toastText = "تم حفظ ألوان التبويبات ✓"
+                )
 
-                Text("اختر تبويباً لتعديل لونه أو وحّد لون الجميع:", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                Text("اختر تبويباً لتعديل لونه أو وحّد لون الجميع:", style = MaterialTheme.typography.bodyMedium, color = textColors.secondary)
 
                 Row(
                     modifier = Modifier
@@ -581,13 +773,13 @@ fun CustomizationScreen(
                                         .clip(CircleShape)
                                         .background(currentTabColor)
                                 )
-                                Text(label, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Text(label, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
                             }
                         }
                     }
                 }
 
-                Text("لون التبويب المحدد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("لون التبويب المحدد:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -615,12 +807,12 @@ fun CustomizationScreen(
                                     Icon(Icons.Rounded.Check, contentDescription = null, tint = ObsidianBlack)
                                 }
                             }
-                            Text(swatch.nameAr, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(swatch.nameAr, style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                         }
                     }
                 }
 
-                Text("توحيد لون جميع التبويبات معاً:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("توحيد لون جميع التبويبات معاً:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -648,7 +840,7 @@ fun CustomizationScreen(
                                         .clip(CircleShape)
                                         .background(swatch.color)
                                 )
-                                Text(swatch.nameAr, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                                Text(swatch.nameAr, style = MaterialTheme.typography.labelSmall, color = textColors.primary)
                             }
                         }
                     }
@@ -670,18 +862,17 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Layers, contentDescription = null, tint = accent.primary)
-                    Text("شفافية الكل وخلفيات العداد والأيقونات والتبويبات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Layers,
+                    title = "شفافية الكل وخلفيات العداد والأيقونات",
+                    saveTag = "save_transparency_button",
+                    toastText = "تم حفظ الشفافية والخلفيات ✓"
+                )
 
                 Text(
                     text = "تعديل الشفافية للكل معاً: ${(combinedAlpha * 100).toInt()}% (قيمة أقل = شفافية أعلى للخلفية)",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
+                    color = textColors.secondary
                 )
                 Slider(
                     value = combinedAlpha,
@@ -715,7 +906,7 @@ fun CustomizationScreen(
                             border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                                Text(label, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Text(label, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
                             }
                         }
                     }
@@ -724,7 +915,7 @@ fun CustomizationScreen(
                 Text(
                     text = "شفافية العداد والأيقونات والشريط العلوي: ${(settings.hudBackgroundAlpha * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    color = textColors.secondary
                 )
                 Slider(
                     value = settings.hudBackgroundAlpha.coerceIn(0.05f, 0.85f),
@@ -741,7 +932,7 @@ fun CustomizationScreen(
                 Text(
                     text = "شفافية التبويبات السفلية: ${(settings.tabBackgroundAlpha * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    color = textColors.secondary
                 )
                 Slider(
                     value = settings.tabBackgroundAlpha.coerceIn(0.05f, 0.88f),
@@ -755,7 +946,7 @@ fun CustomizationScreen(
                     modifier = Modifier.testTag("settings_tab_transparency_slider")
                 )
 
-                Text("لون ونمط الخلفية الزجاجية للعداد والأيقونات والتبويبات:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("لون ونمط الخلفية الزجاجية:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -785,7 +976,7 @@ fun CustomizationScreen(
                                         .clip(CircleShape)
                                         .background(if (bgStyle == HudBackgroundStyle.THEME_HARMONY) accent.primary else bgStyle.swatchColor)
                                 )
-                                Text(bgStyle.labelAr, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Text(bgStyle.labelAr, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
                             }
                         }
                     }
@@ -804,13 +995,12 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.ColorLens, contentDescription = null, tint = accent.primary)
-                    Text("لون الإضاءة العامة للتطبيق", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.ColorLens,
+                    title = "لون الإضاءة العامة للتطبيق",
+                    saveTag = "save_accent_theme_button",
+                    toastText = "تم حفظ لون الإضاءة ✓"
+                )
 
                 Row(
                     modifier = Modifier
@@ -841,7 +1031,7 @@ fun CustomizationScreen(
                                         .clip(CircleShape)
                                         .background(theme.primary)
                                 )
-                                Text(theme.titleAr, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                Text(theme.titleAr, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
                             }
                         }
                     }
@@ -849,7 +1039,7 @@ fun CustomizationScreen(
             }
         }
 
-        // 4. Speedometer Style & Size + Compass Size Customization
+        // 4. Speedometer Style & Size + Compass Size + Trip Scale
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -860,15 +1050,14 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.Speed, contentDescription = null, tint = accent.primary)
-                    Text("حجم ونمط عداد السرعة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Speed,
+                    title = "حجم ونمط عداد السرعة والبوصلة",
+                    saveTag = "save_speedometer_settings_button",
+                    toastText = "تم حفظ إعدادات العدادات ✓"
+                )
 
-                Text("الحجم المرن: ${(settings.speedometerCustomScale * 100).toInt()}% (أو اسحب باليد من الشاشة الرئيسية)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("الحجم المرن لعداد السرعة: ${(settings.speedometerCustomScale * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 Slider(
                     value = settings.speedometerCustomScale.coerceIn(0.75f, 1.65f),
                     onValueChange = onSpeedometerCustomScaleChange,
@@ -877,16 +1066,16 @@ fun CustomizationScreen(
                         thumbColor = accent.primary,
                         activeTrackColor = accent.primary,
                         inactiveTrackColor = CockpitOutline
-                    )
+                    ),
+                    modifier = Modifier.testTag("settings_speed_custom_scale_slider")
                 )
 
-                Text("أحجام جاهزة سريعة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SpeedometerSize.entries.forEach { sizeOpt ->
-                        val active = sizeOpt == settings.speedometerSize
+                        val selected = sizeOpt == settings.speedometerSize
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -894,22 +1083,22 @@ fun CustomizationScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onSelectSpeedometerSize(sizeOpt) }
                                 .testTag("speed_size_${sizeOpt.id}"),
-                            color = if (active) accent.primary else CockpitCardElevated,
+                            color = if (selected) accent.primary else CockpitCardElevated,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                            border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = sizeOpt.labelAr,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (active) ObsidianBlack else TextPrimary
+                                    color = if (selected) ObsidianBlack else textColors.primary,
+                                    style = MaterialTheme.typography.labelLarge
                                 )
                             }
                         }
                     }
                 }
 
-                Text("نمط العداد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("نمط العداد:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 SpeedometerStyle.entries.forEach { style ->
                     val active = style == settings.speedometerStyle
                     Surface(
@@ -929,8 +1118,8 @@ fun CustomizationScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
-                                Text(style.titleAr, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text(style.subtitleAr, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                Text(style.titleAr, style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                                Text(style.subtitleAr, style = MaterialTheme.typography.bodyMedium, color = textColors.secondary)
                             }
                             if (active) {
                                 Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary)
@@ -938,6 +1127,7 @@ fun CustomizationScreen(
                         }
                     }
                 }
+
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -945,9 +1135,9 @@ fun CustomizationScreen(
                 ) {
                     Icon(Icons.Rounded.Explore, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "حجم البوصلة المباشرة: ${(settings.compassCustomScale * 100).toInt()}% (أو بالتكبير بالإصبعين)",
+                        text = "حجم البوصلة المباشرة: ${(settings.compassCustomScale * 100).toInt()}%",
                         style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary
+                        color = textColors.primary
                     )
                 }
                 Slider(
@@ -976,7 +1166,7 @@ fun CustomizationScreen(
                         Text(
                             text = "حجم عداد الرحلات: ${(settings.tripCustomScale * 100).toInt()}%",
                             style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
+                            color = textColors.primary
                         )
                     }
                     Surface(
@@ -1012,7 +1202,7 @@ fun CustomizationScreen(
             }
         }
 
-        // 5. Eye Comfort & Speed Limit & Units
+        // 5. GPS Speed Limit Alert, 10s Alarm / 30s Banner, Eye Comfort & Units
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1023,18 +1213,64 @@ fun CustomizationScreen(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Brightness4,
+                    title = "تنبيه السرعة GPS والمنبه وراحة العين",
+                    saveTag = "save_alerts_and_units_button",
+                    toastText = "تم حفظ إعدادات التنبيه والوحدات ✓"
+                )
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Brightness4, contentDescription = null, tint = accent.primary)
-                    Text("فلتر راحة العين وإعدادات التنبيه", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("نطاق السرعة التلقائي من GPS الشارع", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                        Text("يقرأ سرعة الطريق واسم الشارع تلقائياً عند دخوله", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    }
+                    Switch(
+                        checked = settings.gpsAutoSpeedLimit,
+                        onCheckedChange = onToggleGpsAutoSpeedLimit,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("settings_gps_auto_speed_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Column {
+                            Text("نغمة تنبيه مرتفعة (10 ثوانٍ) وإشعار 30 ثانية", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                            Text("تعمل عند تجاوز السرعة أو دخول شارع جديد أو تذكير الصيانة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                        }
+                    }
+                    Switch(
+                        checked = settings.speedAlertSoundEnabled,
+                        onCheckedChange = onToggleSpeedAlertSound,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("settings_alert_sound_switch")
+                    )
                 }
 
                 Text(
                     text = "تعتيم ليلي دافئ (تقليل الضوء الأزرق): ${(settings.eyeComfortLevel * 200).toInt()}%",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
+                    color = textColors.secondary
                 )
                 Slider(
                     value = settings.eyeComfortLevel,
@@ -1048,9 +1284,9 @@ fun CustomizationScreen(
                 )
 
                 Text(
-                    text = "تنبيه تجاوز السرعة القصوى للشارع: ${settings.speedLimitKmh} كم/س",
+                    text = "الحد اليدوي / الافتراضي لتجاوز السرعة: ${settings.speedLimitKmh} كم/س",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary
+                    color = textColors.secondary
                 )
                 Slider(
                     value = settings.speedLimitKmh.toFloat(),
@@ -1069,7 +1305,7 @@ fun CustomizationScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("وحدة قياس ضغط الإطارات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("وحدة قياس ضغط الإطارات", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TirePressureUnit.entries.forEach { unit ->
                             val selected = unit == settings.tirePressureUnit
@@ -1088,7 +1324,7 @@ fun CustomizationScreen(
                                 ) {
                                     Text(
                                         text = unit.label,
-                                        color = if (selected) ObsidianBlack else TextPrimary,
+                                        color = if (selected) ObsidianBlack else textColors.primary,
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -1096,6 +1332,57 @@ fun CustomizationScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeaderWithSave(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    saveTag: String,
+    toastText: String
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent.primary)
+            Text(title, style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+        }
+        Surface(
+            modifier = Modifier
+                .heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable {
+                    Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                }
+                .testTag(saveTag),
+            color = accent.primary,
+            shape = RoundedCornerShape(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "حفظ",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = ObsidianBlack
+                )
             }
         }
     }

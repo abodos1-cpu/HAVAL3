@@ -2,10 +2,17 @@ package com.example.ui.components
 
 import android.content.Intent
 import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,12 +41,14 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
@@ -82,6 +91,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.compassDirectionAr
@@ -94,6 +104,7 @@ import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
@@ -114,6 +125,7 @@ fun TopStatusBar(
     hudBackgroundAlpha: Float,
     isMiniMapOpen: Boolean,
     hasGpsLock: Boolean,
+    isObdConnected: Boolean = false,
     selectedCityId: String,
     isCompact: Boolean,
     canNavigateBack: Boolean,
@@ -121,17 +133,37 @@ fun TopStatusBar(
     showTopDimensions: Boolean = true,
     showTopConnectivity: Boolean = true,
     showTopMiniMap: Boolean = true,
+    topBarAutoMode: Boolean = true,
+    topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
+    topBarIconsScale: Float = 0.94f,
     onBackToHome: () -> Unit,
     onOpenScreenDimensions: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onOpenObdPicker: () -> Unit = {},
     onToggleMiniMap: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
     val glassColor = resolveHudGlassColor(hudBackgroundStyle, accent, hudBackgroundAlpha)
     var showCityPicker by remember { mutableStateOf(false) }
+
+    val activeIconScale = if (topBarAutoMode) {
+        if (isCompact) 0.90f else 0.94f
+    } else {
+        topBarIconsScale.coerceIn(0.75f, 1.30f)
+    }
+    val horizontalAlign = when {
+        topBarAutoMode || topBarIconsAlignment == TopIconsAlignment.AUTO -> {
+            if (isCompact) Alignment.Start else Alignment.CenterHorizontally
+        }
+        topBarIconsAlignment == TopIconsAlignment.LEFT -> Alignment.Start
+        topBarIconsAlignment == TopIconsAlignment.CENTER -> Alignment.CenterHorizontally
+        topBarIconsAlignment == TopIconsAlignment.RIGHT -> Alignment.End
+        else -> Alignment.Start
+    }
 
     Box(
         modifier = modifier
@@ -177,6 +209,7 @@ fun TopStatusBar(
                                 ProfessionalWeatherPill(
                                     weather = weather,
                                     surfaceColor = glassColor,
+                                    scale = activeIconScale,
                                     onClick = { showCityPicker = true }
                                 )
                             }
@@ -187,7 +220,7 @@ fun TopStatusBar(
                                     fontWeight = FontWeight.Bold,
                                     fontFeatureSettings = "tnum"
                                 ),
-                                color = TextPrimary,
+                                color = textColors.heading,
                                 modifier = Modifier.testTag("top_clock_block")
                             )
                         }
@@ -199,25 +232,29 @@ fun TopStatusBar(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start),
+                            horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             LiveConnectivityStatusCluster(
                                 clockDate = clockDate,
                                 connectivity = connectivity,
                                 hasGpsLock = hasGpsLock,
+                                isObdConnected = isObdConnected,
                                 isMiniMapOpen = isMiniMapOpen,
                                 surfaceColor = glassColor,
                                 compact = true,
+                                scale = activeIconScale,
                                 showConnectivity = showTopConnectivity,
                                 showMiniMap = showTopMiniMap,
                                 onRequestLocationPermission = onRequestLocationPermission,
+                                onOpenObdPicker = onOpenObdPicker,
                                 onToggleMiniMap = onToggleMiniMap
                             )
                             if (showTopDimensions) {
                                 ScreenDimensionsButton(
                                     accentColor = accent.primary,
                                     surfaceColor = glassColor,
+                                    scale = activeIconScale,
                                     onClick = onOpenScreenDimensions
                                 )
                             }
@@ -226,7 +263,7 @@ fun TopStatusBar(
                 }
             }
         } else {
-            // Wide Car Head Unit Header: < HAVAL on left, Dimensions + Weather + GPS/Net/BT/MiniMap shifted leftward, Clock on trailing edge
+            // Wide Car Head Unit Header: < car-launcher on left, configurable Left/Center/Right/Auto icon cluster, Clock on trailing edge
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     modifier = Modifier
@@ -248,12 +285,13 @@ fun TopStatusBar(
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.Start)
+                        horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign)
                     ) {
                         if (showTopDimensions) {
                             ScreenDimensionsButton(
                                 accentColor = accent.primary,
                                 surfaceColor = glassColor,
+                                scale = activeIconScale,
                                 onClick = onOpenScreenDimensions
                             )
                         }
@@ -261,6 +299,7 @@ fun TopStatusBar(
                             ProfessionalWeatherPill(
                                 weather = weather,
                                 surfaceColor = glassColor,
+                                scale = activeIconScale,
                                 onClick = { showCityPicker = true }
                             )
                         }
@@ -268,12 +307,15 @@ fun TopStatusBar(
                             clockDate = clockDate,
                             connectivity = connectivity,
                             hasGpsLock = hasGpsLock,
+                            isObdConnected = isObdConnected,
                             isMiniMapOpen = isMiniMapOpen,
                             surfaceColor = glassColor,
                             compact = true,
+                            scale = activeIconScale,
                             showConnectivity = showTopConnectivity,
                             showMiniMap = showTopMiniMap,
                             onRequestLocationPermission = onRequestLocationPermission,
+                            onOpenObdPicker = onOpenObdPicker,
                             onToggleMiniMap = onToggleMiniMap
                         )
                     }
@@ -284,10 +326,10 @@ fun TopStatusBar(
                         text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
                         style = MaterialTheme.typography.titleSmall.copy(
                             fontFamily = ChakraPetchFontFamily,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum"
                         ),
-                        color = TextPrimary,
+                        color = textColors.heading,
                         maxLines = 1,
                         modifier = Modifier
                             .padding(end = 2.dp)
@@ -587,13 +629,18 @@ fun LiveCompassIndicator(
                     }
                 },
                 confirmButton = {
+                    val compassCtx = LocalContext.current
                     TextButton(
                         onClick = {
+                            onScaleChange(activeScale)
                             onRequestLocationPermission()
+                            Toast.makeText(compassCtx, "تم حفظ حجم البوصلة وتحديث GPS ✓", Toast.LENGTH_SHORT).show()
                             showCompassSizeDialog = false
                         }
                     ) {
-                        Text("تفعيل/تحديث GPS", color = accentColor)
+                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accentColor, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("حفظ وتحديث GPS", color = accentColor)
                     }
                 },
                 dismissButton = {
@@ -629,17 +676,18 @@ private fun HavalLogoHeader(
             modifier = Modifier.size(22.dp)
         )
         Text(
-            text = "HAVAL",
+            text = "car-launcher",
             style = TextStyle(
                 fontFamily = ChakraPetchFontFamily,
-                fontSize = 19.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 fontStyle = FontStyle.Italic,
-                letterSpacing = 2.5.sp,
+                letterSpacing = 0.8.sp,
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0))
+                    colors = listOf(Color(0xFFF8FAFC), accentColor, Color(0xFFE2E8F0))
                 )
-            )
+            ),
+            maxLines = 1
         )
     }
 }
@@ -649,12 +697,15 @@ private fun LiveConnectivityStatusCluster(
     clockDate: ClockDateState,
     connectivity: SystemConnectivityState,
     hasGpsLock: Boolean,
+    isObdConnected: Boolean,
     isMiniMapOpen: Boolean,
     surfaceColor: Color,
     compact: Boolean,
+    scale: Float = 1.0f,
     showConnectivity: Boolean,
     showMiniMap: Boolean,
     onRequestLocationPermission: () -> Unit,
+    onOpenObdPicker: () -> Unit,
     onToggleMiniMap: () -> Unit
 ) {
     val context = LocalContext.current
@@ -671,7 +722,7 @@ private fun LiveConnectivityStatusCluster(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy((4f * scale).dp),
         modifier = Modifier.testTag("top_connectivity_cluster")
     ) {
         if (!compact) {
@@ -691,10 +742,23 @@ private fun LiveConnectivityStatusCluster(
 
         if (showConnectivity) {
             ConnectivityStatusChip(
+                icon = Icons.Rounded.DirectionsCar,
+                label = "OBD",
+                isConnected = isObdConnected,
+                neutralWhenDisconnected = true,
+                surfaceColor = surfaceColor,
+                scale = scale,
+                contentDescription = if (isObdConnected) "OBD متصل بكمبيوتر السيارة" else "إعدادات وصلة OBD",
+                testTag = "status_obd_chip",
+                onClick = onOpenObdPicker
+            )
+
+            ConnectivityStatusChip(
                 icon = Icons.Rounded.GpsFixed,
                 label = "GPS",
                 isConnected = hasGpsLock,
                 surfaceColor = surfaceColor,
+                scale = scale,
                 contentDescription = if (hasGpsLock) "GPS متصل" else "GPS غير متصل",
                 testTag = "status_gps_chip",
                 onClick = onRequestLocationPermission
@@ -705,6 +769,7 @@ private fun LiveConnectivityStatusCluster(
                 label = "نت",
                 isConnected = connectivity.isInternetConnected,
                 surfaceColor = surfaceColor,
+                scale = scale,
                 contentDescription = if (connectivity.isInternetConnected) "الإنترنت متصل" else "الإنترنت مقطوع",
                 testTag = "status_internet_chip",
                 onClick = { openAndroidSettings(Settings.ACTION_WIFI_SETTINGS) }
@@ -715,6 +780,7 @@ private fun LiveConnectivityStatusCluster(
                 label = "بلوتوث",
                 isConnected = connectivity.isBluetoothConnected,
                 surfaceColor = surfaceColor,
+                scale = scale,
                 contentDescription = if (connectivity.isBluetoothConnected) "البلوتوث متصل" else "البلوتوث غير متصل",
                 testTag = "status_bluetooth_chip",
                 onClick = { openAndroidSettings(Settings.ACTION_BLUETOOTH_SETTINGS) }
@@ -725,6 +791,7 @@ private fun LiveConnectivityStatusCluster(
             MiniGoogleMapShortcut(
                 isConnected = hasGpsLock || connectivity.isInternetConnected,
                 isSelected = isMiniMapOpen,
+                scale = scale,
                 onClick = onToggleMiniMap
             )
         }
@@ -736,16 +803,23 @@ private fun ConnectivityStatusChip(
     icon: ImageVector,
     label: String,
     isConnected: Boolean,
+    neutralWhenDisconnected: Boolean = false,
     surfaceColor: Color,
+    scale: Float = 1.0f,
     contentDescription: String,
     testTag: String,
     onClick: () -> Unit
 ) {
-    val statusColor = if (isConnected) StatusOptimal else StatusCritical
+    val accent = LocalCockpitAccent.current
+    val statusColor = when {
+        isConnected -> StatusOptimal
+        neutralWhenDisconnected -> accent.primary
+        else -> StatusCritical
+    }
     Surface(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .widthIn(min = 34.dp)
+            .widthIn(min = (34f * scale).dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
@@ -754,7 +828,7 @@ private fun ConnectivityStatusChip(
         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = (5f * scale).dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -762,12 +836,12 @@ private fun ConnectivityStatusChip(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = statusColor,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size((15f * scale).dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.5.sp,
+                    fontSize = (8.8f * scale).sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = statusColor,
@@ -781,13 +855,14 @@ private fun ConnectivityStatusChip(
 private fun MiniGoogleMapShortcut(
     isConnected: Boolean,
     isSelected: Boolean,
+    scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
     val statusColor = if (isConnected) StatusOptimal else StatusCritical
     Surface(
         modifier = Modifier
-            .size(width = 46.dp, height = 48.dp)
+            .size(width = (46f * scale).dp.coerceAtLeast(42.dp), height = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
@@ -863,24 +938,26 @@ private fun MiniGoogleMapShortcut(
 fun ProfessionalWeatherPill(
     weather: WeatherUiState,
     surfaceColor: Color,
+    scale: Float = 1.0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .widthIn(max = 122.dp)
+            .widthIn(max = (128f * scale).dp)
             .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onClick)
             .testTag("weather_pill"),
         color = surfaceColor,
         shape = RoundedCornerShape(11.dp),
-        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = (6f * scale).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -890,12 +967,12 @@ fun ProfessionalWeatherPill(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "جاري تحديث الطقس",
                             tint = accent.primary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size((15f * scale).dp)
                         )
                         Text(
                             text = "الطقس...",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = textColors.secondary,
                             maxLines = 1
                         )
                     }
@@ -903,16 +980,17 @@ fun ProfessionalWeatherPill(
                     is WeatherUiState.Ready -> {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size((26f * scale).dp.coerceIn(22.dp, 34.dp))
                                 .clip(CircleShape)
                                 .background(accent.primarySoft),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = weatherIcon(weather.weatherCode, weather.isDay),
-                                contentDescription = weather.conditionAr,
-                                tint = weatherIconTint(weather.weatherCode, weather.isDay, accent.primary),
-                                modifier = Modifier.size(14.dp)
+                            AnimatedWeatherGlyph(
+                                weatherCode = weather.weatherCode,
+                                isDay = weather.isDay,
+                                accentPrimary = accent.primary,
+                                accentSecondary = accent.secondary,
+                                modifier = Modifier.size((20f * scale).dp.coerceIn(16.dp, 26.dp))
                             )
                         }
                         Column {
@@ -924,14 +1002,18 @@ fun ProfessionalWeatherPill(
                                     text = "${weather.temperatureC}°",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontFamily = ChakraPetchFontFamily,
-                                        fontWeight = FontWeight.Bold,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = (13f * scale).sp,
                                         fontFeatureSettings = "tnum"
                                     ),
-                                    color = TextPrimary
+                                    color = textColors.primary
                                 )
                                 Text(
                                     text = weather.cityNameAr,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = (10f * scale).sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     color = accent.primary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -939,8 +1021,8 @@ fun ProfessionalWeatherPill(
                             }
                             Text(
                                 text = weather.conditionAr,
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = (9f * scale).sp),
+                                color = textColors.secondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -948,16 +1030,17 @@ fun ProfessionalWeatherPill(
                     }
 
                     is WeatherUiState.Error -> {
-                        Icon(
-                            imageVector = Icons.Rounded.Cloud,
-                            contentDescription = "حالة الطقس",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(14.dp)
+                        AnimatedWeatherGlyph(
+                            weatherCode = 2,
+                            isDay = true,
+                            accentPrimary = accent.primary,
+                            accentSecondary = accent.secondary,
+                            modifier = Modifier.size((18f * scale).dp)
                         )
                         Text(
                             text = weather.cityNameAr,
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
+                            color = textColors.secondary,
                             maxLines = 1
                         )
                     }
@@ -968,11 +1051,137 @@ fun ProfessionalWeatherPill(
 }
 
 @Composable
+fun AnimatedWeatherGlyph(
+    weatherCode: Int,
+    isDay: Boolean,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "weather_anim")
+    val spinDeg by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
+        label = "sun_spin"
+    )
+    val drift by transition.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(tween(2400), repeatMode = RepeatMode.Reverse),
+        label = "cloud_drift"
+    )
+    val dropPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "rain_drop"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w / 2f
+        val cy = h / 2f
+
+        when (weatherCode) {
+            0 -> {
+                if (isDay) {
+                    // Rotating sun rays themed with active accent colors
+                    rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
+                        val rayCount = 8
+                        for (i in 0 until rayCount) {
+                            val angle = (i * (360f / rayCount)) * (PI / 180.0)
+                            val inner = w * 0.28f
+                            val outer = w * 0.46f
+                            drawLine(
+                                color = accentSecondary,
+                                start = Offset(cx + (cos(angle) * inner).toFloat(), cy + (sin(angle) * inner).toFloat()),
+                                end = Offset(cx + (cos(angle) * outer).toFloat(), cy + (sin(angle) * outer).toFloat()),
+                                strokeWidth = 1.6.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                    drawCircle(
+                        brush = Brush.radialGradient(listOf(accentPrimary, accentSecondary)),
+                        radius = w * 0.22f,
+                        center = Offset(cx, cy)
+                    )
+                } else {
+                    // Twinkling stars + theme crescent moon
+                    drawCircle(
+                        color = accentPrimary,
+                        radius = w * 0.26f,
+                        center = Offset(cx - w * 0.04f, cy)
+                    )
+                    drawCircle(
+                        color = Color(0xFF0A1220),
+                        radius = w * 0.22f,
+                        center = Offset(cx + w * 0.08f, cy - h * 0.06f)
+                    )
+                    val twinkleAlpha = 0.45f + (abs(drift) / 1.6f) * 0.55f
+                    drawCircle(
+                        color = accentSecondary.copy(alpha = twinkleAlpha),
+                        radius = 1.5.dp.toPx(),
+                        center = Offset(w * 0.80f, h * 0.24f)
+                    )
+                }
+            }
+            51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99 -> {
+                // Drifting cloud + falling animated raindrops / lightning
+                val cloudCx = cx + drift.dp.toPx() * 0.6f
+                drawCircle(color = accentSecondary.copy(alpha = 0.9f), radius = w * 0.19f, center = Offset(cloudCx - w * 0.14f, cy - h * 0.06f))
+                drawCircle(color = accentPrimary, radius = w * 0.23f, center = Offset(cloudCx + w * 0.05f, cy - h * 0.12f))
+                drawCircle(color = accentSecondary.copy(alpha = 0.95f), radius = w * 0.17f, center = Offset(cloudCx + w * 0.22f, cy - h * 0.05f))
+
+                if (weatherCode in listOf(95, 96, 99)) {
+                    val boltAlpha = if (dropPhase > 0.5f) 1f else 0.35f
+                    val bolt = Path().apply {
+                        moveTo(cx + w * 0.02f, cy + h * 0.06f)
+                        lineTo(cx - w * 0.08f, cy + h * 0.24f)
+                        lineTo(cx + w * 0.02f, cy + h * 0.24f)
+                        lineTo(cx - w * 0.06f, cy + h * 0.42f)
+                    }
+                    drawPath(bolt, color = Color(0xFFFBBF24).copy(alpha = boltAlpha), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+                } else {
+                    for (i in -1..1) {
+                        val rx = cx + i * w * 0.18f
+                        val yOffset = ((dropPhase + (i + 1) * 0.25f) % 1f) * h * 0.24f
+                        drawLine(
+                            color = accentPrimary,
+                            start = Offset(rx, cy + h * 0.12f + yOffset * 0.4f),
+                            end = Offset(rx - w * 0.04f, cy + h * 0.26f + yOffset * 0.4f),
+                            strokeWidth = 1.6.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+            else -> {
+                // Soft sun/moon peeking behind drifting theme-colored cloud
+                drawCircle(
+                    color = accentSecondary.copy(alpha = 0.85f),
+                    radius = w * 0.16f,
+                    center = Offset(cx + w * 0.16f, cy - h * 0.16f)
+                )
+                val cloudCx = cx + drift.dp.toPx() * 0.8f
+                drawCircle(color = accentPrimary.copy(alpha = 0.92f), radius = w * 0.20f, center = Offset(cloudCx - w * 0.14f, cy + h * 0.06f))
+                drawCircle(color = Color.White.copy(alpha = 0.92f), radius = w * 0.23f, center = Offset(cloudCx + w * 0.04f, cy))
+                drawCircle(color = accentPrimary.copy(alpha = 0.92f), radius = w * 0.17f, center = Offset(cloudCx + w * 0.20f, cy + h * 0.06f))
+            }
+        }
+    }
+}
+
+@Composable
 private fun ScreenDimensionsButton(
     accentColor: Color,
     surfaceColor: Color,
+    scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
+    val textColors = LocalCockpitTextColors.current
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = Modifier
@@ -985,7 +1194,7 @@ private fun ScreenDimensionsButton(
             border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -993,12 +1202,15 @@ private fun ScreenDimensionsButton(
                     imageVector = Icons.Rounded.AspectRatio,
                     contentDescription = "تعديل أبعاد الشاشة",
                     tint = accentColor,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size((15f * scale).dp)
                 )
                 Text(
                     text = "الأبعاد",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = TextPrimary,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = (10f * scale).sp
+                    ),
+                    color = textColors.primary,
                     maxLines = 1
                 )
             }
@@ -1069,8 +1281,16 @@ private fun WeatherCityDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onRefresh) {
-                    Text("تحديث الآن", color = LocalCockpitAccent.current.primary)
+                val cityCtx = LocalContext.current
+                TextButton(
+                    onClick = {
+                        Toast.makeText(cityCtx, "تم حفظ المدينة وتحديث الطقس ✓", Toast.LENGTH_SHORT).show()
+                        onRefresh()
+                    }
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = LocalCockpitAccent.current.primary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("حفظ وتحديث", color = LocalCockpitAccent.current.primary)
                 }
             },
             dismissButton = {

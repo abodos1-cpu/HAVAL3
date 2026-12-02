@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -56,6 +57,7 @@ import com.example.ui.components.FloatingMiniMapOverlay
 import com.example.ui.components.HomeCockpitStage
 import com.example.ui.components.MediaScreen
 import com.example.ui.components.NavigationScreen
+import com.example.ui.components.Obd2DevicePickerDialog
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
@@ -78,6 +80,29 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showMiniMapOverlay by remember { mutableStateOf(false) }
     var isEditLayoutMode by remember { mutableStateOf(false) }
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
+    var showObdDeviceDialog by remember { mutableStateOf(false) }
+
+    val bluetoothPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            arrayOf(
+                Manifest.permission.BLUETOOTH_CONNECT,
+                Manifest.permission.BLUETOOTH_SCAN
+            )
+        } else {
+            arrayOf(
+                Manifest.permission.BLUETOOTH,
+                Manifest.permission.BLUETOOTH_ADMIN
+            )
+        }
+    }
+
+    val hasBluetoothPermissions = remember(context) {
+        {
+            bluetoothPermissions.all { perm ->
+                ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -85,6 +110,17 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         viewModel.onLocationPermissionResult(granted)
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val btGranted = bluetoothPermissions.all { perm -> result[perm] == true }
+        viewModel.onBluetoothPermissionResult(btGranted)
+        showObdDeviceDialog = true
+        if (btGranted) {
+            viewModel.scanObdDevices()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -100,6 +136,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         if (fineGranted || coarseGranted) {
             viewModel.onLocationPermissionResult(true)
         }
+        if (hasBluetoothPermissions()) {
+            viewModel.onBluetoothPermissionResult(true)
+        }
     }
 
     val requestLocationPermissions = {
@@ -109,6 +148,15 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 Manifest.permission.ACCESS_COARSE_LOCATION
             )
         )
+    }
+
+    val openObdPickerWithPermission = {
+        if (hasBluetoothPermissions()) {
+            viewModel.scanObdDevices()
+            showObdDeviceDialog = true
+        } else {
+            bluetoothPermissionLauncher.launch(bluetoothPermissions)
+        }
     }
 
     fun openGoogleMaps() {
@@ -152,7 +200,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        HavalCockpitTheme(accentTheme = state.settings.accentTheme) {
+        HavalCockpitTheme(
+            accentTheme = state.settings.accentTheme,
+            fontFamilyPreset = state.settings.fontFamilyPreset,
+            fontScaleMultiplier = state.settings.fontScaleMultiplier,
+            boldTextEnabled = state.settings.boldTextEnabled,
+            fontColorPreset = state.settings.fontColorPreset
+        ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -226,6 +280,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
                                 isMiniMapOpen = showMiniMapOverlay,
                                 hasGpsLock = state.telemetry.hasGpsLock,
+                                isObdConnected = state.telemetry.isObdConnected,
                                 selectedCityId = state.settings.selectedCityId,
                                 isCompact = !isWideScreen,
                                 canNavigateBack = currentDestination != CockpitDestination.COCKPIT,
@@ -233,12 +288,16 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 showTopDimensions = state.settings.showTopDimensions,
                                 showTopConnectivity = state.settings.showTopConnectivity,
                                 showTopMiniMap = state.settings.showTopMiniMap,
+                                topBarAutoMode = state.settings.topBarAutoMode,
+                                topBarIconsAlignment = state.settings.topBarIconsAlignment,
+                                topBarIconsScale = state.settings.topBarIconsScale,
                                 onBackToHome = {
                                     isEditLayoutMode = false
                                     currentDestination = CockpitDestination.COCKPIT
                                 },
                                 onOpenScreenDimensions = { showScreenDimensionsDialog = true },
                                 onRequestLocationPermission = requestLocationPermissions,
+                                onOpenObdPicker = openObdPickerWithPermission,
                                 onToggleMiniMap = { showMiniMapOverlay = !showMiniMapOverlay },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
                                 onRefreshWeather = viewModel::refreshWeather
@@ -285,6 +344,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 onCycleStreetSpeedLimit = viewModel::cycleStreetSpeedLimit,
                                                 onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
                                                 onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
+                                                onStopAlertTone = viewModel::stopAlertTone,
+                                                onDismissAlerts = viewModel::dismissActiveAlerts,
                                                 onNavigate = {
                                                     isEditLayoutMode = false
                                                     currentDestination = it
@@ -352,6 +413,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             ) {
                                                 MediaScreen(
                                                     music = state.music,
+                                                    onSelectCategory = viewModel::selectQuranCategory,
                                                     onTogglePlayPause = viewModel::togglePlayPause,
                                                     onNext = viewModel::nextTrack,
                                                     onPrevious = viewModel::previousTrack,
@@ -376,7 +438,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     isWide = isWideScreen,
                                                     onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
                                                     onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                    onToggleTireTest = viewModel::toggleLowTirePressureDemo
+                                                    onToggleTireTest = viewModel::toggleLowTirePressureDemo,
+                                                    onToggleObdAutoConnect = viewModel::setObdAutoConnect,
+                                                    onSelectObdAdapterType = viewModel::setObdAdapterType,
+                                                    onOpenObdDevicePicker = openObdPickerWithPermission,
+                                                    onAutoConnectObdNow = viewModel::autoConnectObdNow,
+                                                    onDisconnectObd = viewModel::disconnectObd
                                                 )
                                             }
                                         }
@@ -424,12 +491,25 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onManualUiScaleChange = viewModel::setManualUiScale,
                                                     onCarSplitRatioChange = viewModel::setCarSplitRatio,
                                                     onScreenMarginChange = viewModel::setScreenMarginDp,
+                                                    onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
+                                                    onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
+                                                    onTopBarScaleChange = viewModel::setTopBarIconsScale,
                                                     onResetScreenDimensionsAuto = viewModel::resetScreenDimensionsToAuto,
+                                                    onSelectFontFamily = viewModel::setFontFamilyPreset,
+                                                    onFontScaleChange = viewModel::setFontScaleMultiplier,
+                                                    onToggleBoldText = viewModel::setBoldTextEnabled,
+                                                    onSelectFontColor = viewModel::setFontColorPreset,
                                                     onEyeComfortChange = viewModel::setEyeComfortLevel,
                                                     onPressureUnitChange = viewModel::setTirePressureUnit,
                                                     onSpeedLimitChange = viewModel::setSpeedLimitKmh,
                                                     onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
-                                                    onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled
+                                                    onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
+                                                    obdSnapshot = state.obdSnapshot,
+                                                    onToggleObdAutoConnect = viewModel::setObdAutoConnect,
+                                                    onSelectObdAdapterType = viewModel::setObdAdapterType,
+                                                    onOpenObdDevicePicker = openObdPickerWithPermission,
+                                                    onAutoConnectObdNow = viewModel::autoConnectObdNow,
+                                                    onDisconnectObd = viewModel::disconnectObd
                                                 )
                                             }
                                         }
@@ -491,6 +571,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onManualScaleChange = viewModel::setManualUiScale,
                                 onCarSplitChange = viewModel::setCarSplitRatio,
                                 onMarginChange = viewModel::setScreenMarginDp,
+                                onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
+                                onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
+                                onTopBarScaleChange = viewModel::setTopBarIconsScale,
                                 onResetAuto = viewModel::resetScreenDimensionsToAuto,
                                 onDismiss = { showScreenDimensionsDialog = false }
                             )
@@ -515,6 +598,27 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 },
                                 onResetLayout = viewModel::resetLayoutToDefault,
                                 onDismiss = { showLayoutEditorDialog = false }
+                            )
+                        }
+
+                        if (showObdDeviceDialog) {
+                            Obd2DevicePickerDialog(
+                                settings = state.settings,
+                                obdSnapshot = state.obdSnapshot,
+                                devices = state.obdDevices,
+                                onScanDevices = {
+                                    if (hasBluetoothPermissions()) {
+                                        viewModel.scanObdDevices()
+                                    } else {
+                                        bluetoothPermissionLauncher.launch(bluetoothPermissions)
+                                    }
+                                },
+                                onSelectDevice = viewModel::connectObdDevice,
+                                onConnectWifi = viewModel::connectObdWifi,
+                                onSelectAdapterType = viewModel::setObdAdapterType,
+                                onToggleAutoConnect = viewModel::setObdAutoConnect,
+                                onDisconnect = viewModel::disconnectObd,
+                                onDismiss = { showObdDeviceDialog = false }
                             )
                         }
                     }

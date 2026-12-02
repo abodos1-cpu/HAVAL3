@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -10,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,21 +24,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,21 +55,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.data.audio.MusicPlayerState
+import com.example.data.audio.QuranStationCategory
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalCockpitAccent
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.StatusOptimal
 
 @Composable
 fun MusicPlayerCard(
@@ -77,6 +83,7 @@ fun MusicPlayerCard(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
     val track = music.currentTrack
 
     Surface(
@@ -101,15 +108,15 @@ fun MusicPlayerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = "مشغل الموسيقى",
+                        imageVector = Icons.Rounded.MenuBook,
+                        contentDescription = "إذاعة القرآن الكريم",
                         tint = accent.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "مشغل الموسيقى",
+                        text = "إذاعة القرآن الكريم",
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
+                        color = textColors.heading
                     )
                 }
 
@@ -121,8 +128,8 @@ fun MusicPlayerCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
-                        contentDescription = "فتح شاشة الموسيقى الكاملة",
-                        tint = TextSecondary,
+                        contentDescription = "فتح شاشة إذاعة القرآن الكاملة",
+                        tint = textColors.secondary,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -133,45 +140,53 @@ fun MusicPlayerCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                AsyncImage(
-                    model = R.drawable.img_music_cover,
-                    contentDescription = "غلاف المقطع الصوتي",
-                    contentScale = ContentScale.Crop,
+                Box(
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(58.dp)
                         .clip(RoundedCornerShape(14.dp))
-                )
+                        .background(accent.primarySoft),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (track.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.MenuBook,
+                        contentDescription = track.title,
+                        tint = accent.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
+                        color = textColors.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = track.artist,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
+                        color = textColors.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(modifier = Modifier.height(4.dp))
-                    MiniEqualizerBars(isPlaying = music.isPlaying, accentColor = accent.primary)
+                    MiniEqualizerBars(isPlaying = music.isPlaying && !music.isBuffering, accentColor = accent.primary)
                 }
             }
 
-            Slider(
-                value = music.progressFraction,
-                onValueChange = onSeek,
-                colors = SliderDefaults.colors(
-                    thumbColor = accent.primary,
-                    activeTrackColor = accent.primary,
-                    inactiveTrackColor = CockpitOutline
-                ),
-                modifier = Modifier.fillMaxWidth()
-            )
+            if (!track.isLiveStream) {
+                Slider(
+                    value = music.progressFraction,
+                    onValueChange = onSeek,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent.primary,
+                        activeTrackColor = accent.primary,
+                        inactiveTrackColor = CockpitOutline
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -179,9 +194,11 @@ fun MusicPlayerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = formatTime(music.positionSeconds),
+                    text = if (track.isLiveStream) {
+                        if (music.isBuffering) "جاري الاتصال..." else "بث مباشر"
+                    } else formatTime(music.positionSeconds),
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    color = if (track.isLiveStream && music.isPlaying) StatusOptimal else textColors.secondary
                 )
 
                 Row(
@@ -200,8 +217,8 @@ fun MusicPlayerCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipPrevious,
-                                contentDescription = "المقطع السابق",
-                                tint = TextPrimary
+                                contentDescription = "القناة السابقة",
+                                tint = textColors.primary
                             )
                         }
                     }
@@ -216,12 +233,20 @@ fun MusicPlayerCard(
                         shape = CircleShape
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (music.isPlaying) "إيقاف مؤقت" else "تشغيل",
-                                tint = Color(0xFF07090D),
-                                modifier = Modifier.size(30.dp)
-                            )
+                            if (music.isBuffering) {
+                                CircularProgressIndicator(
+                                    color = ObsidianBlack,
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (music.isPlaying) "إيقاف مؤقت" else "تشغيل",
+                                    tint = ObsidianBlack,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                         }
                     }
 
@@ -237,17 +262,17 @@ fun MusicPlayerCard(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.SkipNext,
-                                contentDescription = "المقطع التالي",
-                                tint = TextPrimary
+                                contentDescription = "القناة التالية",
+                                tint = textColors.primary
                             )
                         }
                     }
                 }
 
                 Text(
-                    text = formatTime(track.durationSeconds),
+                    text = if (track.isLiveStream) "LIVE" else formatTime(track.durationSeconds),
                     style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
+                    color = accent.primary
                 )
             }
         }
@@ -257,6 +282,7 @@ fun MusicPlayerCard(
 @Composable
 fun MediaScreen(
     music: MusicPlayerState,
+    onSelectCategory: (QuranStationCategory) -> Unit = {},
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -269,22 +295,31 @@ fun MediaScreen(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) onAddLocalAudio(uri)
+        if (uri != null) {
+            onAddLocalAudio(uri)
+            Toast.makeText(context, "تمت إضافة الملف الصوتي لقائمة القرآن", Toast.LENGTH_SHORT).show()
+        }
     }
+
+    val currentTrack = music.currentTrack
+    val visibleTracks = music.filteredTracksWithIndices
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(4.dp),
+            .padding(4.dp)
+            .testTag("quran_radio_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, CockpitOutline)
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f))
         ) {
             Column(
                 modifier = Modifier
@@ -297,29 +332,59 @@ fun MediaScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    AsyncImage(
-                        model = R.drawable.img_music_cover,
-                        contentDescription = "صورة الألبوم",
-                        contentScale = ContentScale.Crop,
+                    Box(
                         modifier = Modifier
-                            .size(96.dp)
-                            .clip(RoundedCornerShape(18.dp))
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
+                            .size(88.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(accent.primarySoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (currentTrack.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.MenuBook,
+                            contentDescription = "إذاعة القرآن الكريم",
+                            tint = accent.primary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                color = if (currentTrack.isLiveStream) StatusOptimal.copy(alpha = 0.2f) else accent.primarySoft,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (currentTrack.isLiveStream) "إذاعة مباشرة" else "تلاوة محلية",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (currentTrack.isLiveStream) StatusOptimal else accent.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                            Text(
+                                text = currentTrack.category.labelAr,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColors.secondary
+                            )
+                        }
                         Text(
-                            text = music.currentTrack.title,
+                            text = currentTrack.title,
                             style = MaterialTheme.typography.headlineMedium,
-                            color = TextPrimary,
+                            color = textColors.heading,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = music.currentTrack.artist,
+                            text = currentTrack.artist,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = accent.primary
+                            color = accent.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        MiniEqualizerBars(isPlaying = music.isPlaying, accentColor = accent.primary)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        MiniEqualizerBars(isPlaying = music.isPlaying && !music.isBuffering, accentColor = accent.primary)
                     }
 
                     Surface(
@@ -338,20 +403,38 @@ fun MediaScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = accent.primary)
-                            Text("ملف من الجهاز", color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                            Text("تلاوة من الجهاز", color = textColors.primary, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
 
-                Slider(
-                    value = music.progressFraction,
-                    onValueChange = onSeek,
-                    colors = SliderDefaults.colors(
-                        thumbColor = accent.primary,
-                        activeTrackColor = accent.primary,
-                        inactiveTrackColor = CockpitOutline
+                if (!music.streamErrorAr.isNullOrBlank()) {
+                    Surface(
+                        color = StatusCritical.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = music.streamErrorAr,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                if (!currentTrack.isLiveStream) {
+                    Slider(
+                        value = music.progressFraction,
+                        onValueChange = onSeek,
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent.primary,
+                            activeTrackColor = accent.primary,
+                            inactiveTrackColor = CockpitOutline
+                        )
                     )
-                )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -361,8 +444,8 @@ fun MediaScreen(
                     IconButton(onClick = onToggleShuffle, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
-                            contentDescription = "تشغيل عشوائي",
-                            tint = if (music.isShuffle) accent.primary else TextSecondary
+                            contentDescription = "تبديل عشوائي للقنوات",
+                            tint = if (music.isShuffle) accent.primary else textColors.secondary
                         )
                     }
 
@@ -379,7 +462,7 @@ fun MediaScreen(
                             shape = CircleShape
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "السابق", tint = TextPrimary)
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "السابق", tint = textColors.primary)
                             }
                         }
                         Surface(
@@ -391,12 +474,20 @@ fun MediaScreen(
                             shape = CircleShape
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "تشغيل أو إيقاف",
-                                    tint = Color(0xFF07090D),
-                                    modifier = Modifier.size(34.dp)
-                                )
+                                if (music.isBuffering) {
+                                    CircularProgressIndicator(
+                                        color = ObsidianBlack,
+                                        strokeWidth = 3.dp,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (music.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = "تشغيل أو إيقاف",
+                                        tint = ObsidianBlack,
+                                        modifier = Modifier.size(34.dp)
+                                    )
+                                }
                             }
                         }
                         Surface(
@@ -408,7 +499,7 @@ fun MediaScreen(
                             shape = CircleShape
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "التالي", tint = TextPrimary)
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "التالي", tint = textColors.primary)
                             }
                         }
                     }
@@ -416,8 +507,8 @@ fun MediaScreen(
                     IconButton(onClick = onToggleRepeat, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Repeat,
-                            contentDescription = "تكرار",
-                            tint = if (music.isRepeat) accent.primary else TextSecondary
+                            contentDescription = "تكرار التلاوة",
+                            tint = if (music.isRepeat) accent.primary else textColors.secondary
                         )
                     }
                 }
@@ -446,76 +537,121 @@ fun MediaScreen(
                     Text(
                         text = "${(music.volume * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = TextSecondary
+                        color = textColors.secondary
                     )
                 }
             }
         }
 
-        // Playlist
+        // Stations & Reciters Filter + List
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, CockpitOutline),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "قائمة التشغيل",
+                    text = "قنوات إذاعة القرآن وكبار المشايخ (${music.tracks.size})",
                     style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary,
-                    modifier = Modifier.padding(bottom = 10.dp)
+                    color = textColors.heading
                 )
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.heightIn(max = 260.dp)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    itemsIndexed(music.tracks) { index, item ->
-                        val active = index == music.currentIndex
+                    QuranStationCategory.entries.forEach { category ->
+                        val selected = category == music.selectedCategory
                         Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectTrack(index) },
-                            color = if (active) accent.primarySoft else CockpitCardElevated,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectCategory(category) }
+                                .testTag("quran_category_${category.id}"),
+                            color = if (selected) accent.primary else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = category.labelAr,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) ObsidianBlack else textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (visibleTracks.isEmpty()) {
+                    Text(
+                        text = "لا توجد تلاوات في هذا القسم حالياً — يمكنك اختيار ملف صوتي من الجهاز بالأعلى.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = textColors.secondary,
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.heightIn(max = 310.dp)
+                    ) {
+                        items(visibleTracks, key = { it.second.id }) { (actualIndex, item) ->
+                            val active = actualIndex == music.currentIndex
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectTrack(actualIndex) }
+                                    .testTag("quran_station_${item.id}"),
+                                color = if (active) accent.primarySoft else CockpitCardElevated,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
                             ) {
                                 Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
-                                        contentDescription = null,
-                                        tint = if (active) accent.primary else TextSecondary
-                                    )
-                                    Column {
-                                        Text(
-                                            text = item.title,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = TextPrimary,
-                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (item.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            tint = if (active) accent.primary else textColors.secondary
                                         )
-                                        Text(
-                                            text = item.artist,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextSecondary
-                                        )
+                                        Column {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = if (active) accent.primary else textColors.primary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = item.artist,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = textColors.secondary
+                                            )
+                                        }
                                     }
+                                    Text(
+                                        text = if (item.isLiveStream) "مباشر" else formatTime(item.durationSeconds),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (active) StatusOptimal else accent.primary
+                                    )
                                 }
-                                Text(
-                                    text = formatTime(item.durationSeconds),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) accent.primary else TextSecondary
-                                )
                             }
                         }
                     }

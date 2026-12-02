@@ -49,8 +49,10 @@ import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
@@ -105,11 +107,13 @@ import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.weather.WeatherPresets
 import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
+import com.example.ui.MaintenanceReminderBanner
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
@@ -148,6 +152,8 @@ fun HomeCockpitStage(
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit = {},
     onToggleSpeedAlertSound: (Boolean) -> Unit = {},
+    onStopAlertTone: () -> Unit = {},
+    onDismissAlerts: () -> Unit = {},
     onNavigate: (CockpitDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -401,17 +407,21 @@ fun HomeCockpitStage(
                     }
                 }
 
-                // Floating GPS Street Entry & Overspeed Warning Overlay (never pushes screen layout)
+                // Floating GPS Street Entry, Overspeed & Maintenance Reminder Overlay (30s duration + 10s loud alarm)
                 SpeedAndStreetAlertOverlay(
-                    isOverSpeedLimit = isOverSpeedLimit,
+                    isOverSpeedLimit = isOverSpeedLimit || state.overspeedAlertActive,
                     showStreetEntryAlert = telemetry.showStreetEntryAlert,
                     currentStreetName = telemetry.currentStreetName,
                     currentSpeedKmh = telemetry.speedKmh,
                     speedLimitKmh = effectiveSpeedLimitKmh,
                     isGpsLimitActive = isGpsLimitActive,
+                    maintenanceAlert = state.activeMaintenanceAlert,
+                    isAlertTonePlaying = state.isAlertTonePlaying,
                     pulseAlpha = pulseAlpha,
                     accentColor = accent.primary,
                     glassColor = glassColor,
+                    onStopAlertTone = onStopAlertTone,
+                    onDismissAlerts = onDismissAlerts,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(horizontal = stagePadding, vertical = 6.dp)
@@ -783,13 +793,17 @@ private fun VehicleHeroPanel(
                     }
                 },
                 confirmButton = {
+                    val dialogCtx = LocalContext.current
                     TextButton(
                         onClick = {
                             onUpdateVehicleName(draftVehicleName)
+                            android.widget.Toast.makeText(dialogCtx, "تم حفظ اسم السيارة ✓", android.widget.Toast.LENGTH_SHORT).show()
                             showEditNameDialog = false
                         }
                     ) {
-                        Text("حفظ", color = accent.primary)
+                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("حفظ", color = accent.primary, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
@@ -810,96 +824,218 @@ private fun SpeedAndStreetAlertOverlay(
     currentSpeedKmh: Int,
     speedLimitKmh: Int,
     isGpsLimitActive: Boolean,
+    maintenanceAlert: MaintenanceReminderBanner?,
+    isAlertTonePlaying: Boolean,
     pulseAlpha: Float,
     accentColor: Color,
     glassColor: Color,
+    onStopAlertTone: () -> Unit,
+    onDismissAlerts: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showAny = isOverSpeedLimit || (showStreetEntryAlert && !currentStreetName.isNullOrBlank())
+    val showAny = isOverSpeedLimit || maintenanceAlert != null || (showStreetEntryAlert && !currentStreetName.isNullOrBlank())
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AnimatedVisibility(visible = showAny, modifier = modifier) {
-            if (isOverSpeedLimit) {
-                Surface(
-                    color = StatusCritical.copy(alpha = pulseAlpha),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.testTag("overspeed_warning_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+            when {
+                isOverSpeedLimit -> {
+                    Surface(
+                        color = StatusCritical.copy(alpha = pulseAlpha),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.testTag("overspeed_warning_banner")
                     ) {
-                        Icon(
-                            Icons.Rounded.Warning,
-                            contentDescription = "تحذير تجاوز السرعة",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "تنبيه: تجاوزت السرعة المحددة ($speedLimitKmh كم/س)!",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Warning,
+                                contentDescription = "تحذير تجاوز السرعة",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = buildString {
-                                    if (!currentStreetName.isNullOrBlank()) {
-                                        append("الشارع: $currentStreetName • ")
+                            Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "تنبيه: تجاوزت السرعة المحددة ($speedLimitKmh كم/س)!",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (!currentStreetName.isNullOrBlank()) {
+                                            append("الشارع: $currentStreetName • ")
+                                        }
+                                        append("سرعتك الحالية: $currentSpeedKmh كم/س")
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isAlertTonePlaying) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onStopAlertTone),
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
                                     }
-                                    append("سرعتك الحالية: $currentSpeedKmh كم/س")
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = Color.White.copy(alpha = 0.92f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismissAlerts),
+                                color = Color.Black.copy(alpha = 0.35f),
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                     }
                 }
-            } else if (!currentStreetName.isNullOrBlank()) {
-                Surface(
-                    color = glassColor.copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.testTag("street_entry_alert_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                maintenanceAlert != null -> {
+                    val bg = if (maintenanceAlert.isCritical) StatusCritical.copy(alpha = 0.92f) else glassColor.copy(alpha = 0.92f)
+                    Surface(
+                        color = bg,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.4.dp, if (maintenanceAlert.isCritical) Color.White else accentColor),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.testTag("maintenance_reminder_banner")
                     ) {
-                        Icon(
-                            Icons.Rounded.NotificationsActive,
-                            contentDescription = "تنبيه دخول شارع",
-                            tint = accentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                text = "دخول: $currentStreetName",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Build,
+                                contentDescription = "تذكير الصيانة",
+                                tint = if (maintenanceAlert.isCritical) Color.White else accentColor,
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = if (isGpsLimitActive) {
-                                    "السرعة المحددة بالشارع (GPS): $speedLimitKmh كم/س"
-                                } else {
-                                    "نطاق السرعة المضبوط: $speedLimitKmh كم/س"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = accentColor
+                            Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = maintenanceAlert.titleAr,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = maintenanceAlert.detailAr,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (maintenanceAlert.isCritical) Color.White.copy(alpha = 0.92f) else accentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isAlertTonePlaying) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onStopAlertTone),
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismissAlerts),
+                                color = Color.Black.copy(alpha = 0.35f),
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                !currentStreetName.isNullOrBlank() -> {
+                    Surface(
+                        color = glassColor.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.testTag("street_entry_alert_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.NotificationsActive,
+                                contentDescription = "تنبيه دخول شارع",
+                                tint = accentColor,
+                                modifier = Modifier.size(20.dp)
                             )
+                            Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "دخول: $currentStreetName",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isGpsLimitActive) {
+                                        "السرعة المحددة بالشارع (GPS): $speedLimitKmh كم/س"
+                                    } else {
+                                        "نطاق السرعة المضبوط: $speedLimitKmh كم/س"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = accentColor
+                                )
+                            }
+                            if (isAlertTonePlaying) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onStopAlertTone),
+                                    color = Color.Black.copy(alpha = 0.25f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = accentColor, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismissAlerts),
+                                color = Color.Black.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                                }
+                            }
                         }
                     }
                 }
@@ -1490,8 +1626,16 @@ private fun HomeSpeedometerWidget(
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showCustomizeDialog = false }) {
-                        Text("تم", color = accentColor)
+                    val speedDialogCtx = LocalContext.current
+                    TextButton(
+                        onClick = {
+                            android.widget.Toast.makeText(speedDialogCtx, "تم حفظ إعدادات عداد السرعة ✓", android.widget.Toast.LENGTH_SHORT).show()
+                            showCustomizeDialog = false
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accentColor, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("حفظ", color = accentColor, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -1669,6 +1813,7 @@ private fun QuickStatTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val textColors = LocalCockpitTextColors.current
     Surface(
         modifier = modifier
             .heightIn(min = 54.dp)
@@ -1687,16 +1832,16 @@ private fun QuickStatTile(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(14.dp))
-                Text(title, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = textColors.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = ChakraPetchFontFamily,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.ExtraBold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = TextPrimary,
+                color = textColors.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

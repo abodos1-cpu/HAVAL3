@@ -69,7 +69,12 @@ data class VehicleTelemetryState(
     val gpsRoadSpeedLimitKmh: Int? = null,
     val roadSpeedSourceAr: String = "يدوي",
     val showStreetEntryAlert: Boolean = false,
-    val streetEntryEventId: Long = 0L
+    val streetEntryEventId: Long = 0L,
+    val isObdConnected: Boolean = false,
+    val obdStatusLabelAr: String = "بدون قطعة (وضع قياسي)",
+    val hasLiveEngineTemp: Boolean = false,
+    val hasLiveGearboxTemp: Boolean = false,
+    val hasLiveTpms: Boolean = false
 )
 
 fun compassDirectionAr(degrees: Float): String {
@@ -243,8 +248,8 @@ class VehicleTelemetryManager(
             } else {
                 val computedRpm = if (gpsSpeedKmh <= 2) 750 else (1100 + gpsSpeedKmh * 28).coerceAtMost(5800)
                 current.copy(
-                    speedKmh = gpsSpeedKmh,
-                    rpm = computedRpm,
+                    speedKmh = if (current.isObdConnected) current.speedKmh else gpsSpeedKmh,
+                    rpm = if (current.isObdConnected) current.rpm else computedRpm,
                     compassBearingDeg = updatedBearing,
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
                     latitude = location.latitude,
@@ -254,6 +259,62 @@ class VehicleTelemetryManager(
             }
         }
         maybeRefreshRoadSpeedInfo(location.latitude, location.longitude)
+    }
+
+    fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
+        _state.update { current ->
+            if (current.isDemoSimulationActive) {
+                return@update current.copy(
+                    isObdConnected = snapshot.isConnected,
+                    obdStatusLabelAr = if (snapshot.isConnected) {
+                        "OBD مباشر • ${snapshot.connectedDeviceName ?: "متصل"}"
+                    } else {
+                        snapshot.lastErrorAr ?: snapshot.status.labelAr
+                    }
+                )
+            }
+            if (!snapshot.isConnected) {
+                current.copy(
+                    isObdConnected = false,
+                    obdStatusLabelAr = snapshot.lastErrorAr ?: snapshot.status.labelAr,
+                    hasLiveEngineTemp = false,
+                    hasLiveGearboxTemp = false,
+                    hasLiveTpms = false
+                )
+            } else {
+                val tpms = snapshot.tpmsReading
+                current.copy(
+                    isObdConnected = true,
+                    obdStatusLabelAr = "OBD مباشر • ${snapshot.connectedDeviceName ?: "كمبيوتر السيارة"}",
+                    hasLiveEngineTemp = snapshot.hasFreshEngineTemp,
+                    hasLiveGearboxTemp = snapshot.hasFreshGearboxTemp,
+                    hasLiveTpms = snapshot.hasFreshTpms,
+                    speedKmh = snapshot.speedKmh ?: current.speedKmh,
+                    rpm = snapshot.rpm ?: current.rpm,
+                    engineTempC = snapshot.engineTempC ?: current.engineTempC,
+                    gearboxTempC = snapshot.gearboxTempC ?: current.gearboxTempC,
+                    batteryVolts = snapshot.batteryVolts ?: current.batteryVolts,
+                    fuelPercent = snapshot.fuelPercent ?: current.fuelPercent,
+                    gear = if ((snapshot.speedKmh ?: current.speedKmh) > 1 && current.gear == DriveGear.PARK) {
+                        DriveGear.DRIVE
+                    } else {
+                        current.gear
+                    },
+                    frontLeftTire = if (tpms != null) {
+                        current.frontLeftTire.copy(pressurePsi = tpms.flPsi, tempC = tpms.flTempC)
+                    } else current.frontLeftTire,
+                    frontRightTire = if (tpms != null) {
+                        current.frontRightTire.copy(pressurePsi = tpms.frPsi, tempC = tpms.frTempC)
+                    } else current.frontRightTire,
+                    rearLeftTire = if (tpms != null) {
+                        current.rearLeftTire.copy(pressurePsi = tpms.rlPsi, tempC = tpms.rlTempC)
+                    } else current.rearLeftTire,
+                    rearRightTire = if (tpms != null) {
+                        current.rearRightTire.copy(pressurePsi = tpms.rrPsi, tempC = tpms.rrTempC)
+                    } else current.rearRightTire
+                )
+            }
+        }
     }
 
     private fun maybeRefreshRoadSpeedInfo(lat: Double, lon: Double) {
@@ -295,11 +356,16 @@ class VehicleTelemetryManager(
             if (enteredNewStreet) {
                 streetAlertHideJob?.cancel()
                 streetAlertHideJob = scope.launch {
-                    delay(6500L)
+                    delay(30_000L)
                     _state.update { it.copy(showStreetEntryAlert = false) }
                 }
             }
         }
+    }
+
+    fun dismissStreetEntryAlert() {
+        streetAlertHideJob?.cancel()
+        _state.update { it.copy(showStreetEntryAlert = false) }
     }
 
     private val locationListener = object : LocationListener {

@@ -91,11 +91,18 @@ fun TpmsCard(
                         tint = if (anyWarning) StatusCaution else accent.primary,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = "ضغط الإطارات (TPMS)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
+                    Column {
+                        Text(
+                            text = "ضغط الإطارات (TPMS)",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = if (telemetry.hasLiveTpms) "قراءة OBD-II مباشرة" else "بدون قطعة OBD (افتراضي)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (telemetry.hasLiveTpms) StatusOptimal else TextSecondary
+                        )
+                    }
                 }
 
                 Surface(

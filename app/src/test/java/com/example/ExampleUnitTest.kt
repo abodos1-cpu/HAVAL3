@@ -1,12 +1,34 @@
 package com.example
 
+import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
+import com.example.data.preferences.CockpitFontFamilyPreset
+import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.SpeedometerSize
+import com.example.data.preferences.TopIconsAlignment
+import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.compassDirectionAr
+import com.example.data.telemetry.detectObdAdapterProfile
 import com.example.data.telemetry.formatCoordinatesCompact
+import com.example.data.telemetry.inferSpeedLimitFromHighwayOrName
+import com.example.data.telemetry.isLikelyObdDeviceName
+import com.example.data.telemetry.parseAtRvVoltage
+import com.example.data.telemetry.parseControlModuleVoltage
+import com.example.data.telemetry.parseElmHexBytes
+import com.example.data.telemetry.parseEngineCoolantTempC
+import com.example.data.telemetry.parseEngineRpm
+import com.example.data.telemetry.parseFuelLevelPercent
+import com.example.data.telemetry.parseGearboxTempC
+import com.example.data.telemetry.parseOsmMaxSpeedKmh
+import com.example.data.telemetry.parseTpmsQuadFrame
+import com.example.data.telemetry.parseVehicleSpeedKmh
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
+import com.example.ui.theme.CockpitAccentTheme
+import com.example.ui.theme.resolveCockpitTextColors
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
@@ -67,5 +89,74 @@ class ExampleUnitTest {
         assertEquals("بانتظار GPS", formatCoordinatesCompact(null, null))
         assertEquals("24.7136°N, 46.6753°E", formatCoordinatesCompact(24.7136, 46.6753))
         assertEquals("33.8688°S, 151.2093°W", formatCoordinatesCompact(-33.8688, -151.2093))
+    }
+
+    @Test
+    fun gpsRoadSpeedLimitParsingWorksForOsmAndArabicStreets() {
+        assertEquals(120, parseOsmMaxSpeedKmh("120", "motorway"))
+        assertEquals(80, parseOsmMaxSpeedKmh("80 km/h", "primary"))
+        assertEquals(100, parseOsmMaxSpeedKmh(null, "trunk"))
+        assertEquals(40, parseOsmMaxSpeedKmh(null, "residential"))
+        assertEquals(120, inferSpeedLimitFromHighwayOrName("طريق الملك فهد الدائري"))
+        assertEquals(80, inferSpeedLimitFromHighwayOrName("طريق العروبة"))
+        assertEquals(60, inferSpeedLimitFromHighwayOrName("شارع العليا"))
+        assertEquals(40, inferSpeedLimitFromHighwayOrName("ممر داخلي بالحي"))
+    }
+
+    @Test
+    fun quranRadioStationsAndCustomizationPresetsAreValid() {
+        val stations = defaultQuranStations
+        assertTrue(stations.size >= 10)
+        assertTrue(stations.all { it.isLiveStream && it.streamUrl?.startsWith("https://") == true })
+
+        assertEquals(TopIconsAlignment.LEFT, TopIconsAlignment.fromId("left"))
+        assertEquals(TopIconsAlignment.CENTER, TopIconsAlignment.fromId("center"))
+        assertEquals(CockpitFontFamilyPreset.TAJAWAL, CockpitFontFamilyPreset.fromId("tajawal"))
+
+        val harmonizedColors = resolveCockpitTextColors(
+            preset = CockpitTextColorPreset.THEME_HARMONY,
+            accentTheme = CockpitAccentTheme.LUXURY_GOLD
+        )
+        assertNotNull(harmonizedColors.heading)
+        assertNotNull(harmonizedColors.primary)
+    }
+
+    @Test
+    fun obd2ProtocolAndAdapterDetectionWorkProperly() {
+        assertTrue(isLikelyObdDeviceName("OBDII"))
+        assertTrue(isLikelyObdDeviceName("vLinker MC+"))
+        assertTrue(isLikelyObdDeviceName("Vgate iCar Pro BLE"))
+        assertEquals(ObdAdapterType.VLINKER_OBDLINK, detectObdAdapterProfile("vLinker FD+"))
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("Veepeak BLE"))
+        assertEquals(ObdAdapterType.WIFI_TCP, detectObdAdapterProfile("OBD-II WiFi", "192.168.0.10"))
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("ELM327 v1.5"))
+
+        val coolantBytes = parseElmHexBytes("SEARCHING...\r\n41 05 83\r\n>")
+        assertEquals(91, parseEngineCoolantTempC(coolantBytes))
+
+        val rpmBytes = parseElmHexBytes("41 0C 0F A0 >") // (15*256 + 160) / 4 = 1000 RPM
+        assertEquals(1000, parseEngineRpm(rpmBytes))
+
+        val speedBytes = parseElmHexBytes("7E8 03 41 0D 5A >") // 90 km/h with CAN header
+        assertEquals(90, parseVehicleSpeedKmh(speedBytes))
+
+        val fuelBytes = parseElmHexBytes("41 2F 80 >") // 128*100/255 = 50%
+        assertEquals(50, parseFuelLevelPercent(fuelBytes))
+
+        val moduleVoltageBytes = parseElmHexBytes("41 42 36 B0 >") // 14000 / 1000 = 14.0V
+        assertEquals(14.0f, parseControlModuleVoltage(moduleVoltageBytes) ?: 0f, 0.01f)
+        assertEquals(14.1f, parseAtRvVoltage("14.1V\r\n>") ?: 0f, 0.01f)
+
+        val gearboxBytes = parseElmHexBytes("7E9 04 62 19 40 7A >") // 122 - 40 = 82C
+        assertEquals(82, parseGearboxTempC(gearboxBytes))
+
+        val tpmsBytes = parseElmHexBytes("750 09 62 C0 01 23 24 22 23 48 49 47 48 >")
+        val tpms = parseTpmsQuadFrame(tpmsBytes)
+        assertNotNull(tpms)
+        assertEquals(35, tpms?.flPsi)
+        assertEquals(36, tpms?.frPsi)
+        assertEquals(34, tpms?.rlPsi)
+        assertEquals(35, tpms?.rrPsi)
+        assertEquals(32, tpms?.flTempC)
     }
 }

@@ -1,9 +1,11 @@
 package com.example.ui.components
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +20,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,12 +34,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -41,13 +47,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.ScreenDimensionMode
+import com.example.data.preferences.TopIconsAlignment
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
-import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.roundToInt
 
@@ -67,23 +74,29 @@ fun ScreenDimensionsDialog(
     onManualScaleChange: (Float) -> Unit,
     onCarSplitChange: (Float) -> Unit,
     onMarginChange: (Int) -> Unit,
+    onToggleTopBarAutoMode: (Boolean) -> Unit = {},
+    onSelectTopBarAlignment: (TopIconsAlignment) -> Unit = {},
+    onTopBarScaleChange: (Float) -> Unit = {},
     onResetAuto: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = CockpitCard,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
+            titleContentColor = textColors.heading,
+            textContentColor = textColors.secondary,
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = accent.primary)
-                    Text("أبعاد ومقاس الشاشة", style = MaterialTheme.typography.titleLarge)
+                    Text("أبعاد الشاشة وأيقونات الشريط العلوي", style = MaterialTheme.typography.titleLarge)
                 }
             },
             text = {
@@ -99,13 +112,28 @@ fun ScreenDimensionsDialog(
                         onManualScaleChange = onManualScaleChange,
                         onCarSplitChange = onCarSplitChange,
                         onMarginChange = onMarginChange,
+                        onToggleTopBarAutoMode = onToggleTopBarAutoMode,
+                        onSelectTopBarAlignment = onSelectTopBarAlignment,
+                        onTopBarScaleChange = onTopBarScaleChange,
                         onResetAuto = onResetAuto
                     )
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismiss) {
-                    Text("تم", color = accent.primary, style = MaterialTheme.typography.labelLarge)
+                Button(
+                    onClick = {
+                        Toast.makeText(context, "تم حفظ أبعاد الشاشة وموقع الأيقونات ✓", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = ObsidianBlack
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("حفظ وإغلاق", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                 }
             }
         )
@@ -121,10 +149,15 @@ fun ScreenDimensionsControlsBody(
     onManualScaleChange: (Float) -> Unit,
     onCarSplitChange: (Float) -> Unit,
     onMarginChange: (Int) -> Unit,
+    onToggleTopBarAutoMode: (Boolean) -> Unit = {},
+    onSelectTopBarAlignment: (TopIconsAlignment) -> Unit = {},
+    onTopBarScaleChange: (Float) -> Unit = {},
     onResetAuto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -148,11 +181,11 @@ fun ScreenDimensionsControlsBody(
                 ) {
                     Icon(Icons.Rounded.AutoMode, contentDescription = null, tint = accent.primary, modifier = Modifier.size(20.dp))
                     Column {
-                        Text("مقاس الشاشة المكتشف تلقائياً", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("مقاس الشاشة المكتشف تلقائياً", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                         Text(
                             text = "${metrics.rawWidthDp} × ${metrics.rawHeightDp} dp • تكبير ${(metrics.effectiveScale * 100).roundToInt()}%",
                             style = MaterialTheme.typography.labelLarge.copy(fontFamily = ChakraPetchFontFamily),
-                            color = TextPrimary
+                            color = textColors.primary
                         )
                     }
                 }
@@ -164,8 +197,98 @@ fun ScreenDimensionsControlsBody(
             }
         }
 
+        // Top Bar Icons Position, Size & Auto Mode Section
+        Surface(
+            color = CockpitCardElevated,
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Column {
+                            Text("موقع وحجم أيقونات الشريط العلوي", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                            Text("الوضع التلقائي يضمن عدم اختفاء أي أيقونة في شاشات السيارات", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                        }
+                    }
+                    Switch(
+                        checked = settings.topBarAutoMode,
+                        onCheckedChange = onToggleTopBarAutoMode,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("top_bar_auto_mode_switch")
+                    )
+                }
+
+                Text("موقع الأيقونات:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TopIconsAlignment.entries.forEach { alignOpt ->
+                        val active = if (settings.topBarAutoMode) {
+                            alignOpt == TopIconsAlignment.AUTO
+                        } else {
+                            alignOpt == settings.topBarIconsAlignment
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSelectTopBarAlignment(alignOpt) }
+                                .testTag("top_align_${alignOpt.id}"),
+                            color = if (active) accent.primary else CockpitCard,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text(
+                                    text = alignOpt.labelAr,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) ObsidianBlack else textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "حجم الأيقونات العلوية (الطقس / GPS / نت / الخريطة): ${(settings.topBarIconsScale * 100).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColors.secondary
+                )
+                Slider(
+                    value = settings.topBarIconsScale.coerceIn(0.75f, 1.30f),
+                    onValueChange = onTopBarScaleChange,
+                    valueRange = 0.75f..1.30f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = accent.primary,
+                        activeTrackColor = accent.primary,
+                        inactiveTrackColor = CockpitOutline
+                    ),
+                    modifier = Modifier.testTag("top_bar_icons_scale_slider")
+                )
+            }
+        }
+
         // Layout Mode Chips
-        Text("وضع تخطيط الشاشة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+        Text("وضع تخطيط الشاشة:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -191,7 +314,7 @@ fun ScreenDimensionsControlsBody(
                         Text(
                             text = mode.titleAr,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (active) ObsidianBlack else TextPrimary
+                            color = if (active) ObsidianBlack else textColors.primary
                         )
                     }
                 }
@@ -205,8 +328,8 @@ fun ScreenDimensionsControlsBody(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("تحجيم تلقائي لجميع الشاشات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                Text("يضبط حجم الأزرار والنصوص تلقائياً حسب أبعاد الشاشة", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("تحجيم تلقائي لجميع الشاشات", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                Text("يضبط حجم الأزرار والنصوص تلقائياً حسب أبعاد الشاشة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
             }
             Switch(
                 checked = settings.autoUiScale,
@@ -223,7 +346,7 @@ fun ScreenDimensionsControlsBody(
         Text(
             text = "مقياس أبعاد الواجهة: ${(sliderScale * 100).roundToInt()}% ${if (settings.autoUiScale) "(تلقائي)" else "(يدوي)"}",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            color = textColors.secondary
         )
         Slider(
             value = sliderScale,
@@ -241,7 +364,7 @@ fun ScreenDimensionsControlsBody(
         Text(
             text = "توازن عرض السيارة مقابل العدادات: ${(settings.carSplitRatio * 100).roundToInt()}% / ${((1f - settings.carSplitRatio) * 100).roundToInt()}%",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            color = textColors.secondary
         )
         Slider(
             value = settings.carSplitRatio,
@@ -259,7 +382,7 @@ fun ScreenDimensionsControlsBody(
         Text(
             text = "هوامش حواف الشاشة: ${settings.screenMarginDp} dp",
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
+            color = textColors.secondary
         )
         Slider(
             value = settings.screenMarginDp.toFloat(),
@@ -273,18 +396,42 @@ fun ScreenDimensionsControlsBody(
             modifier = Modifier.testTag("screen_margin_slider")
         )
 
-        OutlinedButton(
-            onClick = onResetAuto,
-            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.6f)),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("reset_screen_dimensions_auto")
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.size(6.dp))
-            Text("استعادة التكيف التلقائي القياسي", color = accent.primary)
+            OutlinedButton(
+                onClick = onResetAuto,
+                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.6f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("reset_screen_dimensions_auto")
+            ) {
+                Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("استعادة التلقائي", color = accent.primary)
+            }
+
+            Button(
+                onClick = {
+                    Toast.makeText(context, "تم حفظ أبعاد الشاشة ✓", Toast.LENGTH_SHORT).show()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = accent.primary,
+                    contentColor = ObsidianBlack
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("save_screen_dimensions_button")
+            ) {
+                Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(4.dp))
+                Text("حفظ التعديل", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+            }
         }
     }
 }

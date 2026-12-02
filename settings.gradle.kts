@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Haval H9"
+rootProject.name = "car-launcher"
 
 include(":app")

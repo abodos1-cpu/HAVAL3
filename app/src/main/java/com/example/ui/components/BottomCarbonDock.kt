@@ -29,7 +29,7 @@ import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +56,7 @@ import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
 import com.example.ui.theme.LocalCockpitAccent
-import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.LocalCockpitTextColors
 
 private data class BottomDockTab(
     val destination: CockpitDestination,
@@ -79,6 +78,7 @@ fun BottomCarbonDock(
 ) {
     val context = LocalContext.current
     val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
     val tabColors = state.settings.tabColors
     val tabAlpha = state.settings.tabBackgroundAlpha.coerceIn(0.05f, 0.88f)
     val glassBase = resolveHudGlassColor(
@@ -135,8 +135,8 @@ fun BottomCarbonDock(
         ),
         CockpitDestination.MEDIA.route to BottomDockTab(
             destination = CockpitDestination.MEDIA,
-            titleAr = "الموسيقى",
-            icon = Icons.Rounded.MusicNote,
+            titleAr = "القرآن",
+            icon = Icons.Rounded.MenuBook,
             badgeText = state.music.currentTrack.title,
             tabColor = tabColors.media
         ),
@@ -362,10 +362,10 @@ private fun DockLayoutEditorButton(
                 )
                 Text(
                     text = "الواجهة",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (isEditLayoutMode) FontWeight.Bold else FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.ExtraBold
                     ),
-                    color = if (isEditLayoutMode) accentColor else TextPrimary,
+                    color = if (isEditLayoutMode) accentColor else LocalCockpitTextColors.current.heading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -373,7 +373,7 @@ private fun DockLayoutEditorButton(
                     Text(
                         text = "تخصيص",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = LocalCockpitTextColors.current.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -458,10 +458,10 @@ private fun DockTabItem(
                 )
                 Text(
                     text = tab.titleAr,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.ExtraBold
                     ),
-                    color = if (isSelected) tabColor else TextPrimary,
+                    color = if (isSelected) tabColor else LocalCockpitTextColors.current.heading,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -469,7 +469,7 @@ private fun DockTabItem(
                     Text(
                         text = tab.badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
+                        color = LocalCockpitTextColors.current.secondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )

@@ -2,13 +2,10 @@ package com.example.data.audio
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,70 +14,162 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.sin
+
+enum class QuranStationCategory(val id: String, val labelAr: String) {
+    ALL("all", "الكل"),
+    LIVE_RADIO("live_radio", "إذاعات القرآن"),
+    HARAMAIN("haramain", "أئمة الحرمين"),
+    RECITERS("reciters", "مشايخ وتلاوات"),
+    LOCAL("local", "ملفات الجهاز")
+}
 
 data class AudioTrackItem(
     val id: String,
     val title: String,
     val artist: String,
-    val durationSeconds: Int,
-    val baseFreqHz: Double,
-    val chordFreqHz: Double,
+    val category: QuranStationCategory = QuranStationCategory.RECITERS,
+    val isLiveStream: Boolean = true,
+    val streamUrl: String? = null,
+    val durationSeconds: Int = 0,
     val uri: Uri? = null
 )
 
 data class MusicPlayerState(
-    val tracks: List<AudioTrackItem> = defaultTracks,
+    val tracks: List<AudioTrackItem> = defaultQuranStations,
+    val selectedCategory: QuranStationCategory = QuranStationCategory.ALL,
     val currentIndex: Int = 0,
     val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val streamErrorAr: String? = null,
     val positionSeconds: Int = 0,
-    val volume: Float = 0.72f,
+    val volume: Float = 0.85f,
     val isShuffle: Boolean = false,
-    val isRepeat: Boolean = true,
-    val isAudioOutputEnabled: Boolean = true
+    val isRepeat: Boolean = true
 ) {
     val currentTrack: AudioTrackItem
         get() = tracks.getOrElse(currentIndex) { tracks.first() }
 
+    val filteredTracksWithIndices: List<Pair<Int, AudioTrackItem>>
+        get() = tracks.mapIndexedNotNull { index, item ->
+            if (selectedCategory == QuranStationCategory.ALL || item.category == selectedCategory) {
+                index to item
+            } else {
+                null
+            }
+        }
+
     val progressFraction: Float
-        get() = if (currentTrack.durationSeconds > 0) {
+        get() = if (currentTrack.isLiveStream) {
+            1f
+        } else if (currentTrack.durationSeconds > 0) {
             (positionSeconds.toFloat() / currentTrack.durationSeconds.toFloat()).coerceIn(0f, 1f)
         } else 0f
 }
 
-private val defaultTracks = listOf(
+val defaultQuranStations = listOf(
     AudioTrackItem(
-        id = "night_desert",
-        title = "طريق الصحراء الليلي",
-        artist = "Haval H9 Ambient",
-        durationSeconds = 215,
-        baseFreqHz = 110.0,
-        chordFreqHz = 164.81
+        id = "makkah_live",
+        title = "إذاعة القرآن - مكة المكرمة",
+        artist = "بث مباشر من المسجد الحرام",
+        category = QuranStationCategory.LIVE_RADIO,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/makkah"
     ),
     AudioTrackItem(
-        id = "calm_highway",
-        title = "نسيم الخط السريع",
-        artist = "Midnight Cruise",
-        durationSeconds = 198,
-        baseFreqHz = 130.81,
-        chordFreqHz = 196.00
+        id = "cairo_quran",
+        title = "إذاعة القرآن الكريم - القاهرة",
+        artist = "البث الإذاعي المباشر 98.2 FM",
+        category = QuranStationCategory.LIVE_RADIO,
+        isLiveStream = true,
+        streamUrl = "https://stream.radiojar.com/8s5u5tpdtwzuv"
     ),
     AudioTrackItem(
-        id = "golden_horizon",
-        title = "أفق ذهبي",
-        artist = "Deep Chill Drive",
-        durationSeconds = 244,
-        baseFreqHz = 98.0,
-        chordFreqHz = 146.83
+        id = "tarateel_radio",
+        title = "إذاعة تراتيل خاشعة",
+        artist = "تلاوات متواصلة على مدار الساعة",
+        category = QuranStationCategory.LIVE_RADIO,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/tarateel"
     ),
     AudioTrackItem(
-        id = "city_lights",
-        title = "أضواء المدينة الهادئة",
-        artist = "Lounge Cockpit",
-        durationSeconds = 186,
-        baseFreqHz = 146.83,
-        chordFreqHz = 220.0
+        id = "saud_shuraim",
+        title = "الشيخ سعود الشريم",
+        artist = "تلاوات الحرم المكي - بث مباشر",
+        category = QuranStationCategory.HARAMAIN,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/saud_alshuraim"
+    ),
+    AudioTrackItem(
+        id = "maher_muaiqly",
+        title = "الشيخ ماهر المعيقلي",
+        artist = "إمام الحرم المكي - المصحف المرتل",
+        category = QuranStationCategory.HARAMAIN,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/maher"
+    ),
+    AudioTrackItem(
+        id = "abdulrahman_sudais",
+        title = "الشيخ عبدالرحمن السديس",
+        artist = "إمام الحرم المكي الشريف",
+        category = QuranStationCategory.HARAMAIN,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/abdulrahman_alsudaes"
+    ),
+    AudioTrackItem(
+        id = "yasser_dosari",
+        title = "الشيخ ياسر الدوسري",
+        artist = "إمام الحرم المكي - تلاوات ندية",
+        category = QuranStationCategory.HARAMAIN,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/yasser_aldosari"
+    ),
+    AudioTrackItem(
+        id = "mishary_afasy",
+        title = "الشيخ مشاري راشد العفاسي",
+        artist = "المصحف المرتل - بث مباشر",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/mishary_alafasi"
+    ),
+    AudioTrackItem(
+        id = "nasser_qatami",
+        title = "الشيخ ناصر القطامي",
+        artist = "تلاوات خاشعة ومؤثرة",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/nasser_alqatami"
+    ),
+    AudioTrackItem(
+        id = "saad_ghamdi",
+        title = "الشيخ سعد الغامدي",
+        artist = "المصحف المرتل كاملاً",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/saad_alghamdi"
+    ),
+    AudioTrackItem(
+        id = "abdulbasit_mojawwad",
+        title = "الشيخ عبدالباسط عبدالصمد",
+        artist = "المصحف المجود النادر",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/abdulbasit_abdulsamad_mojawwad"
+    ),
+    AudioTrackItem(
+        id = "minshawi_mojawwad",
+        title = "الشيخ محمد صديق المنشاوي",
+        artist = "المصحف المجود الخاشع",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/mohammed_siddiq_alminshawi_mojawwad"
+    ),
+    AudioTrackItem(
+        id = "islam_sobhi",
+        title = "القارئ إسلام صبحي",
+        artist = "تلاوات هادئة ومريحة",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/islam_sobhi"
     )
 )
 
@@ -92,13 +181,15 @@ class CarAudioEngine(
     val state: StateFlow<MusicPlayerState> = _state.asStateFlow()
 
     private var tickerJob: Job? = null
-    private var synthJob: Job? = null
     private var mediaPlayer: MediaPlayer? = null
-    private var audioTrack: AudioTrack? = null
+
+    fun selectCategory(category: QuranStationCategory) {
+        _state.update { it.copy(selectedCategory = category) }
+    }
 
     fun togglePlayPause() {
         val nextPlaying = !_state.value.isPlaying
-        _state.update { it.copy(isPlaying = nextPlaying) }
+        _state.update { it.copy(isPlaying = nextPlaying, streamErrorAr = null) }
         if (nextPlaying) {
             startPlayback()
         } else {
@@ -108,13 +199,15 @@ class CarAudioEngine(
 
     fun nextTrack() {
         val current = _state.value
-        val nextIdx = if (current.isShuffle && current.tracks.size > 1) {
-            val candidates = current.tracks.indices.filter { it != current.currentIndex }
-            candidates.random()
+        val candidates = current.filteredTracksWithIndices.map { it.first }
+            .ifEmpty { current.tracks.indices.toList() }
+        val nextIdx = if (current.isShuffle && candidates.size > 1) {
+            candidates.filter { it != current.currentIndex }.randomOrNull() ?: current.currentIndex
         } else {
-            (current.currentIndex + 1) % current.tracks.size
+            val pos = candidates.indexOf(current.currentIndex)
+            if (pos >= 0) candidates[(pos + 1) % candidates.size] else candidates.first()
         }
-        _state.update { it.copy(currentIndex = nextIdx, positionSeconds = 0) }
+        _state.update { it.copy(currentIndex = nextIdx, positionSeconds = 0, streamErrorAr = null) }
         if (_state.value.isPlaying) {
             stopPlaybackResources()
             startPlayback()
@@ -123,12 +216,15 @@ class CarAudioEngine(
 
     fun previousTrack() {
         val current = _state.value
-        val prevIdx = if (current.positionSeconds > 4) {
+        val candidates = current.filteredTracksWithIndices.map { it.first }
+            .ifEmpty { current.tracks.indices.toList() }
+        val prevIdx = if (!current.currentTrack.isLiveStream && current.positionSeconds > 4) {
             current.currentIndex
         } else {
-            if (current.currentIndex - 1 < 0) current.tracks.lastIndex else current.currentIndex - 1
+            val pos = candidates.indexOf(current.currentIndex)
+            if (pos > 0) candidates[pos - 1] else candidates.last()
         }
-        _state.update { it.copy(currentIndex = prevIdx, positionSeconds = 0) }
+        _state.update { it.copy(currentIndex = prevIdx, positionSeconds = 0, streamErrorAr = null) }
         if (_state.value.isPlaying) {
             stopPlaybackResources()
             startPlayback()
@@ -137,13 +233,22 @@ class CarAudioEngine(
 
     fun selectTrack(index: Int) {
         if (index !in _state.value.tracks.indices) return
-        _state.update { it.copy(currentIndex = index, positionSeconds = 0, isPlaying = true) }
+        _state.update {
+            it.copy(
+                currentIndex = index,
+                positionSeconds = 0,
+                isPlaying = true,
+                streamErrorAr = null
+            )
+        }
         stopPlaybackResources()
         startPlayback()
     }
 
     fun seekToFraction(fraction: Float) {
-        val duration = _state.value.currentTrack.durationSeconds
+        val currentTrack = _state.value.currentTrack
+        if (currentTrack.isLiveStream) return
+        val duration = currentTrack.durationSeconds
         val targetSec = (fraction.coerceIn(0f, 1f) * duration).toInt()
         _state.update { it.copy(positionSeconds = targetSec) }
         try {
@@ -157,7 +262,6 @@ class CarAudioEngine(
         _state.update { it.copy(volume = clamped) }
         try {
             mediaPlayer?.setVolume(clamped, clamped)
-            audioTrack?.setVolume(clamped * 0.25f)
         } catch (_: Exception) {
         }
     }
@@ -171,14 +275,14 @@ class CarAudioEngine(
     }
 
     fun addLocalAudioUri(uri: Uri) {
-        val name = queryDisplayName(uri) ?: "ملف صوتي محلي"
+        val name = queryDisplayName(uri) ?: "تلاوة محلية"
         val customTrack = AudioTrackItem(
             id = "local_${System.currentTimeMillis()}",
             title = name.substringBeforeLast('.'),
-            artist = "ملف من الجهاز",
+            artist = "ملف صوتي من الجهاز",
+            category = QuranStationCategory.LOCAL,
+            isLiveStream = false,
             durationSeconds = 180,
-            baseFreqHz = 110.0,
-            chordFreqHz = 164.81,
             uri = uri
         )
         _state.update { current ->
@@ -187,7 +291,8 @@ class CarAudioEngine(
                 tracks = updated,
                 currentIndex = updated.lastIndex,
                 positionSeconds = 0,
-                isPlaying = true
+                isPlaying = true,
+                streamErrorAr = null
             )
         }
         stopPlaybackResources()
@@ -208,17 +313,27 @@ class CarAudioEngine(
     private fun startPlayback() {
         val track = _state.value.currentTrack
         tickerJob?.cancel()
+        _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
 
-        if (track.uri != null) {
+        if (track.uri != null || !track.streamUrl.isNullOrBlank()) {
             startMediaPlayer(track)
-        } else if (_state.value.isAudioOutputEnabled) {
-            startAmbientSynth(track)
+        } else {
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    streamErrorAr = "لا يوجد رابط بث متاح لهذه القناة"
+                )
+            }
+            return
         }
 
         tickerJob = scope.launch {
             while (isActive && _state.value.isPlaying) {
                 delay(1000L)
                 val current = _state.value
+                if (current.isBuffering) continue
+
                 val mpPos = mediaPlayer?.let { mp ->
                     try {
                         if (mp.isPlaying) mp.currentPosition / 1000 else null
@@ -227,7 +342,10 @@ class CarAudioEngine(
                     }
                 }
                 val nextPos = mpPos ?: (current.positionSeconds + 1)
-                if (nextPos >= current.currentTrack.durationSeconds) {
+                if (!current.currentTrack.isLiveStream &&
+                    current.currentTrack.durationSeconds > 0 &&
+                    nextPos >= current.currentTrack.durationSeconds
+                ) {
                     if (current.isRepeat && current.tracks.size == 1) {
                         _state.update { it.copy(positionSeconds = 0) }
                     } else {
@@ -242,105 +360,73 @@ class CarAudioEngine(
 
     private fun startMediaPlayer(track: AudioTrackItem) {
         try {
-            val uri = track.uri ?: return
             val mp = MediaPlayer().apply {
                 setAudioAttributes(
                     AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(context, uri)
-                prepare()
-                val durationSec = (duration / 1000).coerceAtLeast(1)
-                _state.update { state ->
-                    val updated = state.tracks.toMutableList()
-                    if (state.currentIndex in updated.indices) {
-                        updated[state.currentIndex] = updated[state.currentIndex].copy(durationSeconds = durationSec)
-                    }
-                    state.copy(tracks = updated)
+                if (track.uri != null) {
+                    setDataSource(context, track.uri)
+                } else if (!track.streamUrl.isNullOrBlank()) {
+                    setDataSource(track.streamUrl)
                 }
-                val vol = _state.value.volume
-                setVolume(vol, vol)
-                start()
+                setOnPreparedListener { player ->
+                    val durationSec = if (track.isLiveStream) {
+                        0
+                    } else {
+                        (player.duration / 1000).coerceAtLeast(1)
+                    }
+                    _state.update { state ->
+                        val updated = state.tracks.toMutableList()
+                        if (!track.isLiveStream && state.currentIndex in updated.indices) {
+                            updated[state.currentIndex] = updated[state.currentIndex].copy(durationSeconds = durationSec)
+                        }
+                        state.copy(tracks = updated, isBuffering = false, streamErrorAr = null)
+                    }
+                    val vol = _state.value.volume
+                    player.setVolume(vol, vol)
+                    player.start()
+                }
+                setOnCompletionListener {
+                    if (!track.isLiveStream) {
+                        nextTrack()
+                    }
+                }
+                setOnErrorListener { _, _, _ ->
+                    _state.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            streamErrorAr = "تعذر تشغيل البث المباشر حالياً — تأكد من اتصال الإنترنت أو اختر ملفاً محلياً"
+                        )
+                    }
+                    true
+                }
+                prepareAsync()
             }
             mediaPlayer = mp
         } catch (_: Exception) {
-            startAmbientSynth(track)
-        }
-    }
-
-    private fun startAmbientSynth(track: AudioTrackItem) {
-        synthJob?.cancel()
-        synthJob = scope.launch(Dispatchers.IO) {
-            try {
-                val sampleRate = 22050
-                val minBuf = AudioTrack.getMinBufferSize(
-                    sampleRate,
-                    AudioFormat.CHANNEL_OUT_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(2048)
-
-                val at = AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuf)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-
-                audioTrack = at
-                at.setVolume(_state.value.volume * 0.22f)
-                at.play()
-
-                val buffer = ShortArray(1024)
-                var sampleIndex = 0L
-                val f1 = track.baseFreqHz
-                val f2 = track.chordFreqHz
-                while (isActive && _state.value.isPlaying) {
-                    for (i in buffer.indices) {
-                        val t = (sampleIndex + i).toDouble() / sampleRate.toDouble()
-                        val lfo = 0.5 + 0.5 * sin(2.0 * PI * 0.18 * t)
-                        val wave = (sin(2.0 * PI * f1 * t) * 0.55 +
-                            sin(2.0 * PI * f2 * t) * 0.35 +
-                            sin(2.0 * PI * (f2 * 1.5) * t) * 0.10 * lfo)
-                        buffer[i] = (wave * 3200.0).toInt().toShort()
-                    }
-                    sampleIndex += buffer.size
-                    at.write(buffer, 0, buffer.size)
-                }
-            } catch (_: Exception) {
-                // Gracefully degrade if audio hardware is unavailable in headless environments
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    streamErrorAr = "تعذر الاتصال بالبث المباشر — تأكد من الإنترنت"
+                )
             }
         }
     }
 
     private fun stopPlaybackResources() {
         tickerJob?.cancel()
-        synthJob?.cancel()
+        _state.update { it.copy(isBuffering = false) }
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()
         } catch (_: Exception) {
         }
         mediaPlayer = null
-        try {
-            audioTrack?.pause()
-            audioTrack?.flush()
-            audioTrack?.release()
-        } catch (_: Exception) {
-        }
-        audioTrack = null
     }
 
     fun release() {

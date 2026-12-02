@@ -59,6 +59,8 @@ fun ThermalGaugesCard(
     gearboxTempC: Int,
     batteryVolts: Float,
     fuelPercent: Int,
+    isObdLiveEngine: Boolean = false,
+    isObdLiveGearbox: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -90,11 +92,22 @@ fun ThermalGaugesCard(
                         tint = accent.primary,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = "حرارة المحرك والقير",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary
-                    )
+                    Column {
+                        Text(
+                            text = "حرارة المحرك والقير",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = when {
+                                isObdLiveEngine && isObdLiveGearbox -> "قراءة OBD-II مباشرة (المحرك + القير)"
+                                isObdLiveEngine -> "قراءة المحرك OBD مباشر • القير افتراضي"
+                                else -> "بدون قطعة OBD (قيم افتراضية)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isObdLiveEngine) StatusOptimal else TextSecondary
+                        )
+                    }
                 }
                 Text(
                     text = "${String.format("%.1f", batteryVolts)}V • وقود $fuelPercent%",

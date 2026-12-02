@@ -32,10 +32,11 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TireRepair
@@ -94,7 +95,7 @@ private data class LayoutTabMeta(
 private val layoutTabsMeta = listOf(
     LayoutTabMeta("apps", CockpitDestination.APPS, "التطبيقات", Icons.Rounded.Apps),
     LayoutTabMeta("navigation", CockpitDestination.NAVIGATION, "الخرائط", Icons.Rounded.Map),
-    LayoutTabMeta("media", CockpitDestination.MEDIA, "الموسيقى", Icons.Rounded.MusicNote),
+    LayoutTabMeta("media", CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
     LayoutTabMeta("maintenance", CockpitDestination.MAINTENANCE, "الصيانة", Icons.Rounded.Build),
     LayoutTabMeta("vehicle", CockpitDestination.VEHICLE, "السيارة", Icons.Rounded.DirectionsCar),
     LayoutTabMeta("customize", CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings)
@@ -158,8 +159,16 @@ fun CockpitLayoutEditorDialog(
                 }
             },
             confirmButton = {
-                TextButton(onClick = onDismiss) {
-                    Text("تم", color = accent.primary)
+                val dialogCtx = LocalContext.current
+                TextButton(
+                    onClick = {
+                        android.widget.Toast.makeText(dialogCtx, "تم حفظ تخطيط الواجهة ✓", android.widget.Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accent.primary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("حفظ وإغلاق", color = accent.primary)
                 }
             },
             dismissButton = {
@@ -322,7 +331,7 @@ fun CockpitLayoutEditorContent(
                     Triple(CockpitDestination.COCKPIT, "الشاشة الرئيسية", Icons.Rounded.Home),
                     Triple(CockpitDestination.APPS, "التطبيقات", Icons.Rounded.Apps),
                     Triple(CockpitDestination.NAVIGATION, "الخرائط", Icons.Rounded.Map),
-                    Triple(CockpitDestination.MEDIA, "الموسيقى", Icons.Rounded.MusicNote),
+                    Triple(CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
                     Triple(CockpitDestination.MAINTENANCE, "الصيانة", Icons.Rounded.Build),
                     Triple(CockpitDestination.VEHICLE, "السيارة", Icons.Rounded.DirectionsCar),
                     Triple(CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings)
@@ -497,25 +506,53 @@ fun CockpitLayoutEditorContent(
             }
         }
 
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .clickable(onClick = onResetLayout)
-                .testTag("reset_layout_default_button"),
-            color = CockpitCardElevated,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, CockpitOutline)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(onClick = onResetLayout)
+                    .testTag("reset_layout_default_button"),
+                color = CockpitCardElevated,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, CockpitOutline)
             ) {
-                Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("إظهار جميع التبويبات والأيقونات الافتراضية", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("إظهار الكل", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                }
+            }
+
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable {
+                        android.widget.Toast.makeText(context, "تم حفظ إعدادات التبويبات والأيقونات ✓", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .testTag("save_layout_editor_button"),
+                color = accent.primary,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = ObsidianBlack, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("حفظ التعديل", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = ObsidianBlack)
+                }
             }
         }
     }

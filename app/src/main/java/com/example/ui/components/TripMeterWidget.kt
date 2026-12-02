@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -427,11 +428,14 @@ fun HomeTripMeterWidget(
                 confirmButton = {
                     TextButton(
                         onClick = {
+                            Toast.makeText(context, "تم حفظ إعدادات عداد الرحلات ✓", Toast.LENGTH_SHORT).show()
                             confirmOdoReset = false
                             showTuneDialog = false
                         }
                     ) {
-                        Text("تم", color = accentColor)
+                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accentColor, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text("حفظ", color = accentColor, fontWeight = FontWeight.Bold)
                     }
                 }
             )
