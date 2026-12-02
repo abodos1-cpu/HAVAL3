@@ -435,7 +435,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private fun startClockTicker() {
         viewModelScope.launch {
             while (isActive) {
-                clockFlow.value = buildClockDateState()
+                val next = buildClockDateState()
+                if (next != clockFlow.value) {
+                    clockFlow.value = next
+                }
                 delay(1000L)
             }
         }

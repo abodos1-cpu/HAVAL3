@@ -124,6 +124,7 @@ class VehicleTelemetryManager(
     private var hasMagnetic = false
     private var smoothedAzimuth = 0f
     private var hasSmoothedAzimuth = false
+    private var lastCompassUiEmitMillis = 0L
 
     private val compassSensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -164,7 +165,11 @@ class VehicleTelemetryManager(
 
             if (rawAzimuthDeg != null) {
                 val filtered = smoothAngle(rawAzimuthDeg)
-                if (abs(angleDelta(filtered, _state.value.compassBearingDeg)) >= 0.8f || !_state.value.hasLiveCompassSensor) {
+                val now = System.currentTimeMillis()
+                val elapsed = now - lastCompassUiEmitMillis
+                val changedEnough = abs(angleDelta(filtered, _state.value.compassBearingDeg)) >= 2.0f
+                if (!_state.value.hasLiveCompassSensor || (changedEnough && elapsed >= 250L)) {
+                    lastCompassUiEmitMillis = now
                     _state.update {
                         it.copy(
                             compassBearingDeg = filtered,
@@ -394,13 +399,13 @@ class VehicleTelemetryManager(
             sensorManager = sm
             val rotVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             if (rotVector != null) {
-                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_UI)
+                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL)
             } else {
                 val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
                 val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
                 if (accel != null && magnet != null) {
-                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_UI)
-                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_UI)
+                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL)
+                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL)
                 }
             }
         } catch (_: Exception) {

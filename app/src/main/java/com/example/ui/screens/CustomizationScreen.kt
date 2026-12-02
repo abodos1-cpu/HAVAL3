@@ -543,7 +543,8 @@ fun CustomizationScreen(
                                     ) {
                                         ScenicBackgroundCanvas(
                                             scene = preset.scene,
-                                            subtleScrimAlpha = 0.08f
+                                            subtleScrimAlpha = 0.08f,
+                                            isThumbnail = true
                                         )
                                     }
                                     Column {

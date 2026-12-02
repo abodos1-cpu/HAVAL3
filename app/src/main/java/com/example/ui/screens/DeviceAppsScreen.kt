@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -84,236 +86,242 @@ fun DeviceAppsScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
-            .testTag("device_apps_screen"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .fillMaxSize()
+            .testTag("device_apps_screen")
     ) {
-        // Header + Search + Category Filter Card
-        Surface(
-            color = CockpitCard,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(accent.primarySoft),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Apps,
-                                contentDescription = "تطبيقات الشاشة",
-                                tint = accent.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "تطبيقات شاشة السيارة",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "جميع التطبيقات المثبتة على الجهاز (${apps.size} تطبيق)",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary
-                            )
-                        }
-                    }
+        val columns = when {
+            maxWidth >= 900.dp -> 6
+            maxWidth >= 640.dp -> 5
+            maxWidth >= 420.dp -> 4
+            else -> 3
+        }
+        val rows = remember(filteredApps, columns) { filteredApps.chunked(columns) }
 
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onRefreshApps)
-                            .testTag("refresh_device_apps_button"),
-                        color = CockpitCardElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, CockpitOutline)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "apps_header") {
+                Surface(
+                    color = CockpitCard,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "تحديث التطبيقات", tint = accent.primary, modifier = Modifier.size(18.dp))
-                            Text("تحديث", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                        }
-                    }
-                }
-
-                // Search Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    placeholder = { Text("ابحث عن تطبيق (يوتيوب، قوقل، خرائط...)", color = TextSecondary) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = "بحث", tint = accent.primary)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.size(48.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "مسح البحث", tint = TextSecondary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(accent.primarySoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Apps,
+                                        contentDescription = "تطبيقات الشاشة",
+                                        tint = accent.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "تطبيقات شاشة السيارة",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "جميع التطبيقات المثبتة على الجهاز (${apps.size} تطبيق)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onRefreshApps)
+                                    .testTag("refresh_device_apps_button"),
+                                color = CockpitCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "تحديث التطبيقات", tint = accent.primary, modifier = Modifier.size(18.dp))
+                                    Text("تحديث", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                }
                             }
                         }
-                    },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent.primary,
-                        unfocusedBorderColor = CockpitOutline,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary,
-                        cursorColor = accent.primary
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("device_apps_search")
-                )
 
-                // Category Chips
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DeviceAppCategory.entries.forEach { cat ->
-                        val active = cat == selectedCategory
-                        Surface(
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("ابحث عن تطبيق (يوتيوب، قوقل، خرائط...)", color = TextSecondary) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = "بحث", tint = accent.primary)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "مسح البحث", tint = TextSecondary)
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent.primary,
+                                unfocusedBorderColor = CockpitOutline,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = accent.primary
+                            ),
+                            shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { selectedCategory = cat }
-                                .testTag("apps_cat_${cat.id}"),
-                            color = if (active) accent.primary else CockpitCardElevated,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                .fillMaxWidth()
+                                .testTag("device_apps_search")
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = cat.labelAr,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (active) ObsidianBlack else TextPrimary
-                                )
+                            DeviceAppCategory.entries.forEach { cat ->
+                                val active = cat == selectedCategory
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { selectedCategory = cat }
+                                        .testTag("apps_cat_${cat.id}"),
+                                    color = if (active) accent.primary else CockpitCardElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = cat.labelAr,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (active) ObsidianBlack else TextPrimary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Apps Launcher Grid
-        Surface(
-            color = CockpitCard,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, CockpitOutline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                when {
-                    isLoading && apps.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+            when {
+                isLoading && apps.isEmpty() -> {
+                    item(key = "apps_loading") {
+                        Surface(
+                            color = CockpitCard,
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, CockpitOutline),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            CircularProgressIndicator(color = accent.primary)
-                            Text("جاري تحميل تطبيقات الجهاز...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                        }
-                    }
-
-                    filteredApps.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(40.dp))
-                            Text(
-                                text = "لا توجد تطبيقات مطابقة لبحثك",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary
-                            )
-                            Text(
-                                text = "تأكد من تثبيت التطبيق على شاشة الأندرويد أو امسح نص البحث",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextSecondary,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-
-                    else -> {
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val columns = when {
-                                maxWidth >= 900.dp -> 6
-                                maxWidth >= 640.dp -> 5
-                                maxWidth >= 420.dp -> 4
-                                else -> 3
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(color = accent.primary)
+                                Text("جاري تحميل تطبيقات الجهاز...", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
-                            val rows = filteredApps.chunked(columns)
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                rows.forEach { rowApps ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        rowApps.forEach { app ->
-                                            DeviceAppTile(
-                                                app = app,
-                                                accentColor = accent.primary,
-                                                onClick = {
-                                                    val launched = DeviceAppsLoader.launchApp(context, app.packageName)
-                                                    if (!launched) {
-                                                        Toast.makeText(
-                                                            context,
-                                                            "تعذر فتح ${app.label}",
-                                                            Toast.LENGTH_SHORT
-                                                        ).show()
-                                                    }
-                                                },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                        }
+                    }
+                }
+
+                filteredApps.isEmpty() -> {
+                    item(key = "apps_empty") {
+                        Surface(
+                            color = CockpitCard,
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, CockpitOutline),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp, horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Apps, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(40.dp))
+                                Text(
+                                    text = "لا توجد تطبيقات مطابقة لبحثك",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "تأكد من تثبيت التطبيق على شاشة الأندرويد أو امسح نص البحث",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    items(
+                        items = rows,
+                        key = { row -> row.joinToString("|") { it.packageName } }
+                    ) { rowApps ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowApps.forEach { app ->
+                                DeviceAppTile(
+                                    app = app,
+                                    accentColor = accent.primary,
+                                    onClick = {
+                                        val launched = DeviceAppsLoader.launchApp(context, app.packageName)
+                                        if (!launched) {
+                                            Toast.makeText(
+                                                context,
+                                                "تعذر فتح ${app.label}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                         }
-                                        // Fill empty cells in last row to keep uniform grid width
-                                        repeat(columns - rowApps.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
-                                }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(columns - rowApps.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

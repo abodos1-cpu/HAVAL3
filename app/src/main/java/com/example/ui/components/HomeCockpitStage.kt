@@ -181,30 +181,17 @@ fun HomeCockpitStage(
         label = "car_split_ratio"
     )
 
-    val pulseTransition = rememberInfiniteTransition(label = "overspeed_pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.96f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
     val hasAnyBottomTile = settings.showTileEngineTemp ||
         settings.showHomeTripMeter ||
         settings.showTileTirePressure ||
         settings.showTileMaintenance
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .clip(RoundedCornerShape(20.dp))
+        modifier = modifier.fillMaxSize()
     ) {
         val stageHeight = maxHeight
-        val stagePadding = if (isShortScreen || stageHeight < 420.dp) 6.dp else 8.dp
-        val verticalGap = if (isShortScreen || stageHeight < 420.dp) 5.dp else 7.dp
+        val stagePadding = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
+        val verticalGap = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
         val fitFactor = if (isWide) {
             (stageHeight.value / 375f).coerceIn(0.76f, 1.0f)
         } else {
@@ -281,6 +268,7 @@ fun HomeCockpitStage(
                                     ) {
                                         HomeSpeedometerWidget(
                                             speedKmh = telemetry.speedKmh,
+                                            odometerKm = settings.odometerKm,
                                             speedLimitKmh = effectiveSpeedLimitKmh,
                                             isGpsLimitActive = isGpsLimitActive,
                                             currentStreetName = telemetry.currentStreetName,
@@ -290,7 +278,6 @@ fun HomeCockpitStage(
                                             size = settings.speedometerSize,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
-                                            pulseAlpha = pulseAlpha,
                                             accentColor = accent.primary,
                                             secondaryAccentColor = accent.secondary,
                                             glassColor = glassColor,
@@ -354,6 +341,7 @@ fun HomeCockpitStage(
                                     ) {
                                         HomeSpeedometerWidget(
                                             speedKmh = telemetry.speedKmh,
+                                            odometerKm = settings.odometerKm,
                                             speedLimitKmh = effectiveSpeedLimitKmh,
                                             isGpsLimitActive = isGpsLimitActive,
                                             currentStreetName = telemetry.currentStreetName,
@@ -363,7 +351,6 @@ fun HomeCockpitStage(
                                             size = settings.speedometerSize,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
-                                            pulseAlpha = pulseAlpha,
                                             accentColor = accent.primary,
                                             secondaryAccentColor = accent.secondary,
                                             glassColor = glassColor,
@@ -417,7 +404,6 @@ fun HomeCockpitStage(
                     isGpsLimitActive = isGpsLimitActive,
                     maintenanceAlert = state.activeMaintenanceAlert,
                     isAlertTonePlaying = state.isAlertTonePlaying,
-                    pulseAlpha = pulseAlpha,
                     accentColor = accent.primary,
                     glassColor = glassColor,
                     onStopAlertTone = onStopAlertTone,
@@ -587,167 +573,167 @@ private fun VehicleHeroPanel(
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Box(modifier = modifier.clip(RoundedCornerShape(20.dp))) {
-            // Soft ambient horizon glow behind the transparent Haval H9 matching active 4K theme
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                accent.primary.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            center = Offset(0.5f, 0.72f),
-                            radius = 650f
-                        )
-                    )
-            )
-
-            // Realistic soft elliptical contact shadow under the wheels so the cutout SUV sits naturally on any 4K scene
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .height(34.dp)
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 2.dp)
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            // Top Row: Editable Vehicle Badge (without odometer) + Themes 4K shortcut
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.68f),
-                            Color.Black.copy(alpha = 0.34f),
-                            Color.Transparent
-                        ),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.width * 0.52f
-                    ),
-                    topLeft = Offset.Zero,
-                    size = size
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = 46.dp)
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            draftVehicleName = state.settings.vehicleName
+                            showEditNameDialog = true
+                        }
+                        .testTag("edit_vehicle_name_button"),
+                    color = glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.88f)),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                            Text(
+                                text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = cityName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent.primary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "تعديل اسم السيارة",
+                            tint = accent.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = 46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenThemes)
+                        .testTag("open_themes_shortcut"),
+                    color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.88f)),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = "فتح الثيمات",
+                            tint = accent.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "الثيمات 4K",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // Dedicated clear sky strip for Live Compass so it NEVER overlaps the Haval H9 silhouette
+            if (state.settings.showTopCompass) {
+                LiveCompassIndicator(
+                    bearingDeg = state.telemetry.compassBearingDeg,
+                    hasLiveSensor = state.telemetry.hasLiveCompassSensor,
+                    hasGpsLock = state.telemetry.hasGpsLock,
+                    latitude = state.telemetry.latitude,
+                    longitude = state.telemetry.longitude,
+                    compassScale = state.settings.compassCustomScale,
+                    surfaceColor = glassColor,
+                    accentColor = accent.primary,
+                    onScaleChange = onCompassScaleChange,
+                    onRequestLocationPermission = onRequestLocationPermission,
+                    modifier = Modifier.align(Alignment.Start)
                 )
             }
 
-            // Transparent cutout Black Haval H9 PNG seamlessly blended onto the 4K backdrop
-            val heroContext = LocalContext.current
-            val heroImageRequest = remember(heroContext) {
-                ImageRequest.Builder(heroContext)
-                    .data(R.drawable.img_user_haval_h9)
-                    .allowHardware(false)
-                    .crossfade(250)
-                    .build()
-            }
-            AsyncImage(
-                model = heroImageRequest,
-                contentDescription = "سيارتي ${state.settings.vehicleName}",
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomCenter,
+            // Unobstructed Cutout Haval H9 SUV Showcase sitting cleanly underneath header + compass
+            Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(top = 56.dp, start = 6.dp, end = 6.dp, bottom = 6.dp)
-            )
-
-            // Top Editable Vehicle Badge + Themes 4K + Integrated Live Compass HUD with Coordinates
-            Column(
-                modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .align(Alignment.TopStart)
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    accent.primary.copy(alpha = 0.14f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(0.5f, 0.72f),
+                                radius = 650f
+                            )
+                        )
+                )
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth(0.84f)
+                        .height(30.dp)
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .weight(1f, fill = false)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable {
-                                draftVehicleName = state.settings.vehicleName
-                                showEditNameDialog = true
-                            }
-                            .testTag("edit_vehicle_name_button"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.88f)),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f, fill = false)) {
-                                Text(
-                                    text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "$cityName • ${String.format("%,.0f", state.settings.odometerKm)} كم",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent.primary
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "تعديل اسم السيارة",
-                                tint = accent.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenThemes)
-                            .testTag("open_themes_shortcut"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.88f)),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Wallpaper,
-                                contentDescription = "فتح الثيمات",
-                                tint = accent.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "الثيمات 4K",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = TextPrimary
-                            )
-                        }
-                    }
-                }
-
-                if (state.settings.showTopCompass) {
-                    LiveCompassIndicator(
-                        bearingDeg = state.telemetry.compassBearingDeg,
-                        hasLiveSensor = state.telemetry.hasLiveCompassSensor,
-                        hasGpsLock = state.telemetry.hasGpsLock,
-                        latitude = state.telemetry.latitude,
-                        longitude = state.telemetry.longitude,
-                        compassScale = state.settings.compassCustomScale,
-                        surfaceColor = glassColor,
-                        accentColor = accent.primary,
-                        onScaleChange = onCompassScaleChange,
-                        onRequestLocationPermission = onRequestLocationPermission,
-                        modifier = Modifier.align(Alignment.Start)
+                    drawOval(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = 0.68f),
+                                Color.Black.copy(alpha = 0.34f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width / 2f, size.height / 2f),
+                            radius = size.width * 0.52f
+                        ),
+                        topLeft = Offset.Zero,
+                        size = size
                     )
                 }
+
+                val heroContext = LocalContext.current
+                val heroImageRequest = remember(heroContext) {
+                    ImageRequest.Builder(heroContext)
+                        .data(R.drawable.img_user_haval_h9)
+                        .build()
+                }
+                AsyncImage(
+                    model = heroImageRequest,
+                    contentDescription = "سيارتي ${state.settings.vehicleName}",
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomCenter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                )
             }
         }
     }
@@ -826,7 +812,6 @@ private fun SpeedAndStreetAlertOverlay(
     isGpsLimitActive: Boolean,
     maintenanceAlert: MaintenanceReminderBanner?,
     isAlertTonePlaying: Boolean,
-    pulseAlpha: Float,
     accentColor: Color,
     glassColor: Color,
     onStopAlertTone: () -> Unit,
@@ -838,6 +823,16 @@ private fun SpeedAndStreetAlertOverlay(
         AnimatedVisibility(visible = showAny, modifier = modifier) {
             when {
                 isOverSpeedLimit -> {
+                    val pulseTransition = rememberInfiniteTransition(label = "overspeed_pulse")
+                    val pulseAlpha by pulseTransition.animateFloat(
+                        initialValue = 0.52f,
+                        targetValue = 0.96f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(520),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "pulse_alpha"
+                    )
                     Surface(
                         color = StatusCritical.copy(alpha = pulseAlpha),
                         shape = RoundedCornerShape(14.dp),
@@ -1047,6 +1042,7 @@ private fun SpeedAndStreetAlertOverlay(
 @Composable
 private fun HomeSpeedometerWidget(
     speedKmh: Int,
+    odometerKm: Double,
     speedLimitKmh: Int,
     isGpsLimitActive: Boolean,
     currentStreetName: String?,
@@ -1056,7 +1052,6 @@ private fun HomeSpeedometerWidget(
     size: SpeedometerSize,
     customScale: Float,
     isOverLimit: Boolean,
-    pulseAlpha: Float,
     accentColor: Color,
     secondaryAccentColor: Color,
     glassColor: Color,
@@ -1132,11 +1127,6 @@ private fun HomeSpeedometerWidget(
         )
         val speedFontSp = (dialSize.value * 0.30f).coerceIn(42f, 88f).sp
         val unitFontSp = (dialSize.value * 0.058f).coerceIn(11f, 16f).sp
-        val signSize by animateDpAsState(
-            targetValue = (50f * activeScale.coerceIn(0.85f, 1.25f)).dp,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "sign_size"
-        )
 
         // Wide ambient radial halo fading cleanly to transparent (zero borders or rectangular box)
         Box(
@@ -1315,7 +1305,7 @@ private fun HomeSpeedometerWidget(
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(bottom = 12.dp)
+                modifier = Modifier.padding(bottom = 8.dp)
             ) {
                 Text(
                     text = "${animatedSpeed.toInt()}",
@@ -1347,87 +1337,65 @@ private fun HomeSpeedometerWidget(
                 )
             }
 
-            // Road Speed Limit Sign nestled seamlessly at bottom mouth of dial
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
+            // Total Vehicle Odometer (ممشى السيارة الكامل) cleanly integrated inside bottom mouth of speedometer dial
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Column(
                     modifier = Modifier
-                        .size(signSize)
-                        .clip(CircleShape)
-                        .clickable(onClick = onCycleStreetSpeedLimit)
-                        .testTag("road_speed_limit_sign"),
-                    shape = CircleShape,
-                    color = Color.White,
-                    border = BorderStroke(4.5.dp, Color(0xFFDC2626))
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.34f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .testTag("speedometer_odometer_badge"),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = "$speedLimitKmh",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.ExtraBold,
-                                fontSize = (16f * activeScale.coerceIn(0.85f, 1.25f)).sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = Color(0xFF0F172A)
-                        )
-                        if (isGpsLimitActive) {
-                            Text(
-                                text = "GPS",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 7.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = Color(0xFFDC2626)
-                            )
-                        }
-                    }
+                    Text(
+                        text = "الممشى ${String.format("%,.0f", odometerKm)} كم",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = (11.5f * activeScale.coerceIn(0.85f, 1.25f)).sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = accentColor,
+                        maxLines = 1
+                    )
                 }
             }
         }
 
-        // Subtle Floating Street Name & Speed Zone Chip at bottom-start (no heavy box)
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.30f))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-                    .testTag("street_speed_zone_chip"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Icon(
-                    imageVector = if (isGpsLimitActive) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
-                    contentDescription = "الشارع ونطاق السرعة",
-                    tint = if (isOverLimit) StatusCritical else accentColor,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    text = if (!currentStreetName.isNullOrBlank()) {
-                        "$currentStreetName • $speedLimitKmh كم/س"
-                    } else {
-                        "نطاق السرعة: $speedLimitKmh كم/س"
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = ChakraPetchFontFamily,
-                        fontFeatureSettings = "tnum",
-                        fontSize = 10.sp
-                    ),
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+        // Subtle street name chip shown only when GPS street name is available
+        if (!currentStreetName.isNullOrBlank()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = 0.30f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("street_speed_zone_chip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isGpsLimitActive) Icons.Rounded.GpsFixed else Icons.Rounded.LocationOn,
+                        contentDescription = "الشارع",
+                        tint = if (isOverLimit) StatusCritical else accentColor,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = currentStreetName,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontFeatureSettings = "tnum",
+                            fontSize = 10.sp
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 

@@ -30,13 +30,21 @@ fun CockpitBackgroundScene.drawableRes(): Int = when (this) {
 fun ScenicBackgroundCanvas(
     scene: CockpitBackgroundScene,
     modifier: Modifier = Modifier,
-    subtleScrimAlpha: Float = 0.34f
+    subtleScrimAlpha: Float = 0.34f,
+    isThumbnail: Boolean = false
 ) {
     val context = LocalContext.current
-    val imageRequest = remember(scene, context) {
+    val imageRequest = remember(scene, context, isThumbnail) {
         ImageRequest.Builder(context)
             .data(scene.drawableRes())
-            .crossfade(450)
+            .apply {
+                if (isThumbnail) {
+                    size(240, 150)
+                    crossfade(false)
+                } else {
+                    crossfade(280)
+                }
+            }
             .build()
     }
 

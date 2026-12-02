@@ -168,8 +168,7 @@ fun BottomCarbonDock(
         BoxWithConstraints(
             modifier = modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 10.dp, vertical = if (isShortScreen) 3.dp else 6.dp)
+                .padding(horizontal = 6.dp, vertical = if (isShortScreen) 2.dp else 4.dp)
         ) {
             val fitAllTabs = maxWidth >= 520.dp || tabs.size <= 3
 

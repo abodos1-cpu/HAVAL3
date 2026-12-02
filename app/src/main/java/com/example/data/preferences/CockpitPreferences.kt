@@ -180,7 +180,7 @@ data class CockpitSettings(
     val autoUiScale: Boolean = true,
     val manualUiScale: Float = 1.0f,
     val carSplitRatio: Float = 0.50f,
-    val screenMarginDp: Int = 8,
+    val screenMarginDp: Int = 0,
     val vehicleName: String = "هافال H9 بلاك إيديشن",
     val speedometerCustomScale: Float = 1.25f,
     val hudBackgroundStyle: HudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
@@ -336,7 +336,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             autoUiScale = prefs[Keys.AUTO_UI_SCALE] ?: true,
             manualUiScale = (prefs[Keys.MANUAL_UI_SCALE] ?: 1.0f).coerceIn(0.82f, 1.20f),
             carSplitRatio = (prefs[Keys.CAR_SPLIT_RATIO] ?: 0.50f).coerceIn(0.36f, 0.64f),
-            screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 8).coerceIn(0, 28),
+            screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 0).coerceIn(0, 24),
             vehicleName = prefs[Keys.VEHICLE_NAME]?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
             speedometerCustomScale = (prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.25f).coerceIn(0.75f, 1.65f),
             hudBackgroundStyle = HudBackgroundStyle.fromId(
@@ -722,7 +722,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.AUTO_UI_SCALE] = true
             it[Keys.MANUAL_UI_SCALE] = 1.0f
             it[Keys.CAR_SPLIT_RATIO] = 0.50f
-            it[Keys.SCREEN_MARGIN_DP] = 8
+            it[Keys.SCREEN_MARGIN_DP] = 0
             it[Keys.TOP_BAR_AUTO_MODE] = true
             it[Keys.TOP_BAR_ICONS_ALIGNMENT] = TopIconsAlignment.LEFT.id
             it[Keys.TOP_BAR_ICONS_SCALE] = 0.94f
