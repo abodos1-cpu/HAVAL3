@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -61,10 +62,18 @@ import com.example.ui.theme.TextSecondary
 import java.util.Locale
 import kotlin.math.abs
 
+fun formatTripElapsedDuration(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0L)
+    val hours = safe / 3600L
+    val minutes = (safe % 3600L) / 60L
+    val seconds = safe % 60L
+    return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+}
+
 @Composable
 fun HomeTripMeterWidget(
     tripKm: Double,
-    tripBKm: Double,
+    tripElapsedSeconds: Long,
     odometerKm: Double,
     customScale: Float,
     accentColor: Color,
@@ -73,7 +82,6 @@ fun HomeTripMeterWidget(
     hudBackgroundAlpha: Float,
     onSetTripScale: (Float) -> Unit,
     onResetTripA: () -> Unit,
-    onResetTripB: () -> Unit,
     onResetAllTrips: () -> Unit,
     onResetAllIncludingOdometer: () -> Unit,
     compactStrip: Boolean = true,
@@ -86,8 +94,9 @@ fun HomeTripMeterWidget(
     var confirmOdoReset by remember { mutableStateOf(false) }
 
     val activeScale = dragScale.coerceIn(0.75f, 1.40f)
-    val valueSp = if (compactStrip) (11.5f * activeScale.coerceIn(0.85f, 1.15f)).sp else (15f * activeScale).sp
+    val valueSp = if (compactStrip) (12f * activeScale.coerceIn(0.85f, 1.15f)).sp else (15f * activeScale).sp
     val labelSp = if (compactStrip) 9.sp else 10.5.sp
+    val elapsedFormatted = remember(tripElapsedSeconds) { formatTripElapsedDuration(tripElapsedSeconds) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
@@ -140,13 +149,13 @@ fun HomeTripMeterWidget(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Route,
-                            contentDescription = "عداد الرحلات",
+                            contentDescription = "عداد الرحلة",
                             tint = accentColor,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "عداد الرحلات",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "الرحلة",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -168,7 +177,7 @@ fun HomeTripMeterWidget(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = "تعديل وتصفير عداد الرحلات",
+                                contentDescription = "تعديل وتصفير عداد الرحلة",
                                 tint = accentColor,
                                 modifier = Modifier.size(13.dp)
                             )
@@ -181,14 +190,14 @@ fun HomeTripMeterWidget(
                                 .background(secondaryAccentColor.copy(alpha = 0.16f))
                                 .clickable {
                                     onResetAllTrips()
-                                    Toast.makeText(context, "تم تصفير عدادات الرحلات", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "تم تصفير مسافة ووقت الرحلة", Toast.LENGTH_SHORT).show()
                                 }
                                 .testTag("trip_quick_reset_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.RestartAlt,
-                                contentDescription = "تصفير سريع لعدادات الرحلات",
+                                contentDescription = "تصفير سريع للرحلة",
                                 tint = accentColor,
                                 modifier = Modifier.size(13.dp)
                             )
@@ -196,20 +205,21 @@ fun HomeTripMeterWidget(
                     }
                 }
 
+                // Clean 2-metric layout: Trip Distance (km) + Elapsed Trip Time (HH:MM:SS)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "A",
+                            text = "الكيلوات",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
                             color = TextSecondary,
                             maxLines = 1
                         )
                         Text(
-                            text = String.format(Locale.US, "%.1f", tripKm),
+                            text = "${String.format(Locale.US, "%.1f", tripKm)} كم",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = ChakraPetchFontFamily,
                                 fontWeight = FontWeight.Bold,
@@ -224,19 +234,30 @@ fun HomeTripMeterWidget(
 
                     Spacer(
                         modifier = Modifier
-                            .size(width = 1.dp, height = 20.dp)
+                            .size(width = 1.dp, height = 22.dp)
                             .background(CockpitOutline.copy(alpha = 0.65f))
                     )
 
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1.1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = null,
+                                tint = TextSecondary,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "وقت الرحلة",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
+                                color = TextSecondary,
+                                maxLines = 1
+                            )
+                        }
                         Text(
-                            text = "B",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
-                            color = TextSecondary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%.1f", tripBKm),
+                            text = elapsedFormatted,
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = ChakraPetchFontFamily,
                                 fontWeight = FontWeight.Bold,
@@ -244,33 +265,6 @@ fun HomeTripMeterWidget(
                                 fontSize = valueSp
                             ),
                             color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(
-                        modifier = Modifier
-                            .size(width = 1.dp, height = 20.dp)
-                            .background(CockpitOutline.copy(alpha = 0.65f))
-                    )
-
-                    Column(modifier = Modifier.weight(1.15f)) {
-                        Text(
-                            text = "ODO",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
-                            color = TextSecondary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = String.format(Locale.US, "%,.0f", odometerKm),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                                fontSize = valueSp
-                            ),
-                            color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -292,7 +286,7 @@ fun HomeTripMeterWidget(
                 textContentColor = TextSecondary,
                 title = {
                     Text(
-                        text = "عداد الرحلات والإجمالي (${(activeScale * 100).toInt()}%)",
+                        text = "عداد الرحلة (${(activeScale * 100).toInt()}%)",
                         style = MaterialTheme.typography.titleMedium,
                         color = accentColor
                     )
@@ -303,7 +297,7 @@ fun HomeTripMeterWidget(
                         modifier = Modifier.testTag("trip_meter_tune_panel")
                     ) {
                         Text(
-                            text = "رحلة A: ${String.format(Locale.US, "%.1f", tripKm)} كم • رحلة B: ${String.format(Locale.US, "%.1f", tripBKm)} كم • ODO: ${String.format(Locale.US, "%,.0f", odometerKm)} كم",
+                            text = "مسافة الرحلة: ${String.format(Locale.US, "%.1f", tripKm)} كم • وقت الرحلة: $elapsedFormatted • الممشى الكلي: ${String.format(Locale.US, "%,.0f", odometerKm)} كم",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontFamily = ChakraPetchFontFamily,
                                 fontFeatureSettings = "tnum"
@@ -337,58 +331,16 @@ fun HomeTripMeterWidget(
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         onResetTripA()
-                                        Toast.makeText(context, "تم تصفير رحلة A", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "تم تصفير الرحلة والوقت", Toast.LENGTH_SHORT).show()
                                     }
                                     .testTag("reset_trip_a_button"),
-                                color = CockpitCardElevated,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                    Text("تصفير رحلة A", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                                }
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onResetTripB()
-                                        Toast.makeText(context, "تم تصفير رحلة B", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .testTag("reset_trip_b_button"),
-                                color = CockpitCardElevated,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
-                                    Text("تصفير رحلة B", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onResetAllTrips()
-                                        Toast.makeText(context, "تم تصفير عدادات الرحلات", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .testTag("reset_all_trips_button"),
                                 color = accentColor.copy(alpha = 0.18f),
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(1.dp, accentColor.copy(alpha = 0.7f))
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
                                     Text(
-                                        "تصفير (A+B)",
+                                        "تصفير الرحلة والوقت",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = accentColor
                                     )
@@ -428,7 +380,7 @@ fun HomeTripMeterWidget(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            Toast.makeText(context, "تم حفظ إعدادات عداد الرحلات ✓", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "تم حفظ إعدادات عداد الرحلة ✓", Toast.LENGTH_SHORT).show()
                             confirmOdoReset = false
                             showTuneDialog = false
                         }

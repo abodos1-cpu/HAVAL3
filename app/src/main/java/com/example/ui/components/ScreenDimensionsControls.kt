@@ -74,6 +74,7 @@ fun ScreenDimensionsDialog(
     onManualScaleChange: (Float) -> Unit,
     onCarSplitChange: (Float) -> Unit,
     onMarginChange: (Int) -> Unit,
+    onLeftDockSafePaddingChange: (Int) -> Unit = {},
     onToggleTopBarAutoMode: (Boolean) -> Unit = {},
     onSelectTopBarAlignment: (TopIconsAlignment) -> Unit = {},
     onTopBarScaleChange: (Float) -> Unit = {},
@@ -112,6 +113,7 @@ fun ScreenDimensionsDialog(
                         onManualScaleChange = onManualScaleChange,
                         onCarSplitChange = onCarSplitChange,
                         onMarginChange = onMarginChange,
+                        onLeftDockSafePaddingChange = onLeftDockSafePaddingChange,
                         onToggleTopBarAutoMode = onToggleTopBarAutoMode,
                         onSelectTopBarAlignment = onSelectTopBarAlignment,
                         onTopBarScaleChange = onTopBarScaleChange,
@@ -149,6 +151,7 @@ fun ScreenDimensionsControlsBody(
     onManualScaleChange: (Float) -> Unit,
     onCarSplitChange: (Float) -> Unit,
     onMarginChange: (Int) -> Unit,
+    onLeftDockSafePaddingChange: (Int) -> Unit = {},
     onToggleTopBarAutoMode: (Boolean) -> Unit = {},
     onSelectTopBarAlignment: (TopIconsAlignment) -> Unit = {},
     onTopBarScaleChange: (Float) -> Unit = {},
@@ -394,6 +397,50 @@ fun ScreenDimensionsControlsBody(
                 inactiveTrackColor = CockpitOutline
             ),
             modifier = Modifier.testTag("screen_margin_slider")
+        )
+
+        // Optional safe margin if OEM car head-unit ROM locks a permanent left dock
+        Text(
+            text = "تجنب شريط أندرويد الجانبي الثابت (يسار): ${settings.leftDockSafePaddingDp} dp",
+            style = MaterialTheme.typography.bodyMedium,
+            color = textColors.secondary
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("ملء كامل (0)" to 0, "تجنب الشريط (72)" to 72).forEach { (label, dpVal) ->
+                val active = settings.leftDockSafePaddingDp == dpVal
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 42.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onLeftDockSafePaddingChange(dpVal) },
+                    color = if (active) accent.primary else CockpitCardElevated,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (active) ObsidianBlack else textColors.primary
+                        )
+                    }
+                }
+            }
+        }
+        Slider(
+            value = settings.leftDockSafePaddingDp.toFloat(),
+            onValueChange = { onLeftDockSafePaddingChange(it.roundToInt()) },
+            valueRange = 0f..110f,
+            colors = SliderDefaults.colors(
+                thumbColor = accent.primary,
+                activeTrackColor = accent.primary,
+                inactiveTrackColor = CockpitOutline
+            ),
+            modifier = Modifier.testTag("left_dock_safe_slider")
         )
 
         Row(

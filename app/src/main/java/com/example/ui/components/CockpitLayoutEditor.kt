@@ -467,8 +467,9 @@ fun CockpitLayoutEditorContent(
                 val homeItems = listOf(
                     Triple("vehicle_hero", "بطاقة السيارة واسمها" to Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero),
                     Triple("speedometer", "عداد السرعة وحد الطريق" to Icons.Rounded.Speed, settings.showHomeSpeedometer),
-                    Triple("trip_meter", "عداد الرحلات (Trip A / B / ODO)" to Icons.Rounded.Route, settings.showHomeTripMeter),
-                    Triple("tile_engine_temp", "أيقونة حرارة المحرك والقير" to Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),
+                    Triple("trip_meter", "عداد الرحلة والوقت (كم / ساعة)" to Icons.Rounded.Route, settings.showHomeTripMeter),
+                    Triple("tile_engine_temp", "أيقونة حرارة المحرك" to Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),
+                    Triple("tile_gearbox_temp", "أيقونة حرارة القير" to Icons.Rounded.Settings, settings.showTileGearboxTemp),
                     Triple("tile_tire_pressure", "أيقونة ضغط الإطارات" to Icons.Rounded.TireRepair, settings.showTileTirePressure),
                     Triple("tile_maintenance", "أيقونة تذكير الصيانة" to Icons.Rounded.Build, settings.showTileMaintenance)
                 )
@@ -487,7 +488,7 @@ fun CockpitLayoutEditorContent(
             LayoutEditorSection.TOP_ICONS -> {
                 Text("إضافة أو إزالة أيقونات الشريط العلوي والبوصلة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val topItems = listOf(
-                    Triple("compass", "البوصلة والإحداثيات فوق السيارة" to Icons.Rounded.Explore, settings.showTopCompass),
+                    Triple("compass", "البوصلة المباشرة في الشريط العلوي" to Icons.Rounded.Explore, settings.showTopCompass),
                     Triple("weather", "أيقونة الطقس ودرجة الحرارة" to Icons.Rounded.WbSunny, settings.showTopWeather),
                     Triple("dimensions", "زر أبعاد الشاشة" to Icons.Rounded.AspectRatio, settings.showTopDimensions),
                     Triple("connectivity", "GPS والإنترنت والبلوتوث" to Icons.Rounded.GpsFixed, settings.showTopConnectivity),

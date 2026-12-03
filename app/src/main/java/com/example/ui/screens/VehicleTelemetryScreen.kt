@@ -16,6 +16,7 @@ import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.SpeedometerCard
 import com.example.ui.components.ThermalGaugesCard
 import com.example.ui.components.TpmsCard
+import com.example.ui.theme.LocalCockpitAccent
 
 @Composable
 fun VehicleTelemetryScreen(
@@ -31,6 +32,7 @@ fun VehicleTelemetryScreen(
     onDisconnectObd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val speedBarColor = state.settings.speedometerBarColorPreset.resolveColor(LocalCockpitAccent.current.primary)
     if (isWide) {
         Column(
             modifier = modifier
@@ -60,6 +62,7 @@ fun VehicleTelemetryScreen(
                     compassBearingDeg = state.telemetry.compassBearingDeg,
                     style = state.settings.speedometerStyle,
                     size = state.settings.speedometerSize,
+                    barColor = speedBarColor,
                     onSelectStyle = onSelectSpeedometerStyle,
                     onSelectSize = onSelectSpeedometerSize,
                     modifier = Modifier.weight(1f)
@@ -109,6 +112,7 @@ fun VehicleTelemetryScreen(
                 compassBearingDeg = state.telemetry.compassBearingDeg,
                 style = state.settings.speedometerStyle,
                 size = state.settings.speedometerSize,
+                barColor = speedBarColor,
                 onSelectStyle = onSelectSpeedometerStyle,
                 onSelectSize = onSelectSpeedometerSize
             )

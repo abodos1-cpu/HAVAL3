@@ -11,6 +11,14 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,9 +115,21 @@ class VehicleTelemetryManager(
     val state: StateFlow<VehicleTelemetryState> = _state.asStateFlow()
 
     private var locationManager: LocationManager? = null
+    private var fusedLocationClient: FusedLocationProviderClient? = null
     private var sensorManager: SensorManager? = null
     private var lastLocation: Location? = null
+    private var lastHighAccuracyFixMillis: Long = 0L
     private var lastGpsMoveMillis: Long = 0L
+
+    // Speed anti-dropout smoothing (prevents brief drops to 0 while driving)
+    private var lastNonZeroSpeedKmh: Int = 0
+    private var lastNonZeroSpeedMillis: Long = 0L
+    private var consecutiveZeroSpeedCount: Int = 0
+
+    // Street anti-flicker hysteresis
+    private var pendingStreetName: String? = null
+    private var pendingStreetHits: Int = 0
+
     private var demoJob: Job? = null
     private val roadSpeedService = RoadSpeedService(context)
     private var lastRoadLookupLat: Double? = null
@@ -125,6 +145,12 @@ class VehicleTelemetryManager(
     private var smoothedAzimuth = 0f
     private var hasSmoothedAzimuth = false
     private var lastCompassUiEmitMillis = 0L
+
+    private val fusedLocationCallback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+            result.lastLocation?.let { handleLocationUpdate(it) }
+        }
+    }
 
     private val compassSensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -213,27 +239,82 @@ class VehicleTelemetryManager(
     }
 
     private fun handleLocationUpdate(location: Location) {
+        val now = System.currentTimeMillis()
+        val provider = location.provider.orEmpty()
+        val accuracy = if (location.hasAccuracy()) location.accuracy else 30f
+        val isPrecisionProvider = provider == LocationManager.GPS_PROVIDER || provider == "fused"
+
+        // Reject coarse cell/Wi-Fi network fixes once satellite/fused precision lock is active
+        if (!isPrecisionProvider && (now - lastHighAccuracyFixMillis) < 25_000L) {
+            return
+        }
+        // Reject inaccurate satellite outlier spikes once we already have a good lock
+        if (lastHighAccuracyFixMillis > 0L && accuracy > 45f) {
+            return
+        }
         val prev = lastLocation
+        if (prev != null && location.time > 0L && prev.time > 0L && location.time < prev.time - 1500L) {
+            return
+        }
+
+        if (isPrecisionProvider && accuracy <= 35f) {
+            lastHighAccuracyFixMillis = now
+        }
+
         val movedMeters = prev?.distanceTo(location) ?: 0f
-        if (prev != null && location.accuracy <= 65f && movedMeters in 3.0f..2500.0f) {
+        val dtSec = if (prev != null && location.time > prev.time) {
+            (location.time - prev.time) / 1000.0
+        } else {
+            0.0
+        }
+
+        if (prev != null && accuracy <= 40f && movedMeters in 2.5f..1500.0f) {
             onDistanceTraveledKm(movedMeters / 1000.0)
         }
 
-        val gpsSpeedKmh = if (location.hasSpeed()) (location.speed * 3.6f).roundToInt() else 0
+        // Compute speed from GPS Doppler speed first, then fallback to coordinate velocity if needed
+        val rawSpeedKmh: Int = when {
+            isPrecisionProvider && location.hasSpeed() && location.speed >= 0.45f -> {
+                (location.speed * 3.6f).roundToInt().coerceIn(0, 220)
+            }
+            prev != null && isPrecisionProvider && dtSec in 0.4..5.0 && accuracy <= 25f &&
+                (prev.accuracy <= 25f) && movedMeters in 1.5f..250.0f -> {
+                ((movedMeters / dtSec) * 3.6).roundToInt().coerceIn(0, 220)
+            }
+            else -> 0
+        }
 
-        // Compute GPS movement bearing either from Location.bearing or vector between consecutive coordinates
+        // Anti-dropout hold: prevent speedometer flashing 0 during brief 1-3s GPS signal dips
+        val stabilizedSpeedKmh: Int = if (!isPrecisionProvider) {
+            _state.value.speedKmh
+        } else if (rawSpeedKmh >= 2) {
+            consecutiveZeroSpeedCount = 0
+            lastNonZeroSpeedKmh = rawSpeedKmh
+            lastNonZeroSpeedMillis = now
+            rawSpeedKmh
+        } else {
+            consecutiveZeroSpeedCount++
+            val withinHoldWindow = (now - lastNonZeroSpeedMillis) < 3_800L
+            if (lastNonZeroSpeedKmh >= 6 && withinHoldWindow && consecutiveZeroSpeedCount < 4) {
+                lastNonZeroSpeedKmh
+            } else {
+                lastNonZeroSpeedKmh = 0
+                0
+            }
+        }
+
         val movementBearing: Float? = when {
-            location.hasBearing() && (!location.hasSpeed() || location.speed >= 0.8f) -> {
+            isPrecisionProvider && location.hasBearing() && stabilizedSpeedKmh >= 3 -> {
                 ((location.bearing % 360f) + 360f) % 360f
             }
-            prev != null && movedMeters >= 2.0f -> {
+            isPrecisionProvider && prev != null && movedMeters >= 3.0f -> {
                 ((prev.bearingTo(location) % 360f) + 360f) % 360f
             }
             else -> null
         }
 
         if (movementBearing != null) {
-            lastGpsMoveMillis = System.currentTimeMillis()
+            lastGpsMoveMillis = now
         }
 
         lastLocation = location
@@ -251,9 +332,9 @@ class VehicleTelemetryManager(
                     hasGpsLock = true
                 )
             } else {
-                val computedRpm = if (gpsSpeedKmh <= 2) 750 else (1100 + gpsSpeedKmh * 28).coerceAtMost(5800)
+                val computedRpm = if (stabilizedSpeedKmh <= 2) 750 else (1100 + stabilizedSpeedKmh * 28).coerceAtMost(5800)
                 current.copy(
-                    speedKmh = if (current.isObdConnected) current.speedKmh else gpsSpeedKmh,
+                    speedKmh = if (current.isObdConnected) current.speedKmh else stabilizedSpeedKmh,
                     rpm = if (current.isObdConnected) current.rpm else computedRpm,
                     compassBearingDeg = updatedBearing,
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
@@ -263,7 +344,16 @@ class VehicleTelemetryManager(
                 )
             }
         }
-        maybeRefreshRoadSpeedInfo(location.latitude, location.longitude)
+
+        if (accuracy <= 32f) {
+            val activeBearing = movementBearing ?: _state.value.compassBearingDeg
+            maybeRefreshRoadSpeedInfo(
+                lat = location.latitude,
+                lon = location.longitude,
+                bearingDeg = activeBearing,
+                speedKmh = stabilizedSpeedKmh
+            )
+        }
     }
 
     fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
@@ -322,7 +412,12 @@ class VehicleTelemetryManager(
         }
     }
 
-    private fun maybeRefreshRoadSpeedInfo(lat: Double, lon: Double) {
+    private fun maybeRefreshRoadSpeedInfo(
+        lat: Double,
+        lon: Double,
+        bearingDeg: Float? = null,
+        speedKmh: Int = _state.value.speedKmh
+    ) {
         val now = System.currentTimeMillis()
         val prevLat = lastRoadLookupLat
         val prevLon = lastRoadLookupLon
@@ -334,7 +429,7 @@ class VehicleTelemetryManager(
             Float.MAX_VALUE
         }
         val elapsed = now - lastRoadLookupMillis
-        if (prevLat != null && distMeters < 35f && elapsed < 12_000L) return
+        if (prevLat != null && distMeters < 32f && elapsed < 10_000L) return
 
         lastRoadLookupLat = lat
         lastRoadLookupLon = lon
@@ -342,15 +437,58 @@ class VehicleTelemetryManager(
 
         roadLookupJob?.cancel()
         roadLookupJob = scope.launch(Dispatchers.IO) {
-            val info = roadSpeedService.lookupRoadInfo(lat, lon) ?: return@launch
-            val newStreet = info.streetName?.trim()?.takeIf { it.isNotEmpty() }
+            val info = roadSpeedService.lookupRoadInfo(
+                lat = lat,
+                lon = lon,
+                bearingDeg = bearingDeg,
+                speedKmh = speedKmh
+            ) ?: return@launch
+
+            val candidateStreet = info.streetName?.trim()?.takeIf { it.isNotEmpty() }
             val newLimit = info.speedLimitKmh
             val oldStreet = _state.value.currentStreetName?.trim()
-            val enteredNewStreet = newStreet != null && !newStreet.equals(oldStreet, ignoreCase = true)
+
+            // Intersection anti-flicker: require 2 consistent samples before switching to a different side street
+            val confirmedNewStreet: String? = when {
+                candidateStreet == null -> null
+                oldStreet == null -> {
+                    pendingStreetName = null
+                    pendingStreetHits = 0
+                    candidateStreet
+                }
+                candidateStreet.equals(oldStreet, ignoreCase = true) -> {
+                    pendingStreetName = null
+                    pendingStreetHits = 0
+                    candidateStreet
+                }
+                distMeters >= 85f -> {
+                    pendingStreetName = null
+                    pendingStreetHits = 0
+                    candidateStreet
+                }
+                candidateStreet.equals(pendingStreetName, ignoreCase = true) -> {
+                    pendingStreetHits++
+                    if (pendingStreetHits >= 2) {
+                        pendingStreetName = null
+                        pendingStreetHits = 0
+                        candidateStreet
+                    } else {
+                        oldStreet
+                    }
+                }
+                else -> {
+                    pendingStreetName = candidateStreet
+                    pendingStreetHits = 1
+                    oldStreet
+                }
+            }
+
+            val enteredNewStreet = confirmedNewStreet != null &&
+                !confirmedNewStreet.equals(oldStreet, ignoreCase = true)
 
             _state.update { current ->
                 current.copy(
-                    currentStreetName = newStreet ?: current.currentStreetName,
+                    currentStreetName = confirmedNewStreet ?: current.currentStreetName,
                     gpsRoadSpeedLimitKmh = newLimit ?: current.gpsRoadSpeedLimitKmh,
                     roadSpeedSourceAr = info.sourceLabelAr,
                     showStreetEntryAlert = if (enteredNewStreet) true else current.showStreetEntryAlert,
@@ -361,7 +499,7 @@ class VehicleTelemetryManager(
             if (enteredNewStreet) {
                 streetAlertHideJob?.cancel()
                 streetAlertHideJob = scope.launch {
-                    delay(30_000L)
+                    delay(8_000L)
                     _state.update { it.copy(showStreetEntryAlert = false) }
                 }
             }
@@ -418,17 +556,22 @@ class VehicleTelemetryManager(
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
             locationManager = lm
 
-            val lastKnown = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if (lastKnown != null) {
-                handleLocationUpdate(lastKnown)
+            val gpsLast = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val netLast = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            val bestLast = when {
+                gpsLast != null && (!gpsLast.hasAccuracy() || gpsLast.accuracy <= 60f) -> gpsLast
+                gpsLast != null && netLast != null -> if (gpsLast.time >= netLast.time) gpsLast else netLast
+                else -> gpsLast ?: netLast
+            }
+            if (bestLast != null) {
+                handleLocationUpdate(bestLast)
             }
 
             if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.GPS_PROVIDER,
-                    1000L,
-                    1.5f,
+                    500L,
+                    0f,
                     locationListener,
                     Looper.getMainLooper()
                 )
@@ -436,11 +579,28 @@ class VehicleTelemetryManager(
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
                 lm.requestLocationUpdates(
                     LocationManager.NETWORK_PROVIDER,
-                    4000L,
-                    5f,
+                    10_000L,
+                    25f,
                     locationListener,
                     Looper.getMainLooper()
                 )
+            }
+
+            // Fuse with Google Play Services FusedLocationProvider when available on head unit
+            try {
+                val gmsAvailable = GoogleApiAvailability.getInstance()
+                    .isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+                if (gmsAvailable) {
+                    val client = fusedLocationClient ?: LocationServices.getFusedLocationProviderClient(context).also {
+                        fusedLocationClient = it
+                    }
+                    val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 600L)
+                        .setMinUpdateIntervalMillis(400L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .build()
+                    client.requestLocationUpdates(req, fusedLocationCallback, Looper.getMainLooper())
+                }
+            } catch (_: Exception) {
             }
         } catch (_: SecurityException) {
             _state.update { it.copy(hasGpsLock = false) }
@@ -508,7 +668,7 @@ class VehicleTelemetryManager(
                 val activeLat = _state.value.latitude ?: simLat
                 val activeLon = _state.value.longitude ?: simLon
                 if (tick == 0 || tick % 10 == 0) {
-                    maybeRefreshRoadSpeedInfo(activeLat, activeLon)
+                    maybeRefreshRoadSpeedInfo(activeLat, activeLon, bearing, speed)
                 }
                 if (tick % 2 == 0 && speed > 0) {
                     onDistanceTraveledKm(speed / 3600.0)
@@ -545,6 +705,10 @@ class VehicleTelemetryManager(
         }
         try {
             locationManager?.removeUpdates(locationListener)
+        } catch (_: Exception) {
+        }
+        try {
+            fusedLocationClient?.removeLocationUpdates(fusedLocationCallback)
         } catch (_: Exception) {
         }
     }

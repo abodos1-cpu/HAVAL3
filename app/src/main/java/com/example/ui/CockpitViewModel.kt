@@ -22,6 +22,7 @@ import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.ScreenDimensionMode
+import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
@@ -110,6 +111,7 @@ data class CockpitUiState(
     val overspeedAlertActive: Boolean = false,
     val activeMaintenanceAlert: MaintenanceReminderBanner? = null,
     val isAlertTonePlaying: Boolean = false,
+    val liveTripElapsedSeconds: Long = 0L,
     val obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
     val obdDevices: List<ObdDeviceCandidate> = emptyList()
 )
@@ -140,6 +142,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val overspeedAlertActiveFlow = MutableStateFlow(false)
     private val activeMaintenanceAlertFlow = MutableStateFlow<MaintenanceReminderBanner?>(null)
     private val isAlertTonePlayingFlow = MutableStateFlow(false)
+    private val liveTripExtraSecondsFlow = MutableStateFlow(0L)
 
     private var toneGenerator: ToneGenerator? = null
     private var alertToneJob: Job? = null
@@ -155,18 +158,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val overspeedActive: Boolean,
         val maintenanceBanner: MaintenanceReminderBanner?,
         val isTonePlaying: Boolean,
+        val liveTripExtraSec: Long,
         val obdSnapshot: ObdLiveSnapshot,
         val obdDevices: List<ObdDeviceCandidate>
     )
+
+    private val obdCombinedFlow = combine(
+        obd2Manager.snapshot,
+        obd2Manager.discoveredDevices
+    ) { snap, devs -> snap to devs }
 
     private val alertsFlow = combine(
         overspeedAlertActiveFlow,
         activeMaintenanceAlertFlow,
         isAlertTonePlayingFlow,
-        obd2Manager.snapshot,
-        obd2Manager.discoveredDevices
-    ) { overspeed, maintenance, tonePlaying, obdSnap, obdDevs ->
-        AlertUiBundle(overspeed, maintenance, tonePlaying, obdSnap, obdDevs)
+        liveTripExtraSecondsFlow,
+        obdCombinedFlow
+    ) { overspeed, maintenance, tonePlaying, tripExtraSec, obdPair ->
+        AlertUiBundle(overspeed, maintenance, tonePlaying, tripExtraSec, obdPair.first, obdPair.second)
     }
 
     val uiState: StateFlow<CockpitUiState> = combine(
@@ -228,6 +237,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             overspeedAlertActive = alertBundle.overspeedActive,
             activeMaintenanceAlert = alertBundle.maintenanceBanner,
             isAlertTonePlaying = alertBundle.isTonePlaying,
+            liveTripElapsedSeconds = settings.tripElapsedSeconds + alertBundle.liveTripExtraSec,
             obdSnapshot = alertBundle.obdSnapshot,
             obdDevices = alertBundle.obdDevices
         )
@@ -292,29 +302,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     settings.speedLimitKmh
                 }
 
-                // Trigger 10s loud alert & 30s street banner on entering a new street
+                // Street entry is now a silent visual notification ONLY (no audio tone on street entry)
                 if (telemetry.streetEntryEventId > lastHandledStreetEventId) {
                     lastHandledStreetEventId = telemetry.streetEntryEventId
-                    if (soundEnabled && telemetry.showStreetEntryAlert && telemetry.currentStreetName != null) {
-                        playLoudTenSecondAlert()
-                    }
                 }
 
-                // Trigger 10s loud alarm & 30s persistent on-screen overspeed banner when exceeding limit
+                // Trigger 5-second loud alarm & 5-second visual warning ONLY when exceeding speed limit
                 val isOver = telemetry.speedKmh > effectiveLimit && telemetry.speedKmh > 0
                 val now = System.currentTimeMillis()
                 if (isOver) {
                     overspeedAlertActiveFlow.value = true
                     overspeedLingerJob?.cancel()
-                    if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 30_000L) && soundEnabled) {
+                    if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 15_000L) && soundEnabled) {
                         lastOverspeedAlarmMillis = now
-                        playLoudTenSecondAlert()
+                        playLoudFiveSecondAlert()
                     }
                 } else if (wasOverSpeedLimit && overspeedAlertActiveFlow.value) {
-                    // Keep warning visible for 30 seconds unless user explicitly dismisses it
+                    // Keep warning visible for 5 seconds only after dropping below speed limit
                     overspeedLingerJob?.cancel()
                     overspeedLingerJob = viewModelScope.launch {
-                        delay(30_000L)
+                        delay(5_000L)
                         overspeedAlertActiveFlow.value = false
                     }
                 }
@@ -360,7 +367,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                             detailAr = detail,
                             isCritical = isCrit
                         ),
-                        playSound = settings.speedAlertSoundEnabled
+                        playSound = false
                     )
                 }
             }
@@ -374,16 +381,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         activeMaintenanceAlertFlow.value = banner
         maintenanceBannerJob?.cancel()
         maintenanceBannerJob = viewModelScope.launch {
-            delay(30_000L)
+            delay(12_000L)
             activeMaintenanceAlertFlow.value = null
         }
         if (playSound) {
-            playLoudTenSecondAlert()
+            playLoudFiveSecondAlert()
         }
     }
 
-    /** Plays a high-volume alarm tone on STREAM_ALARM for 10 full seconds. */
-    fun playLoudTenSecondAlert() {
+    /** Plays a crisp alarm tone on STREAM_ALARM for 5 seconds on overspeed. */
+    fun playLoudFiveSecondAlert() {
         alertToneJob?.cancel()
         alertToneJob = viewModelScope.launch(Dispatchers.Default) {
             isAlertTonePlayingFlow.value = true
@@ -392,9 +399,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     toneGenerator = it
                 }
                 val startTime = System.currentTimeMillis()
-                while (isActive && System.currentTimeMillis() - startTime < 10_000L) {
-                    tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 480)
-                    delay(620L)
+                while (isActive && System.currentTimeMillis() - startTime < 5_000L) {
+                    tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 460)
+                    delay(580L)
                 }
                 try {
                     tg.stopTone()
@@ -435,10 +442,23 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startClockTicker() {
         viewModelScope.launch {
+            var secondTicks = 0
             while (isActive) {
                 val next = buildClockDateState()
                 if (next != clockFlow.value) {
                     clockFlow.value = next
+                }
+                // Accumulate trip elapsed duration smoothly every second & flush to DataStore every 5s
+                val nextExtra = liveTripExtraSecondsFlow.value + 1L
+                liveTripExtraSecondsFlow.value = nextExtra
+                secondTicks++
+                if (secondTicks >= 5) {
+                    secondTicks = 0
+                    val toFlush = liveTripExtraSecondsFlow.value
+                    if (toFlush > 0L) {
+                        liveTripExtraSecondsFlow.value = 0L
+                        prefsRepo.addTripElapsedSeconds(toFlush)
+                    }
                 }
                 delay(1000L)
             }
@@ -447,10 +467,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun buildClockDateState(): ClockDateState {
         val now = Date()
-        val arLocale = Locale("ar")
         val timeFmt = SimpleDateFormat("hh:mm", Locale.US)
         val amPmFmt = SimpleDateFormat("a", Locale.US)
-        val dateFmt = SimpleDateFormat("EEEE، d MMMM yyyy", arLocale)
+        val dateFmt = SimpleDateFormat("yyyy/M/d", Locale.US)
         val isAm = amPmFmt.format(now).equals("AM", ignoreCase = true)
         return ClockDateState(
             timeText = timeFmt.format(now),
@@ -504,6 +523,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetTripMeter() {
+        liveTripExtraSecondsFlow.value = 0L
         viewModelScope.launch { prefsRepo.resetTrip() }
     }
 
@@ -512,10 +532,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun resetAllTripMeters() {
+        liveTripExtraSecondsFlow.value = 0L
         viewModelScope.launch { prefsRepo.resetAllTripMeters() }
     }
 
     fun resetAllMetersIncludingOdometer() {
+        liveTripExtraSecondsFlow.value = 0L
         viewModelScope.launch { prefsRepo.resetAllMetersIncludingOdometer() }
     }
 
@@ -563,7 +585,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val odo = prefsRepo.settingsFlow.first().odometerKm
             maintenanceRepo.addCustomReminder(titleAr, subtitleAr, intervalKm, odo)
-            val soundEnabled = prefsRepo.settingsFlow.first().speedAlertSoundEnabled
             triggerMaintenanceReminderAlert(
                 banner = MaintenanceReminderBanner(
                     id = "created_${System.currentTimeMillis()}",
@@ -571,7 +592,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     detailAr = "سيتم تنبيهك كل ${String.format("%,d", intervalKm)} كم",
                     isCritical = false
                 ),
-                playSound = soundEnabled
+                playSound = false
             )
         }
     }
@@ -616,6 +637,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectSpeedometerStyle(style: SpeedometerStyle) {
         viewModelScope.launch { prefsRepo.setSpeedometerStyle(style) }
+    }
+
+    fun setSpeedometerBarColorPreset(preset: SpeedometerBarColorPreset) {
+        viewModelScope.launch { prefsRepo.setSpeedometerBarColorPreset(preset) }
     }
 
     fun cycleSpeedometerStyle() {
@@ -709,6 +734,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setScreenMarginDp(marginDp: Int) {
         viewModelScope.launch { prefsRepo.setScreenMarginDp(marginDp) }
+    }
+
+    fun setLeftDockSafePaddingDp(paddingDp: Int) {
+        viewModelScope.launch { prefsRepo.setLeftDockSafePaddingDp(paddingDp) }
     }
 
     fun setTopBarAutoMode(auto: Boolean) {

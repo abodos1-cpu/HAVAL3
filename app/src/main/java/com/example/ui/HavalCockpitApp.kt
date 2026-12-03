@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -253,6 +254,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(WindowInsets.displayCutout)
+                            .absolutePadding(left = state.settings.leftDockSafePaddingDp.dp)
                     ) {
                         val isWideScreen = when (state.settings.screenDimensionMode) {
                             ScreenDimensionMode.AUTO -> scaledMaxWidth >= 600.dp
@@ -283,6 +285,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 hasGpsLock = state.telemetry.hasGpsLock,
                                 isObdConnected = state.telemetry.isObdConnected,
                                 selectedCityId = state.settings.selectedCityId,
+                                compassBearingDeg = state.telemetry.compassBearingDeg,
+                                hasLiveCompassSensor = state.telemetry.hasLiveCompassSensor,
+                                latitude = state.telemetry.latitude,
+                                longitude = state.telemetry.longitude,
+                                compassCustomScale = state.settings.compassCustomScale,
+                                showTopCompass = state.settings.showTopCompass,
+                                onCompassScaleChange = viewModel::setCompassCustomScale,
                                 isCompact = !isWideScreen,
                                 canNavigateBack = currentDestination != CockpitDestination.COCKPIT,
                                 showTopWeather = state.settings.showTopWeather,
@@ -325,6 +334,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
                                             onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
                                             onSetSpeedometerScale = viewModel::setSpeedometerCustomScale,
+                                            onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
                                             onSetTripScale = viewModel::setTripCustomScale,
                                             onResetTripA = viewModel::resetTripMeter,
                                             onResetTripB = viewModel::resetTripBMeter,
@@ -333,6 +343,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSelectHudBackgroundStyle = viewModel::setHudBackgroundStyle,
                                             onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
                                             onCompassScaleChange = viewModel::setCompassCustomScale,
+                                            onSelectWeatherCity = viewModel::selectWeatherCity,
+                                            onRefreshWeather = viewModel::refreshWeather,
                                             onRequestLocationPermission = requestLocationPermissions,
                                             onUpdateVehicleName = viewModel::setVehicleName,
                                             onCycleStreetSpeedLimit = viewModel::cycleStreetSpeedLimit,
@@ -475,11 +487,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
                                                     onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
                                                     onSpeedometerCustomScaleChange = viewModel::setSpeedometerCustomScale,
+                                                    onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
                                                     onSelectScreenMode = viewModel::setScreenDimensionMode,
                                                     onToggleAutoUiScale = viewModel::setAutoUiScale,
                                                     onManualUiScaleChange = viewModel::setManualUiScale,
                                                     onCarSplitRatioChange = viewModel::setCarSplitRatio,
                                                     onScreenMarginChange = viewModel::setScreenMarginDp,
+                                                    onLeftDockSafePaddingChange = viewModel::setLeftDockSafePaddingDp,
                                                     onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
                                                     onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
                                                     onTopBarScaleChange = viewModel::setTopBarIconsScale,
@@ -559,6 +573,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onManualScaleChange = viewModel::setManualUiScale,
                                 onCarSplitChange = viewModel::setCarSplitRatio,
                                 onMarginChange = viewModel::setScreenMarginDp,
+                                onLeftDockSafePaddingChange = viewModel::setLeftDockSafePaddingDp,
                                 onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
                                 onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
                                 onTopBarScaleChange = viewModel::setTopBarIconsScale,

@@ -4,6 +4,7 @@ import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitTextColorPreset
+import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.TopIconsAlignment
 import com.example.data.telemetry.ObdAdapterType
@@ -25,6 +26,7 @@ import com.example.data.telemetry.parseVehicleSpeedKmh
 import com.example.data.update.AppUpdateChecker
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
+import com.example.ui.components.formatTripElapsedDuration
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.resolveCockpitTextColors
 import org.junit.Assert.assertEquals
@@ -91,6 +93,13 @@ class ExampleUnitTest {
         assertEquals("بانتظار GPS", formatCoordinatesCompact(null, null))
         assertEquals("24.7136°N, 46.6753°E", formatCoordinatesCompact(24.7136, 46.6753))
         assertEquals("33.8688°S, 151.2093°W", formatCoordinatesCompact(-33.8688, -151.2093))
+
+        assertEquals("01:01:05", formatTripElapsedDuration(3665L))
+        assertEquals("00:00:00", formatTripElapsedDuration(-5L))
+        assertEquals(SpeedometerBarColorPreset.NEON_CYAN, SpeedometerBarColorPreset.fromId("neon_cyan"))
+        assertEquals(SpeedometerBarColorPreset.THEME_AUTO, SpeedometerBarColorPreset.fromId("invalid"))
+        val themePrimary = CockpitAccentTheme.LUXURY_GOLD.primary
+        assertEquals(themePrimary, SpeedometerBarColorPreset.THEME_AUTO.resolveColor(themePrimary))
     }
 
     @Test

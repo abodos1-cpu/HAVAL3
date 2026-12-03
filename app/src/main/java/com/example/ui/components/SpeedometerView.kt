@@ -73,6 +73,7 @@ fun SpeedometerCard(
     compassBearingDeg: Float,
     style: SpeedometerStyle,
     size: SpeedometerSize,
+    barColor: Color = LocalCockpitAccent.current.primary,
     onSelectStyle: (SpeedometerStyle) -> Unit,
     onSelectSize: (SpeedometerSize) -> Unit,
     modifier: Modifier = Modifier
@@ -129,7 +130,7 @@ fun SpeedometerCard(
                     Icon(
                         imageVector = Icons.Rounded.Speed,
                         contentDescription = "عداد السرعة",
-                        tint = accent.primary,
+                        tint = barColor,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -261,7 +262,7 @@ fun SpeedometerCard(
                         speed = animatedSpeed,
                         rpm = animatedRpm,
                         speedLimit = speedLimitKmh,
-                        accentColor = accent.primary,
+                        accentColor = barColor,
                         secondaryColor = accent.secondary,
                         isOverLimit = isOverLimit,
                         headingText = headingText
@@ -271,7 +272,7 @@ fun SpeedometerCard(
                         speed = animatedSpeed,
                         rpm = animatedRpm,
                         speedLimit = speedLimitKmh,
-                        accentColor = accent.primary,
+                        accentColor = barColor,
                         isOverLimit = isOverLimit,
                         headingText = headingText
                     )
@@ -279,7 +280,7 @@ fun SpeedometerCard(
                     SpeedometerStyle.MINIMAL_HUD -> MinimalHudSpeedometer(
                         speed = animatedSpeed,
                         speedLimit = speedLimitKmh,
-                        accentColor = accent.primary,
+                        accentColor = barColor,
                         isOverLimit = isOverLimit,
                         headingText = headingText
                     )

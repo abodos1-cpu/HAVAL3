@@ -76,6 +76,7 @@ import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.ScreenDimensionMode
+import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
@@ -132,11 +133,13 @@ fun CustomizationScreen(
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onSpeedometerCustomScaleChange: (Float) -> Unit,
+    onSelectSpeedometerBarColor: (SpeedometerBarColorPreset) -> Unit = {},
     onSelectScreenMode: (ScreenDimensionMode) -> Unit,
     onToggleAutoUiScale: (Boolean) -> Unit,
     onManualUiScaleChange: (Float) -> Unit,
     onCarSplitRatioChange: (Float) -> Unit,
     onScreenMarginChange: (Int) -> Unit,
+    onLeftDockSafePaddingChange: (Int) -> Unit = {},
     onToggleTopBarAutoMode: (Boolean) -> Unit,
     onSelectTopBarAlignment: (TopIconsAlignment) -> Unit,
     onTopBarScaleChange: (Float) -> Unit,
@@ -455,6 +458,7 @@ fun CustomizationScreen(
                     onManualScaleChange = onManualUiScaleChange,
                     onCarSplitChange = onCarSplitRatioChange,
                     onMarginChange = onScreenMarginChange,
+                    onLeftDockSafePaddingChange = onLeftDockSafePaddingChange,
                     onToggleTopBarAutoMode = onToggleTopBarAutoMode,
                     onSelectTopBarAlignment = onSelectTopBarAlignment,
                     onTopBarScaleChange = onTopBarScaleChange,
@@ -1134,6 +1138,44 @@ fun CustomizationScreen(
                 }
 
                 Spacer(modifier = Modifier.height(4.dp))
+                Text("لون شريط عداد السرعة:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SpeedometerBarColorPreset.entries.forEach { preset ->
+                        val active = preset == settings.speedometerBarColorPreset
+                        val swatchColor = preset.resolveColor(accent.primary)
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 46.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectSpeedometerBarColor(preset) }
+                                .testTag("settings_speed_bar_color_${preset.id}"),
+                            color = if (active) swatchColor.copy(alpha = 0.22f) else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, if (active) swatchColor else CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                )
+                                Text(preset.labelAr, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1257,8 +1299,8 @@ fun CustomizationScreen(
                     ) {
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                         Column {
-                            Text("نغمة تنبيه مرتفعة (10 ثوانٍ) وإشعار 30 ثانية", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
-                            Text("تعمل عند تجاوز السرعة أو دخول شارع جديد أو تذكير الصيانة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                            Text("منبه صوتي (5 ثوانٍ) عند تجاوز السرعة فقط", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                            Text("إشعار دخول الشارع يظهر بصمت بدون نغمة تنبيه، والتنبيه الصوتي مخصص للسرعة فقط", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                         }
                     }
                     Switch(

@@ -126,9 +126,15 @@ fun TopStatusBar(
     isMiniMapOpen: Boolean,
     hasGpsLock: Boolean,
     isObdConnected: Boolean = false,
+    compassBearingDeg: Float = 0f,
+    hasLiveCompassSensor: Boolean = false,
+    latitude: Double? = null,
+    longitude: Double? = null,
+    compassCustomScale: Float = 1.0f,
     selectedCityId: String,
     isCompact: Boolean,
     canNavigateBack: Boolean,
+    showTopCompass: Boolean = true,
     showTopWeather: Boolean = true,
     showTopDimensions: Boolean = true,
     showTopConnectivity: Boolean = true,
@@ -138,6 +144,7 @@ fun TopStatusBar(
     topBarIconsScale: Float = 0.94f,
     onBackToHome: () -> Unit,
     onOpenScreenDimensions: () -> Unit,
+    onCompassScaleChange: (Float) -> Unit = {},
     onRequestLocationPermission: () -> Unit,
     onOpenObdPicker: () -> Unit = {},
     onToggleMiniMap: () -> Unit,
@@ -148,7 +155,6 @@ fun TopStatusBar(
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     val glassColor = resolveHudGlassColor(hudBackgroundStyle, accent, hudBackgroundAlpha)
-    var showCityPicker by remember { mutableStateOf(false) }
 
     val activeIconScale = if (topBarAutoMode) {
         if (isCompact) 0.90f else 0.94f
@@ -201,32 +207,15 @@ fun TopStatusBar(
                             accentColor = accent.primary,
                             onClick = onBackToHome
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            if (showTopWeather) {
-                                ProfessionalWeatherPill(
-                                    weather = weather,
-                                    surfaceColor = glassColor,
-                                    scale = activeIconScale,
-                                    onClick = { showCityPicker = true }
-                                )
-                            }
-                            Text(
-                                text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFeatureSettings = "tnum"
-                                ),
-                                color = textColors.heading,
-                                modifier = Modifier.testTag("top_clock_block")
-                            )
-                        }
+                        TopClockAndDateBlock(
+                            clockDate = clockDate,
+                            headingColor = textColors.heading,
+                            accentColor = accent.primary,
+                            compact = true
+                        )
                     }
                 }
-                if (showTopConnectivity || showTopMiniMap || showTopDimensions) {
+                if (showTopConnectivity || showTopMiniMap || showTopDimensions || showTopCompass) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
                             modifier = Modifier
@@ -235,6 +224,30 @@ fun TopStatusBar(
                             horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (showTopDimensions) {
+                                ScreenDimensionsButton(
+                                    accentColor = accent.primary,
+                                    surfaceColor = glassColor,
+                                    scale = activeIconScale,
+                                    onClick = onOpenScreenDimensions
+                                )
+                            }
+                            if (showTopCompass) {
+                                LiveCompassIndicator(
+                                    bearingDeg = compassBearingDeg,
+                                    hasLiveSensor = hasLiveCompassSensor,
+                                    hasGpsLock = hasGpsLock,
+                                    latitude = latitude,
+                                    longitude = longitude,
+                                    compassScale = compassCustomScale,
+                                    surfaceColor = glassColor,
+                                    accentColor = accent.primary,
+                                    onScaleChange = onCompassScaleChange,
+                                    onRequestLocationPermission = onRequestLocationPermission,
+                                    compactTopBar = true,
+                                    iconScale = activeIconScale
+                                )
+                            }
                             LiveConnectivityStatusCluster(
                                 clockDate = clockDate,
                                 connectivity = connectivity,
@@ -250,20 +263,12 @@ fun TopStatusBar(
                                 onOpenObdPicker = onOpenObdPicker,
                                 onToggleMiniMap = onToggleMiniMap
                             )
-                            if (showTopDimensions) {
-                                ScreenDimensionsButton(
-                                    accentColor = accent.primary,
-                                    surfaceColor = glassColor,
-                                    scale = activeIconScale,
-                                    onClick = onOpenScreenDimensions
-                                )
-                            }
                         }
                     }
                 }
             }
         } else {
-            // Wide Car Head Unit Header: < car-launcher on left, configurable Left/Center/Right/Auto icon cluster, Clock on trailing edge
+            // Wide Car Head Unit Header: < HAVAL on left, Dimensions + Compass + Connectivity + MiniMap, Clock + Day/Date on trailing edge
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     modifier = Modifier
@@ -295,12 +300,20 @@ fun TopStatusBar(
                                 onClick = onOpenScreenDimensions
                             )
                         }
-                        if (showTopWeather) {
-                            ProfessionalWeatherPill(
-                                weather = weather,
+                        if (showTopCompass) {
+                            LiveCompassIndicator(
+                                bearingDeg = compassBearingDeg,
+                                hasLiveSensor = hasLiveCompassSensor,
+                                hasGpsLock = hasGpsLock,
+                                latitude = latitude,
+                                longitude = longitude,
+                                compassScale = compassCustomScale,
                                 surfaceColor = glassColor,
-                                scale = activeIconScale,
-                                onClick = { showCityPicker = true }
+                                accentColor = accent.primary,
+                                onScaleChange = onCompassScaleChange,
+                                onRequestLocationPermission = onRequestLocationPermission,
+                                compactTopBar = true,
+                                iconScale = activeIconScale
                             )
                         }
                         LiveConnectivityStatusCluster(
@@ -320,40 +333,62 @@ fun TopStatusBar(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
 
-                    Text(
-                        text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = ChakraPetchFontFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = textColors.heading,
-                        maxLines = 1,
-                        modifier = Modifier
-                            .padding(end = 2.dp)
-                            .testTag("top_clock_block")
+                    TopClockAndDateBlock(
+                        clockDate = clockDate,
+                        headingColor = textColors.heading,
+                        accentColor = accent.primary,
+                        compact = false,
+                        modifier = Modifier.padding(end = 2.dp)
                     )
                 }
             }
         }
     }
+}
 
-    if (showCityPicker) {
-        WeatherCityDialog(
-            selectedCityId = selectedCityId,
-            hasGpsLock = hasGpsLock,
-            onDismiss = { showCityPicker = false },
-            onSelectCity = { cityId ->
-                onSelectWeatherCity(cityId)
-                showCityPicker = false
-            },
-            onRefresh = {
-                onRefreshWeather()
-                showCityPicker = false
-            }
+@Composable
+private fun TopClockAndDateBlock(
+    clockDate: ClockDateState,
+    headingColor: Color,
+    accentColor: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .padding(horizontal = 4.dp)
+            .testTag("top_clock_block"),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontFamily = ChakraPetchFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (compact) 13.sp else 14.5.sp,
+                lineHeight = if (compact) 15.sp else 16.sp,
+                fontFeatureSettings = "tnum"
+            ),
+            color = headingColor,
+            maxLines = 1
         )
+        if (clockDate.dateTextAr.isNotBlank()) {
+            Text(
+                text = clockDate.dateTextAr,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = ChakraPetchFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (compact) 9.5.sp else 10.5.sp,
+                    lineHeight = 12.sp,
+                    fontFeatureSettings = "tnum"
+                ),
+                color = accentColor,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -369,6 +404,8 @@ fun LiveCompassIndicator(
     accentColor: Color,
     onScaleChange: (Float) -> Unit,
     onRequestLocationPermission: () -> Unit,
+    compactTopBar: Boolean = false,
+    iconScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
     val normalizedTarget = ((bearingDeg % 360f) + 360f) % 360f
@@ -377,8 +414,9 @@ fun LiveCompassIndicator(
     var showCompassSizeDialog by remember { mutableStateOf(false) }
 
     val activeScale = pinchScale.coerceIn(0.78f, 1.45f)
+    val baseDialDp = if (compactTopBar) (24f * iconScale.coerceIn(0.82f, 1.15f)) else (30f * activeScale)
     val dialSize by animateDpAsState(
-        targetValue = (30f * activeScale).dp,
+        targetValue = baseDialDp.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "compass_dial_size"
     )
@@ -403,8 +441,8 @@ fun LiveCompassIndicator(
         Surface(
             modifier = modifier
                 .heightIn(min = 48.dp)
-                .widthIn(min = 160.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .then(if (compactTopBar) Modifier.widthIn(min = 124.dp, max = 188.dp) else Modifier.widthIn(min = 160.dp))
+                .clip(RoundedCornerShape(if (compactTopBar) 10.dp else 14.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var zoomed = false
@@ -426,17 +464,20 @@ fun LiveCompassIndicator(
                 }
                 .clickable { showCompassSizeDialog = true }
                 .testTag("live_compass_indicator"),
-            color = surfaceColor.copy(alpha = (surfaceColor.alpha + 0.16f).coerceAtMost(0.86f)),
-            shape = RoundedCornerShape(14.dp),
+            color = if (compactTopBar) surfaceColor else surfaceColor.copy(alpha = (surfaceColor.alpha + 0.16f).coerceAtMost(0.86f)),
+            shape = RoundedCornerShape(if (compactTopBar) 10.dp else 14.dp),
             border = BorderStroke(
                 1.dp,
                 if (hasGpsLock) StatusOptimal.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.45f)
             )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = (8f * activeScale.coerceIn(0.85f, 1.25f)).dp, vertical = 4.dp),
+                modifier = Modifier.padding(
+                    horizontal = if (compactTopBar) (6f * iconScale).dp else (8f * activeScale.coerceIn(0.85f, 1.25f)).dp,
+                    vertical = 4.dp
+                ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 7.dp)
             ) {
                 // Compact Rotating Compass Dial integrated above vehicle hero
                 Canvas(modifier = Modifier.size(dialSize)) {
@@ -496,67 +537,120 @@ fun LiveCompassIndicator(
                     drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = center)
                 }
 
-                Column(verticalArrangement = Arrangement.Center) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = directionAr,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp
-                            ),
-                            color = TextPrimary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "${degInt.toString().padStart(3, '0')}°",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = accentColor
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when {
-                                        hasGpsLock -> StatusOptimal
-                                        hasLiveSensor -> accentColor
-                                        else -> StatusCritical
-                                    }
-                                )
-                        )
+                if (compactTopBar) {
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            hasGpsLock -> StatusOptimal
+                                            hasLiveSensor -> accentColor
+                                            else -> StatusCritical
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = directionAr,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (9.5f * iconScale).sp
+                                ),
+                                color = TextPrimary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${degInt.toString().padStart(3, '0')}°",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (9.5f * iconScale).sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = accentColor,
+                                maxLines = 1
+                            )
+                        }
                         Text(
                             text = coordsText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = ChakraPetchFontFamily,
-                                fontSize = (10f * activeScale.coerceIn(0.9f, 1.25f)).sp,
+                                fontSize = (8.4f * iconScale).sp,
                                 fontFeatureSettings = "tnum"
                             ),
-                            color = if (latitude != null) TextPrimary else TextSecondary,
+                            color = if (latitude != null) TextPrimary.copy(alpha = 0.90f) else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
+                } else {
+                    Column(verticalArrangement = Arrangement.Center) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = directionAr,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp
+                                ),
+                                color = TextPrimary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${degInt.toString().padStart(3, '0')}°",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = accentColor
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            hasGpsLock -> StatusOptimal
+                                            hasLiveSensor -> accentColor
+                                            else -> StatusCritical
+                                        }
+                                    )
+                            )
+                            Text(
+                                text = coordsText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontSize = (10f * activeScale.coerceIn(0.9f, 1.25f)).sp,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (latitude != null) TextPrimary else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
 
-                Icon(
-                    imageVector = Icons.Rounded.OpenInFull,
-                    contentDescription = "تعديل حجم البوصلة",
-                    tint = accentColor.copy(alpha = 0.75f),
-                    modifier = Modifier.size(14.dp)
-                )
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "تعديل حجم البوصلة",
+                        tint = accentColor.copy(alpha = 0.75f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
         }
     }
@@ -676,13 +770,13 @@ private fun HavalLogoHeader(
             modifier = Modifier.size(22.dp)
         )
         Text(
-            text = "car-launcher",
+            text = "HAVAL",
             style = TextStyle(
                 fontFamily = ChakraPetchFontFamily,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
                 fontStyle = FontStyle.Italic,
-                letterSpacing = 0.8.sp,
+                letterSpacing = 1.6.sp,
                 brush = Brush.verticalGradient(
                     colors = listOf(Color(0xFFF8FAFC), accentColor, Color(0xFFE2E8F0))
                 )
@@ -1219,7 +1313,7 @@ private fun ScreenDimensionsButton(
 }
 
 @Composable
-private fun WeatherCityDialog(
+fun WeatherCityDialog(
     selectedCityId: String,
     hasGpsLock: Boolean,
     onDismiss: () -> Unit,

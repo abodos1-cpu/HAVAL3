@@ -121,6 +121,25 @@ enum class CockpitTextColorPreset(val id: String, val labelAr: String, val swatc
     }
 }
 
+enum class SpeedometerBarColorPreset(val id: String, val labelAr: String, val swatchColor: Color) {
+    THEME_AUTO("theme_auto", "حسب الثيم", Color(0xFFE5B84B)),
+    ROYAL_GOLD("royal_gold", "ذهبي ملكي", Color(0xFFE5B84B)),
+    NEON_CYAN("neon_cyan", "سماوي نيون", Color(0xFF38BDF8)),
+    SPORT_RED("sport_red", "أحمر رياضي", Color(0xFFEF4444)),
+    EMERALD("emerald", "أخضر زمردي", Color(0xFF10B981)),
+    TURBO_ORANGE("turbo_orange", "برتقالي تيربو", Color(0xFFF97316)),
+    ICE_WHITE("ice_white", "أبيض ثلجي", Color(0xFFF8FAFC)),
+    ROYAL_PURPLE("royal_purple", "بنفسجي ملكي", Color(0xFFA855F7));
+
+    fun resolveColor(themeAccent: Color): Color =
+        if (this == THEME_AUTO) themeAccent else swatchColor
+
+    companion object {
+        fun fromId(id: String): SpeedometerBarColorPreset =
+            entries.firstOrNull { it.id == id } ?: THEME_AUTO
+    }
+}
+
 fun resolveHudGlassColor(
     style: HudBackgroundStyle,
     accent: CockpitAccentTheme,
@@ -166,12 +185,14 @@ data class CockpitSettings(
     val odometerKm: Double = 42_500.0,
     val tripKm: Double = 148.4,
     val tripBKm: Double = 36.2,
+    val tripElapsedSeconds: Long = 0L,
     val tripCustomScale: Float = 1.0f,
     val backgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.SANDS,
     val accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
     val tabColors: TabColorConfig = TabColorConfig(),
     val speedometerStyle: SpeedometerStyle = SpeedometerStyle.CLASSIC_ANALOG,
     val speedometerSize: SpeedometerSize = SpeedometerSize.MEDIUM,
+    val speedometerBarColorPreset: SpeedometerBarColorPreset = SpeedometerBarColorPreset.THEME_AUTO,
     val eyeComfortLevel: Float = 0.08f,
     val selectedCityId: String = "riyadh",
     val tirePressureUnit: TirePressureUnit = TirePressureUnit.PSI,
@@ -181,6 +202,7 @@ data class CockpitSettings(
     val manualUiScale: Float = 1.0f,
     val carSplitRatio: Float = 0.50f,
     val screenMarginDp: Int = 0,
+    val leftDockSafePaddingDp: Int = 0,
     val vehicleName: String = "هافال H9 بلاك إيديشن",
     val speedometerCustomScale: Float = 1.25f,
     val hudBackgroundStyle: HudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
@@ -192,6 +214,7 @@ data class CockpitSettings(
     val showHomeSpeedometer: Boolean = true,
     val showHomeTripMeter: Boolean = true,
     val showTileEngineTemp: Boolean = true,
+    val showTileGearboxTemp: Boolean = true,
     val showTileTirePressure: Boolean = true,
     val showTileMaintenance: Boolean = true,
     val showTileNavigation: Boolean = false,
@@ -245,6 +268,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val MANUAL_UI_SCALE = floatPreferencesKey("manual_ui_scale")
         val CAR_SPLIT_RATIO = floatPreferencesKey("car_split_ratio")
         val SCREEN_MARGIN_DP = intPreferencesKey("screen_margin_dp")
+        val LEFT_DOCK_SAFE_PADDING_DP = intPreferencesKey("left_dock_safe_padding_dp")
         val VEHICLE_NAME = stringPreferencesKey("vehicle_name")
         val SPEEDOMETER_CUSTOM_SCALE = floatPreferencesKey("speedometer_custom_scale")
         val HUD_BG_STYLE = stringPreferencesKey("hud_bg_style")
@@ -252,12 +276,15 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TAB_BG_ALPHA = floatPreferencesKey("tab_bg_alpha")
         val COMPASS_CUSTOM_SCALE = floatPreferencesKey("compass_custom_scale")
         val TRIP_B_KM = doublePreferencesKey("trip_b_km")
+        val TRIP_ELAPSED_SECONDS = longPreferencesKey("trip_elapsed_seconds")
         val TRIP_CUSTOM_SCALE = floatPreferencesKey("trip_custom_scale")
+        val SPEEDOMETER_BAR_COLOR = stringPreferencesKey("speedometer_bar_color")
         val VISIBLE_DOCK_TABS = stringPreferencesKey("visible_dock_tabs")
         val SHOW_HOME_VEHICLE_HERO = booleanPreferencesKey("show_home_vehicle_hero")
         val SHOW_HOME_SPEEDOMETER = booleanPreferencesKey("show_home_speedometer")
         val SHOW_HOME_TRIP_METER = booleanPreferencesKey("show_home_trip_meter")
         val SHOW_TILE_ENGINE_TEMP = booleanPreferencesKey("show_tile_engine_temp")
+        val SHOW_TILE_GEARBOX_TEMP = booleanPreferencesKey("show_tile_gearbox_temp")
         val SHOW_TILE_TIRE_PRESSURE = booleanPreferencesKey("show_tile_tire_pressure")
         val SHOW_TILE_MAINTENANCE = booleanPreferencesKey("show_tile_maintenance")
         val SHOW_TILE_NAVIGATION = booleanPreferencesKey("show_tile_navigation")
@@ -312,6 +339,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             odometerKm = prefs[Keys.ODOMETER_KM] ?: 42_500.0,
             tripKm = prefs[Keys.TRIP_KM] ?: 148.4,
             tripBKm = prefs[Keys.TRIP_B_KM] ?: 36.2,
+            tripElapsedSeconds = (prefs[Keys.TRIP_ELAPSED_SECONDS] ?: 0L).coerceAtLeast(0L),
             tripCustomScale = (prefs[Keys.TRIP_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.75f, 1.55f),
             backgroundScene = CockpitBackgroundScene.fromId(
                 prefs[Keys.BACKGROUND_SCENE] ?: CockpitBackgroundScene.SANDS.id
@@ -323,6 +351,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             ),
             speedometerSize = SpeedometerSize.fromId(
                 prefs[Keys.SPEEDOMETER_SIZE] ?: SpeedometerSize.MEDIUM.id
+            ),
+            speedometerBarColorPreset = SpeedometerBarColorPreset.fromId(
+                prefs[Keys.SPEEDOMETER_BAR_COLOR] ?: SpeedometerBarColorPreset.THEME_AUTO.id
             ),
             eyeComfortLevel = prefs[Keys.EYE_COMFORT_LEVEL] ?: 0.08f,
             selectedCityId = prefs[Keys.SELECTED_CITY_ID] ?: "riyadh",
@@ -337,6 +368,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             manualUiScale = (prefs[Keys.MANUAL_UI_SCALE] ?: 1.0f).coerceIn(0.82f, 1.20f),
             carSplitRatio = (prefs[Keys.CAR_SPLIT_RATIO] ?: 0.50f).coerceIn(0.36f, 0.64f),
             screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 0).coerceIn(0, 24),
+            leftDockSafePaddingDp = (prefs[Keys.LEFT_DOCK_SAFE_PADDING_DP] ?: 0).coerceIn(0, 110),
             vehicleName = prefs[Keys.VEHICLE_NAME]?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
             speedometerCustomScale = (prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.25f).coerceIn(0.75f, 1.65f),
             hudBackgroundStyle = HudBackgroundStyle.fromId(
@@ -350,6 +382,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             showHomeSpeedometer = prefs[Keys.SHOW_HOME_SPEEDOMETER] ?: true,
             showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
+            showTileGearboxTemp = prefs[Keys.SHOW_TILE_GEARBOX_TEMP] ?: true,
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
             showTileMaintenance = prefs[Keys.SHOW_TILE_MAINTENANCE] ?: true,
             showTileNavigation = prefs[Keys.SHOW_TILE_NAVIGATION] ?: false,
@@ -401,7 +434,10 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun resetTrip() {
-        updatePrefs { it[Keys.TRIP_KM] = 0.0 }
+        updatePrefs {
+            it[Keys.TRIP_KM] = 0.0
+            it[Keys.TRIP_ELAPSED_SECONDS] = 0L
+        }
     }
 
     suspend fun resetTripB() {
@@ -412,6 +448,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs {
             it[Keys.TRIP_KM] = 0.0
             it[Keys.TRIP_B_KM] = 0.0
+            it[Keys.TRIP_ELAPSED_SECONDS] = 0L
         }
     }
 
@@ -419,7 +456,16 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs {
             it[Keys.TRIP_KM] = 0.0
             it[Keys.TRIP_B_KM] = 0.0
+            it[Keys.TRIP_ELAPSED_SECONDS] = 0L
             it[Keys.ODOMETER_KM] = 0.0
+        }
+    }
+
+    suspend fun addTripElapsedSeconds(deltaSeconds: Long) {
+        if (deltaSeconds <= 0L) return
+        updatePrefs { prefs ->
+            val current = prefs[Keys.TRIP_ELAPSED_SECONDS] ?: 0L
+            prefs[Keys.TRIP_ELAPSED_SECONDS] = current + deltaSeconds
         }
     }
 
@@ -465,6 +511,7 @@ class CockpitPreferencesRepository(private val context: Context) {
                 "speedometer" -> prefs[Keys.SHOW_HOME_SPEEDOMETER] = visible
                 "trip_meter" -> prefs[Keys.SHOW_HOME_TRIP_METER] = visible
                 "tile_engine_temp" -> prefs[Keys.SHOW_TILE_ENGINE_TEMP] = visible
+                "tile_gearbox_temp" -> prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = visible
                 "tile_tire_pressure" -> prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = visible
                 "tile_maintenance" -> prefs[Keys.SHOW_TILE_MAINTENANCE] = visible
                 "tile_navigation" -> prefs[Keys.SHOW_TILE_NAVIGATION] = visible
@@ -491,6 +538,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
             prefs[Keys.SHOW_HOME_TRIP_METER] = true
             prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
+            prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = true
             prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = true
             prefs[Keys.SHOW_TILE_MAINTENANCE] = true
             prefs[Keys.SHOW_TILE_NAVIGATION] = false
@@ -553,6 +601,10 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setSpeedometerStyle(style: SpeedometerStyle) {
         updatePrefs { it[Keys.SPEEDOMETER_STYLE] = style.id }
+    }
+
+    suspend fun setSpeedometerBarColorPreset(preset: SpeedometerBarColorPreset) {
+        updatePrefs { it[Keys.SPEEDOMETER_BAR_COLOR] = preset.id }
     }
 
     suspend fun setSpeedometerSize(size: SpeedometerSize) {
@@ -656,6 +708,10 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { it[Keys.SCREEN_MARGIN_DP] = marginDp.coerceIn(0, 28) }
     }
 
+    suspend fun setLeftDockSafePaddingDp(paddingDp: Int) {
+        updatePrefs { it[Keys.LEFT_DOCK_SAFE_PADDING_DP] = paddingDp.coerceIn(0, 110) }
+    }
+
     suspend fun setTopBarAutoMode(auto: Boolean) {
         updatePrefs { it[Keys.TOP_BAR_AUTO_MODE] = auto }
     }
@@ -723,6 +779,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.MANUAL_UI_SCALE] = 1.0f
             it[Keys.CAR_SPLIT_RATIO] = 0.50f
             it[Keys.SCREEN_MARGIN_DP] = 0
+            it[Keys.LEFT_DOCK_SAFE_PADDING_DP] = 0
             it[Keys.TOP_BAR_AUTO_MODE] = true
             it[Keys.TOP_BAR_ICONS_ALIGNMENT] = TopIconsAlignment.LEFT.id
             it[Keys.TOP_BAR_ICONS_SCALE] = 0.94f

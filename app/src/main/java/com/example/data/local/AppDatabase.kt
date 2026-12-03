@@ -1,33 +1,78 @@
 package com.example.data.local
 
 import android.content.Context
-import androidx.room.Database
-import androidx.room.Room
-import androidx.room.RoomDatabase
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.flow.Flow
 
-@Database(
-    entities = [MaintenanceItemEntity::class, ServiceHistoryEntity::class],
-    version = 2,
-    exportSchema = false
-)
-abstract class AppDatabase : RoomDatabase() {
-    abstract fun maintenanceDao(): MaintenanceDao
+class AppDatabase private constructor(
+    context: Context
+) : SQLiteOpenHelper(context.applicationContext, DATABASE_NAME, null, DATABASE_VERSION) {
+
+    private val dbWriteLock = Any()
+    private val daoInstance: MaintenanceDao by lazy { MaintenanceDao(this, dbWriteLock) }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        ensureTables(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        ensureTables(db)
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("ALTER TABLE `maintenance_items` ADD COLUMN `isCustom` INTEGER NOT NULL DEFAULT 0")
+            } catch (_: Exception) {
+                // Column already exists if previously created by Room v2
+            }
+        }
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        ensureTables(db)
+    }
+
+    fun maintenanceDao(): MaintenanceDao = daoInstance
+
+    private fun ensureTables(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `maintenance_items` (
+                `id` TEXT NOT NULL PRIMARY KEY,
+                `titleAr` TEXT NOT NULL,
+                `subtitleAr` TEXT NOT NULL,
+                `intervalKm` INTEGER NOT NULL,
+                `lastServiceKm` REAL NOT NULL,
+                `lastServiceDateMillis` INTEGER NOT NULL,
+                `sortOrder` INTEGER NOT NULL,
+                `isCustom` INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `service_history` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `itemId` TEXT NOT NULL,
+                `itemTitleAr` TEXT NOT NULL,
+                `odometerKm` REAL NOT NULL,
+                `serviceDateMillis` INTEGER NOT NULL,
+                `notes` TEXT NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
 
     companion object {
+        private const val DATABASE_NAME = "haval_h9_cockpit.db"
+        private const val DATABASE_VERSION = 2
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    "haval_h9_cockpit.db"
-                )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
-                    .build()
-                    .also { INSTANCE = it }
+                INSTANCE ?: AppDatabase(context.applicationContext).also { INSTANCE = it }
             }
         }
     }

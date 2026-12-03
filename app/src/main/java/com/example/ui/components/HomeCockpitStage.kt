@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -13,7 +14,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -82,9 +84,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -102,10 +107,11 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
 import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.resolveHudGlassColor
-import com.example.data.weather.WeatherPresets
+import com.example.data.weather.WeatherUiState
 import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
 import com.example.ui.MaintenanceReminderBanner
@@ -118,7 +124,6 @@ import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
-import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
@@ -139,6 +144,7 @@ fun HomeCockpitStage(
     onCycleSpeedometerStyle: () -> Unit,
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
+    onSelectSpeedometerBarColor: (SpeedometerBarColorPreset) -> Unit = {},
     onSetSpeedometerScale: (Float) -> Unit,
     onSetTripScale: (Float) -> Unit,
     onResetTripA: () -> Unit,
@@ -150,6 +156,8 @@ fun HomeCockpitStage(
     onCompassScaleChange: (Float) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
+    onSelectWeatherCity: (String) -> Unit = {},
+    onRefreshWeather: () -> Unit = {},
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit = {},
     onToggleSpeedAlertSound: (Boolean) -> Unit = {},
@@ -167,7 +175,7 @@ fun HomeCockpitStage(
         accent = accent,
         alpha = hudAlpha
     )
-    val cityName = WeatherPresets.findById(settings.selectedCityId).nameAr
+    val customBarColor = settings.speedometerBarColorPreset.resolveColor(accent.primary)
     val isGpsLimitActive = settings.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null
     val effectiveSpeedLimitKmh = if (isGpsLimitActive) {
         telemetry.gpsRoadSpeedLimitKmh!!
@@ -183,6 +191,7 @@ fun HomeCockpitStage(
     )
 
     val hasAnyBottomTile = settings.showTileEngineTemp ||
+        settings.showTileGearboxTemp ||
         settings.showHomeTripMeter ||
         settings.showTileTirePressure ||
         settings.showTileMaintenance
@@ -246,11 +255,11 @@ fun HomeCockpitStage(
                                     ) {
                                         VehicleHeroPanel(
                                             state = state,
-                                            cityName = cityName,
                                             glassColor = glassColor,
+                                            isCompactHero = false,
                                             onOpenThemes = { onNavigate(CockpitDestination.CUSTOMIZE) },
-                                            onCompassScaleChange = onCompassScaleChange,
-                                            onRequestLocationPermission = onRequestLocationPermission,
+                                            onSelectWeatherCity = onSelectWeatherCity,
+                                            onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -277,6 +286,8 @@ fun HomeCockpitStage(
                                             speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
                                             style = settings.speedometerStyle,
                                             size = settings.speedometerSize,
+                                            barColorPreset = settings.speedometerBarColorPreset,
+                                            barColor = customBarColor,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
                                             accentColor = accent.primary,
@@ -287,6 +298,7 @@ fun HomeCockpitStage(
                                             onCycleSpeedometerStyle = onCycleSpeedometerStyle,
                                             onSelectSpeedometerStyle = onSelectSpeedometerStyle,
                                             onSelectSpeedometerSize = onSelectSpeedometerSize,
+                                            onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
                                             onSetSpeedometerScale = onSetSpeedometerScale,
                                             onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
                                             onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
@@ -320,11 +332,11 @@ fun HomeCockpitStage(
                                     ) {
                                         VehicleHeroPanel(
                                             state = state,
-                                            cityName = cityName,
                                             glassColor = glassColor,
+                                            isCompactHero = true,
                                             onOpenThemes = { onNavigate(CockpitDestination.CUSTOMIZE) },
-                                            onCompassScaleChange = onCompassScaleChange,
-                                            onRequestLocationPermission = onRequestLocationPermission,
+                                            onSelectWeatherCity = onSelectWeatherCity,
+                                            onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -350,6 +362,8 @@ fun HomeCockpitStage(
                                             speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
                                             style = settings.speedometerStyle,
                                             size = settings.speedometerSize,
+                                            barColorPreset = settings.speedometerBarColorPreset,
+                                            barColor = customBarColor,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
                                             accentColor = accent.primary,
@@ -360,6 +374,7 @@ fun HomeCockpitStage(
                                             onCycleSpeedometerStyle = onCycleSpeedometerStyle,
                                             onSelectSpeedometerStyle = onSelectSpeedometerStyle,
                                             onSelectSpeedometerSize = onSelectSpeedometerSize,
+                                            onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
                                             onSetSpeedometerScale = onSetSpeedometerScale,
                                             onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
                                             onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
@@ -468,8 +483,9 @@ private fun HomeEditModeBar(
     val hiddenWidgets = buildList {
         if (!s.showHomeVehicleHero) add("vehicle_hero" to "السيارة")
         if (!s.showHomeSpeedometer) add("speedometer" to "عداد السرعة")
-        if (!s.showHomeTripMeter) add("trip_meter" to "عداد الرحلات")
+        if (!s.showHomeTripMeter) add("trip_meter" to "عداد الرحلة")
         if (!s.showTileEngineTemp) add("tile_engine_temp" to "حرارة المحرك")
+        if (!s.showTileGearboxTemp) add("tile_gearbox_temp" to "حرارة القير")
         if (!s.showTileTirePressure) add("tile_tire_pressure" to "ضغط الإطارات")
         if (!s.showTileMaintenance) add("tile_maintenance" to "الصيانة")
     }
@@ -559,16 +575,17 @@ private fun HomeEditModeBar(
 @Composable
 private fun VehicleHeroPanel(
     state: CockpitUiState,
-    cityName: String,
     glassColor: Color,
+    isCompactHero: Boolean,
     onOpenThemes: () -> Unit,
-    onCompassScaleChange: (Float) -> Unit,
-    onRequestLocationPermission: () -> Unit,
+    onSelectWeatherCity: (String) -> Unit,
+    onRefreshWeather: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
     var showEditNameDialog by remember { mutableStateOf(false) }
+    var showWeatherCityDialog by remember { mutableStateOf(false) }
     var draftVehicleName by remember(state.settings.vehicleName) {
         mutableStateOf(state.settings.vehicleName)
     }
@@ -577,111 +594,112 @@ private fun VehicleHeroPanel(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Top Row: Editable Vehicle Badge (without odometer) + Themes 4K shortcut
+            // Sky Row (Strictly above the car — zero overlap with vehicle body)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp, start = 4.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .weight(1f, fill = false)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable {
-                            draftVehicleName = state.settings.vehicleName
-                            showEditNameDialog = true
-                        }
-                        .testTag("edit_vehicle_name_button"),
-                    color = glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.88f)),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f))
+                // Visual Right in RTL: Large borderless dynamic Weather integrated with theme in open sky
+                if (state.settings.showTopWeather) {
+                    HeroDynamicWeatherOverlay(
+                        weather = state.weather,
+                        accentPrimary = accent.primary,
+                        accentSecondary = accent.secondary,
+                        isCompactHero = isCompactHero,
+                        onClick = { showWeatherCityDialog = true }
+                    )
+                } else {
+                    Spacer(modifier = Modifier.width(1.dp))
+                }
+
+                // Visual Left in RTL: Themes 4K + compact Haval H9 pill tucked underneath
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenThemes)
+                            .testTag("open_themes_shortcut"),
+                        color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
                     ) {
-                        Column(modifier = Modifier.weight(1f, fill = false)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Wallpaper,
+                                contentDescription = "فتح الثيمات",
+                                tint = accent.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "الثيمات 4K",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+
+                    // Compact vehicle badge tucked neatly under Themes without city name
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                draftVehicleName = state.settings.vehicleName
+                                showEditNameDialog = true
+                            }
+                            .testTag("edit_vehicle_name_button"),
+                        color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(0.8.dp, accent.primary.copy(alpha = 0.28f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Text(
                                 text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (isCompactHero) 10.5.sp else 11.5.sp
+                                ),
                                 color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = cityName,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent.primary
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "تعديل اسم السيارة",
+                                tint = accent.primary,
+                                modifier = Modifier.size(12.dp)
                             )
                         }
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "تعديل اسم السيارة",
-                            tint = accent.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenThemes)
-                        .testTag("open_themes_shortcut"),
-                    color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.88f)),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Wallpaper,
-                            contentDescription = "فتح الثيمات",
-                            tint = accent.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "الثيمات 4K",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
-                        )
                     }
                 }
             }
 
-            // Dedicated clear sky strip for Live Compass so it NEVER overlaps the Haval H9 silhouette
-            if (state.settings.showTopCompass) {
-                LiveCompassIndicator(
-                    bearingDeg = state.telemetry.compassBearingDeg,
-                    hasLiveSensor = state.telemetry.hasLiveCompassSensor,
-                    hasGpsLock = state.telemetry.hasGpsLock,
-                    latitude = state.telemetry.latitude,
-                    longitude = state.telemetry.longitude,
-                    compassScale = state.settings.compassCustomScale,
-                    surfaceColor = glassColor,
-                    accentColor = accent.primary,
-                    onScaleChange = onCompassScaleChange,
-                    onRequestLocationPermission = onRequestLocationPermission,
-                    modifier = Modifier.align(Alignment.Start)
-                )
-            }
-
-            // Unobstructed Cutout Haval H9 SUV Showcase sitting cleanly underneath header + compass
+            // Car Showcase Zone strictly below Sky Row, shifted slightly right toward the Speedometer
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .graphicsLayer {
+                        translationX = (if (isCompactHero) 10.dp else 18.dp).toPx()
+                    }
             ) {
                 Box(
                     modifier = Modifier
@@ -692,8 +710,8 @@ private fun VehicleHeroPanel(
                                     accent.primary.copy(alpha = 0.14f),
                                     Color.Transparent
                                 ),
-                                center = Offset(0.5f, 0.72f),
-                                radius = 650f
+                                center = Offset(0.55f, 0.74f),
+                                radius = 640f
                             )
                         )
                 )
@@ -701,7 +719,7 @@ private fun VehicleHeroPanel(
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth(0.84f)
-                        .height(30.dp)
+                        .height(26.dp)
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 2.dp)
                 ) {
@@ -709,7 +727,7 @@ private fun VehicleHeroPanel(
                         brush = Brush.radialGradient(
                             colors = listOf(
                                 Color.Black.copy(alpha = 0.68f),
-                                Color.Black.copy(alpha = 0.34f),
+                                Color.Black.copy(alpha = 0.32f),
                                 Color.Transparent
                             ),
                             center = Offset(size.width / 2f, size.height / 2f),
@@ -735,10 +753,26 @@ private fun VehicleHeroPanel(
                     alignment = Alignment.BottomCenter,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .padding(horizontal = 4.dp)
                 )
             }
         }
+    }
+
+    if (showWeatherCityDialog) {
+        WeatherCityDialog(
+            selectedCityId = state.settings.selectedCityId,
+            hasGpsLock = state.telemetry.hasGpsLock,
+            onDismiss = { showWeatherCityDialog = false },
+            onSelectCity = { cityId ->
+                onSelectWeatherCity(cityId)
+                showWeatherCityDialog = false
+            },
+            onRefresh = {
+                onRefreshWeather()
+                showWeatherCityDialog = false
+            }
+        )
     }
 
     if (showEditNameDialog) {
@@ -801,6 +835,373 @@ private fun VehicleHeroPanel(
                     }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun HeroDynamicWeatherOverlay(
+    weather: WeatherUiState,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    isCompactHero: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val iconWidth = if (isCompactHero) 58.dp else 72.dp
+    val iconHeight = if (isCompactHero) 46.dp else 56.dp
+    val tempFontSize = if (isCompactHero) 22.sp else 27.sp
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag("weather_pill")
+    ) {
+        when (weather) {
+            is WeatherUiState.Loading -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LargeDynamicWeatherCanvas(
+                        weatherCode = 2,
+                        isDay = true,
+                        windSpeedKmh = 12,
+                        accentPrimary = accentPrimary,
+                        accentSecondary = accentSecondary,
+                        modifier = Modifier.size(width = iconWidth, height = iconHeight)
+                    )
+                    Text(
+                        text = "جاري تحديث الطقس...",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+
+            is WeatherUiState.Ready -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .size(iconWidth * 1.12f)
+                                .background(
+                                    Brush.radialGradient(
+                                        colors = listOf(
+                                            accentPrimary.copy(alpha = 0.24f),
+                                            accentSecondary.copy(alpha = 0.08f),
+                                            Color.Transparent
+                                        )
+                                    )
+                                )
+                        )
+                        LargeDynamicWeatherCanvas(
+                            weatherCode = weather.weatherCode,
+                            isDay = weather.isDay,
+                            windSpeedKmh = weather.windKmh,
+                            accentPrimary = accentPrimary,
+                            accentSecondary = accentSecondary,
+                            modifier = Modifier.size(width = iconWidth, height = iconHeight)
+                        )
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "${weather.temperatureC}°",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = tempFontSize,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = Shadow(
+                                        color = Color.Black.copy(alpha = 0.90f),
+                                        offset = Offset(0f, 2f),
+                                        blurRadius = 12f
+                                    )
+                                ),
+                                color = Color.White,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = weather.cityNameAr,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                                ),
+                                color = accentPrimary,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = weather.conditionAr,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 8f)
+                                ),
+                                color = Color.White.copy(alpha = 0.94f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Air,
+                                    contentDescription = "سرعة الرياح",
+                                    tint = accentSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "${weather.windKmh} كم/س",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontFeatureSettings = "tnum",
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 6f)
+                                    ),
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            is WeatherUiState.Error -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LargeDynamicWeatherCanvas(
+                        weatherCode = 2,
+                        isDay = true,
+                        windSpeedKmh = 10,
+                        accentPrimary = accentPrimary,
+                        accentSecondary = accentSecondary,
+                        modifier = Modifier.size(width = iconWidth, height = iconHeight)
+                    )
+                    Column {
+                        Text(
+                            text = weather.cityNameAr,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                            ),
+                            color = accentPrimary
+                        )
+                        Text(
+                            text = "اضغط لتحديث الطقس",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 6f)
+                            ),
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LargeDynamicWeatherCanvas(
+    weatherCode: Int,
+    isDay: Boolean,
+    windSpeedKmh: Int,
+    accentPrimary: Color,
+    accentSecondary: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "hero_weather_fx")
+    val spinDeg by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
+        label = "weather_sun_spin"
+    )
+    val cloudDrift by transition.animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(3200), repeatMode = RepeatMode.Reverse),
+        label = "weather_cloud_drift"
+    )
+    val particlePhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
+        label = "weather_particles"
+    )
+    val windPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(if (windSpeedKmh >= 20) 1400 else 2200, easing = LinearEasing)),
+        label = "weather_wind"
+    )
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.48f
+        val cy = h * 0.44f
+
+        val isRain = weatherCode in listOf(51, 53, 55, 61, 63, 65, 80, 81, 82)
+        val isStorm = weatherCode in listOf(95, 96, 99)
+        val isSnow = weatherCode in listOf(71, 73, 75)
+        val isClear = weatherCode == 0
+
+        if (isClear && isDay) {
+            // Glowing rotating sun rays integrated with theme palette
+            rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
+                for (i in 0 until 10) {
+                    val ang = (i * 36.0) * (PI / 180.0)
+                    val rIn = h * 0.25f
+                    val rOut = h * 0.42f
+                    drawLine(
+                        color = accentSecondary.copy(alpha = 0.85f),
+                        start = Offset(cx + (cos(ang) * rIn).toFloat(), cy + (sin(ang) * rIn).toFloat()),
+                        end = Offset(cx + (cos(ang) * rOut).toFloat(), cy + (sin(ang) * rOut).toFloat()),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFFF3C4), accentPrimary, accentSecondary.copy(alpha = 0.85f)),
+                    center = Offset(cx, cy),
+                    radius = h * 0.28f
+                ),
+                radius = h * 0.24f,
+                center = Offset(cx, cy)
+            )
+        } else if (isClear && !isDay) {
+            // Crescent moon + twinkling stars
+            drawCircle(
+                color = accentPrimary,
+                radius = h * 0.24f,
+                center = Offset(cx - w * 0.04f, cy)
+            )
+            drawCircle(
+                color = Color(0xCC09101D),
+                radius = h * 0.21f,
+                center = Offset(cx + w * 0.08f, cy - h * 0.07f)
+            )
+            val starA = 0.35f + abs(cloudDrift) / 4f * 0.65f
+            drawCircle(accentSecondary.copy(alpha = starA), 2.2.dp.toPx(), Offset(w * 0.82f, h * 0.22f))
+            drawCircle(Color.White.copy(alpha = 1f - starA * 0.4f), 1.8.dp.toPx(), Offset(w * 0.20f, h * 0.28f))
+            drawCircle(accentPrimary.copy(alpha = starA), 1.6.dp.toPx(), Offset(w * 0.74f, h * 0.56f))
+        } else {
+            // Sun / moon glow peeking behind multi-layered animated cloud
+            if (weatherCode in listOf(1, 2)) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(Color(0xFFFFE082), accentSecondary.copy(alpha = 0.75f))
+                    ),
+                    radius = h * 0.17f,
+                    center = Offset(cx + w * 0.18f, cy - h * 0.14f)
+                )
+            }
+
+            val driftPx = cloudDrift.dp.toPx() * 0.55f
+            val backCloudColor = accentSecondary.copy(alpha = 0.50f)
+            drawCircle(backCloudColor, h * 0.17f, Offset(cx - w * 0.20f - driftPx * 0.6f, cy - h * 0.06f))
+            drawCircle(backCloudColor, h * 0.20f, Offset(cx - driftPx * 0.6f, cy - h * 0.12f))
+
+            val mainCloudTop = if (isStorm) Color(0xFF94A3B8) else Color.White.copy(alpha = 0.94f)
+            val mainCloudBase = accentPrimary.copy(alpha = 0.88f)
+            drawCircle(mainCloudBase, h * 0.18f, Offset(cx - w * 0.14f + driftPx, cy + h * 0.03f))
+            drawCircle(mainCloudTop, h * 0.22f, Offset(cx + w * 0.03f + driftPx, cy - h * 0.03f))
+            drawCircle(mainCloudBase, h * 0.16f, Offset(cx + w * 0.21f + driftPx, cy + h * 0.04f))
+        }
+
+        // Dynamic Wind Ribbons (active on breeze/cloudy/rain/storm)
+        if (!isClear || windSpeedKmh >= 14) {
+            val streakAlpha = if (windSpeedKmh >= 18) 0.72f else 0.42f
+            for (row in 0..1) {
+                val yBase = h * (0.64f + row * 0.14f)
+                val shift = ((windPhase + row * 0.4f) % 1f) * w * 0.34f
+                val startX = w * 0.08f + shift
+                val path = Path().apply {
+                    moveTo(startX, yBase)
+                    cubicTo(
+                        startX + w * 0.16f,
+                        yBase - 3.dp.toPx(),
+                        startX + w * 0.26f,
+                        yBase + 3.dp.toPx(),
+                        startX + w * 0.42f,
+                        yBase - 1.dp.toPx()
+                    )
+                }
+                drawPath(
+                    path = path,
+                    color = accentSecondary.copy(alpha = streakAlpha),
+                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+        }
+
+        // Falling diagonal rain streaks
+        if (isRain || isStorm) {
+            for (i in 0..5) {
+                val frac = (particlePhase + i * 0.18f) % 1f
+                val startX = w * (0.20f + i * 0.11f) - frac * 5.dp.toPx()
+                val startY = h * 0.56f + frac * h * 0.32f
+                drawLine(
+                    color = if (i % 2 == 0) accentPrimary else Color(0xFFBAE6FD),
+                    start = Offset(startX, startY),
+                    end = Offset(startX - 4.dp.toPx(), startY + 8.dp.toPx()),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        // Thunder flash bolt
+        if (isStorm) {
+            val flashAlpha = if (particlePhase > 0.65f || particlePhase in 0.2f..0.28f) 1f else 0.25f
+            val bolt = Path().apply {
+                moveTo(cx + w * 0.02f, cy + h * 0.08f)
+                lineTo(cx - w * 0.09f, cy + h * 0.28f)
+                lineTo(cx + w * 0.02f, cy + h * 0.28f)
+                lineTo(cx - w * 0.07f, cy + h * 0.48f)
+            }
+            drawPath(
+                path = bolt,
+                color = Color(0xFFFDE047).copy(alpha = flashAlpha),
+                style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+
+        // Drifting snowflakes
+        if (isSnow) {
+            for (i in 0..4) {
+                val frac = (particlePhase + i * 0.22f) % 1f
+                val sx = w * (0.24f + i * 0.13f) + sin(frac * PI * 2.0).toFloat() * 3.dp.toPx()
+                val sy = h * 0.58f + frac * h * 0.34f
+                drawCircle(
+                    color = Color.White.copy(alpha = 1f - frac * 0.5f),
+                    radius = 2.2.dp.toPx(),
+                    center = Offset(sx, sy)
+                )
+            }
         }
     }
 }
@@ -1053,6 +1454,8 @@ private fun HomeSpeedometerWidget(
     speedAlertSoundEnabled: Boolean,
     style: SpeedometerStyle,
     size: SpeedometerSize,
+    barColorPreset: SpeedometerBarColorPreset,
+    barColor: Color,
     customScale: Float,
     isOverLimit: Boolean,
     accentColor: Color,
@@ -1063,6 +1466,7 @@ private fun HomeSpeedometerWidget(
     onCycleSpeedometerStyle: () -> Unit,
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
+    onSelectSpeedometerBarColor: (SpeedometerBarColorPreset) -> Unit,
     onSetSpeedometerScale: (Float) -> Unit,
     onSelectHudBackgroundStyle: (HudBackgroundStyle) -> Unit,
     onHudBackgroundAlphaChange: (Float) -> Unit,
@@ -1082,13 +1486,13 @@ private fun HomeSpeedometerWidget(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "floating_speed"
     )
-    val gaugeColor = if (isOverLimit) StatusCritical else accentColor
-    val gaugeBrush = remember(gaugeColor, secondaryAccentColor, isOverLimit) {
+    val gaugeColor = if (isOverLimit) StatusCritical else barColor
+    val gaugeBrush = remember(gaugeColor, barColorPreset, secondaryAccentColor, isOverLimit) {
         Brush.linearGradient(
-            colors = if (isOverLimit) {
-                listOf(StatusCritical, Color(0xFFFF8A65))
-            } else {
-                listOf(gaugeColor, secondaryAccentColor, gaugeColor)
+            colors = when {
+                isOverLimit -> listOf(StatusCritical, Color(0xFFFF8A65))
+                barColorPreset == SpeedometerBarColorPreset.THEME_AUTO -> listOf(gaugeColor, secondaryAccentColor, gaugeColor)
+                else -> listOf(gaugeColor.copy(alpha = 0.85f), gaugeColor, Color.White.copy(alpha = 0.85f))
             }
         )
     }
@@ -1499,6 +1903,46 @@ private fun HomeSpeedometerWidget(
                             }
                         }
 
+                        Text("لون شريط العداد:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SpeedometerBarColorPreset.entries.forEach { preset ->
+                                val selected = preset == barColorPreset
+                                val swatch = preset.resolveColor(accentColor)
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectSpeedometerBarColor(preset) }
+                                        .padding(2.dp)
+                                        .testTag("speed_bar_color_${preset.id}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (selected) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.labelAr,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        color = if (selected) accentColor else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
                         // GPS Auto Speed Limit & Sound Alert toggles
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1534,7 +1978,7 @@ private fun HomeSpeedometerWidget(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                                Text("منبه صوتي عند دخول الشارع وتجاوز السرعة", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                Text("منبه صوتي (5 ثوانٍ) لتجاوز السرعة فقط", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
                             }
                             Switch(
                                 checked = speedAlertSoundEnabled,
@@ -1649,9 +2093,20 @@ private fun HomeBottomTelemetryStrip(
         QuickTileData(
             key = "tile_engine_temp",
             icon = Icons.Rounded.DeviceThermostat,
-            title = "حرارة المحرك/القير",
-            value = "${state.telemetry.engineTempC}°C / ${state.telemetry.gearboxTempC}°C",
+            title = "حرارة المحرك",
+            value = "${state.telemetry.engineTempC}°C",
             color = tabColors.vehicle,
+            onClick = { onNavigate(CockpitDestination.VEHICLE) }
+        )
+    } else null
+
+    val gearboxTile = if (settings.showTileGearboxTemp) {
+        QuickTileData(
+            key = "tile_gearbox_temp",
+            icon = Icons.Rounded.Settings,
+            title = "حرارة القير",
+            value = "${state.telemetry.gearboxTempC}°C",
+            color = accent.secondary,
             onClick = { onNavigate(CockpitDestination.VEHICLE) }
         )
     } else null
@@ -1660,7 +2115,7 @@ private fun HomeBottomTelemetryStrip(
         QuickTileData(
             key = "tile_tire_pressure",
             icon = Icons.Rounded.TireRepair,
-            title = "ضغط الإطارات",
+            title = "الإطارات",
             value = "${state.telemetry.frontLeftTire.pressurePsi} PSI",
             color = StatusOptimal,
             onClick = { onNavigate(CockpitDestination.VEHICLE) }
@@ -1688,7 +2143,7 @@ private fun HomeBottomTelemetryStrip(
         ) {
             HomeTripMeterWidget(
                 tripKm = settings.tripKm,
-                tripBKm = settings.tripBKm,
+                tripElapsedSeconds = state.liveTripElapsedSeconds,
                 odometerKm = settings.odometerKm,
                 customScale = fittedTripScale,
                 accentColor = accent.primary,
@@ -1697,7 +2152,6 @@ private fun HomeBottomTelemetryStrip(
                 hudBackgroundAlpha = hudAlpha,
                 onSetTripScale = onSetTripScale,
                 onResetTripA = onResetTripA,
-                onResetTripB = onResetTripB,
                 onResetAllTrips = onResetAllTrips,
                 onResetAllIncludingOdometer = onResetAllIncludingOdometer,
                 compactStrip = true,
@@ -1707,7 +2161,7 @@ private fun HomeBottomTelemetryStrip(
     }
 
     @Composable
-    fun StatSlot(tile: QuickTileData, slotModifier: Modifier) {
+    fun StatSlot(tile: QuickTileData, compactTile: Boolean = false, slotModifier: Modifier) {
         EditableHomeSlot(
             isEditMode = isEditLayoutMode,
             accentColor = accent.primary,
@@ -1720,6 +2174,7 @@ private fun HomeBottomTelemetryStrip(
                 value = tile.value,
                 color = tile.color,
                 glassColor = glassColor,
+                compactTile = compactTile,
                 onClick = tile.onClick,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1728,45 +2183,47 @@ private fun HomeBottomTelemetryStrip(
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         if (isWide) {
-            // Single compact bottom strip: [Engine Temp] [Compact Trip Meter] [Tire Pressure] [Maintenance]
+            // Side-by-side strip: [Engine Temp] [Gearbox Temp] [Compact Tires] [Trip Distance + Time] [Maintenance]
             Row(
                 modifier = modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                engineTile?.let { StatSlot(it, Modifier.weight(1f)) }
+                engineTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.86f)) }
+                gearboxTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.86f)) }
+                tireTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.76f)) }
                 if (settings.showHomeTripMeter) {
-                    TripSlot(Modifier.weight(1.15f))
+                    TripSlot(Modifier.weight(1.22f))
                 }
-                tireTile?.let { StatSlot(it, Modifier.weight(0.95f)) }
-                maintTile?.let { StatSlot(it, Modifier.weight(1f)) }
+                maintTile?.let { StatSlot(it, compactTile = false, slotModifier = Modifier.weight(0.96f)) }
             }
         } else {
-            // Portrait: 2x2 grid with Engine Temp + Compact Trip Meter paired right beside each other!
+            // Portrait: Row 1 = [Engine] [Gearbox] [Compact Tires], Row 2 = [Trip Distance + Time] [Maintenance]
             Column(
                 modifier = modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (engineTile != null || settings.showHomeTripMeter) {
+                if (engineTile != null || gearboxTile != null || tireTile != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        engineTile?.let { StatSlot(it, Modifier.weight(1f)) }
-                        if (settings.showHomeTripMeter) {
-                            TripSlot(Modifier.weight(1f))
-                        }
+                        engineTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(1f)) }
+                        gearboxTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(1f)) }
+                        tireTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.9f)) }
                     }
                 }
-                if (tireTile != null || maintTile != null) {
+                if (settings.showHomeTripMeter || maintTile != null) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        tireTile?.let { StatSlot(it, Modifier.weight(1f)) }
-                        maintTile?.let { StatSlot(it, Modifier.weight(1f)) }
+                        if (settings.showHomeTripMeter) {
+                            TripSlot(Modifier.weight(1.2f))
+                        }
+                        maintTile?.let { StatSlot(it, compactTile = false, slotModifier = Modifier.weight(1f)) }
                     }
                 }
             }
@@ -1781,6 +2238,7 @@ private fun QuickStatTile(
     value: String,
     color: Color,
     glassColor: Color,
+    compactTile: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1795,21 +2253,31 @@ private fun QuickStatTile(
         border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = if (compactTile) 7.dp else 9.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(14.dp))
-                Text(title, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = textColors.heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(if (compactTile) 13.dp else 14.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compactTile) 10.sp else 11.sp
+                    ),
+                    color = textColors.heading,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = ChakraPetchFontFamily,
                     fontWeight = FontWeight.ExtraBold,
+                    fontSize = if (compactTile) 13.sp else 14.sp,
                     fontFeatureSettings = "tnum"
                 ),
                 color = textColors.primary,
