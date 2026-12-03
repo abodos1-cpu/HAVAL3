@@ -43,10 +43,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 /**
@@ -99,10 +99,14 @@ class TripTrackerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ensureNotificationChannel()
+
         if (intent?.action == ACTION_STOP_TRACKING) {
+            _isRunning.value = false
             serviceScope.launch(Dispatchers.IO) {
                 flushPendingSecondsSync()
                 prefsRepo.setTripBackgroundTrackingEnabled(false)
+                stopForegroundCompat()
                 stopSelf()
             }
             return START_NOT_STICKY
@@ -114,12 +118,8 @@ class TripTrackerService : Service() {
             return START_NOT_STICKY
         }
 
-        val initialSettings = runBlocking { prefsRepo.settingsFlow.first() }
-        latestTripKm = initialSettings.tripKm
-        latestTripElapsedSec = initialSettings.tripElapsedSeconds
-
         val notification = buildNotification(latestTripKm, latestTripElapsedSec)
-        try {
+        val promoted = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceCompat.startForeground(
                     this,
@@ -130,11 +130,16 @@ class TripTrackerService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+            true
         } catch (_: SecurityException) {
-            _isRunning.value = false
-            stopSelf()
-            return START_NOT_STICKY
+            false
+        } catch (_: IllegalStateException) {
+            false
         } catch (_: Exception) {
+            false
+        }
+
+        if (!promoted) {
             _isRunning.value = false
             stopSelf()
             return START_NOT_STICKY
@@ -147,17 +152,30 @@ class TripTrackerService : Service() {
             startElapsedTicker()
         }
 
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun stopForegroundCompat() {
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
     }
 
     private fun startSettingsObserver() {
         settingsObserverJob?.cancel()
         settingsObserverJob = serviceScope.launch(Dispatchers.IO) {
+            var initialized = false
             prefsRepo.settingsFlow.collect { s ->
                 latestTripKm = s.tripKm
                 latestTripElapsedSec = s.tripElapsedSeconds
+                if (!initialized) {
+                    initialized = true
+                    updateNotification(latestTripKm, latestTripElapsedSec)
+                }
                 if (!s.tripBackgroundTrackingEnabled) {
                     flushPendingSecondsSync()
+                    stopForegroundCompat()
                     stopSelf()
                 }
             }
@@ -268,7 +286,9 @@ class TripTrackerService : Service() {
             pendingFlushSeconds = 0L
             latestTripElapsedSec += flush
             runBlocking(Dispatchers.IO) {
-                prefsRepo.addTripElapsedSeconds(flush)
+                withTimeoutOrNull(800L) {
+                    prefsRepo.addTripElapsedSeconds(flush)
+                }
             }
         }
     }
@@ -317,7 +337,7 @@ class TripTrackerService : Service() {
         val timeText = formatTripElapsedDuration(elapsedSec)
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_trip_tracker)
             .setContentTitle("عداد رحلة هافال نشط")
             .setContentText("المسافة: $distText كم • الوقت: $timeText")
             .setOngoing(true)
@@ -387,7 +407,9 @@ class TripTrackerService : Service() {
             if (!hasLocationPermission(context)) return
             val intent = Intent(context, TripTrackerService::class.java)
             try {
-                ContextCompat.startForegroundService(context, intent)
+                // Start via regular startService while in foreground, then promote inside onStartCommand
+                // so Android never raises ForegroundServiceDidNotStartInTimeException if delayed/denied.
+                context.startService(intent)
             } catch (_: Exception) {
             }
         }
