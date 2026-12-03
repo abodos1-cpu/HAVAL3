@@ -349,10 +349,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
-            delay(350L)
+            delay(500L)
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
-            delay(350L)
+            delay(900L)
             obd2Manager.startMonitoring(
                 autoConnect = initialSettings.obdAutoConnect,
                 adapterType = initialSettings.obdAdapterType,
@@ -360,8 +360,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 host = initialSettings.obdWifiHost,
                 port = initialSettings.obdWifiPort
             )
-            refreshDeviceApps()
             refreshWeather()
+            delay(400L)
+            refreshDeviceApps()
         }
     }
 

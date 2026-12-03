@@ -142,7 +142,7 @@ object DeviceAppsLoader {
         if (drawable is BitmapDrawable && drawable.bitmap != null) {
             return drawable.bitmap.asImageBitmap()
         }
-        val size = 128
+        val size = 96
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, canvas.width, canvas.height)

@@ -1,7 +1,6 @@
 package com.example
 
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -18,45 +17,47 @@ import com.example.ui.HavalCockpitApp
 
 class MainActivity : ComponentActivity() {
     private val cockpitViewModel: CockpitViewModel by viewModels()
+    private var lastSystemBarHideMillis: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
+        super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
-        hideSystemBars()
 
         setContent {
             HavalCockpitApp(viewModel = cockpitViewModel)
+        }
+
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                hideSystemBars()
+            }
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !isDestroyed) {
-            val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
-            val barsVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) == true ||
-                rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) == true
-            if (barsVisible) {
-                hideSystemBars()
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastSystemBarHideMillis < 1200L) return
+            window.decorView.post {
+                if (!isFinishing && !isDestroyed) {
+                    val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
+                    val barsVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) == true ||
+                        rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) == true
+                    if (barsVisible) {
+                        hideSystemBars()
+                    }
+                }
             }
         }
     }
 
     private fun hideSystemBars() {
+        lastSystemBarHideMillis = android.os.SystemClock.uptimeMillis()
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE

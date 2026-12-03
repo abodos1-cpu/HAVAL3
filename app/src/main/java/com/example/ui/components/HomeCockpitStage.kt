@@ -1070,6 +1070,7 @@ private fun LargeDynamicWeatherCanvas(
         animationSpec = infiniteRepeatable(tween(if (windSpeedKmh >= 20) 1400 else 2200, easing = LinearEasing)),
         label = "weather_wind"
     )
+    val windPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1154,19 +1155,18 @@ private fun LargeDynamicWeatherCanvas(
                 val yBase = h * (0.64f + row * 0.14f)
                 val shift = ((windPhase + row * 0.4f) % 1f) * w * 0.34f
                 val startX = w * 0.08f + shift
-                val path = Path().apply {
-                    moveTo(startX, yBase)
-                    cubicTo(
-                        startX + w * 0.16f,
-                        yBase - 3.dp.toPx(),
-                        startX + w * 0.26f,
-                        yBase + 3.dp.toPx(),
-                        startX + w * 0.42f,
-                        yBase - 1.dp.toPx()
-                    )
-                }
+                windPath.reset()
+                windPath.moveTo(startX, yBase)
+                windPath.cubicTo(
+                    startX + w * 0.16f,
+                    yBase - 3.dp.toPx(),
+                    startX + w * 0.26f,
+                    yBase + 3.dp.toPx(),
+                    startX + w * 0.42f,
+                    yBase - 1.dp.toPx()
+                )
                 drawPath(
-                    path = path,
+                    path = windPath,
                     color = accentSecondary.copy(alpha = streakAlpha),
                     style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
                 )

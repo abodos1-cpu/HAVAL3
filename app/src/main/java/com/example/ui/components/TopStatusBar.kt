@@ -445,7 +445,7 @@ fun LiveCompassIndicator(
     modifier: Modifier = Modifier
 ) {
     val normalizedTarget = ((bearingDeg % 360f) + 360f) % 360f
-    var continuousAngle by remember { mutableFloatStateOf(normalizedTarget) }
+    val continuousAngleHolder = remember { floatArrayOf(normalizedTarget) }
     var pinchScale by remember(compassScale) { mutableFloatStateOf(compassScale.coerceIn(0.78f, 1.45f)) }
     var showCompassSizeDialog by remember { mutableStateOf(false) }
 
@@ -458,10 +458,11 @@ fun LiveCompassIndicator(
     )
 
     // Shortest-path angle interpolation so crossing 359° -> 1° rotates smoothly
-    val delta = ((normalizedTarget - (continuousAngle % 360f) + 540f) % 360f) - 180f
-    val nextAngle = continuousAngle + delta
+    val currentAngle = continuousAngleHolder[0]
+    val delta = ((normalizedTarget - (currentAngle % 360f) + 540f) % 360f) - 180f
+    val nextAngle = currentAngle + delta
     SideEffect {
-        continuousAngle = nextAngle
+        continuousAngleHolder[0] = nextAngle
     }
 
     val animatedAngle by animateFloatAsState(
@@ -1206,6 +1207,7 @@ fun AnimatedWeatherGlyph(
         animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
         label = "rain_drop"
     )
+    val boltPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1266,13 +1268,12 @@ fun AnimatedWeatherGlyph(
 
                 if (weatherCode in listOf(95, 96, 99)) {
                     val boltAlpha = if (dropPhase > 0.5f) 1f else 0.35f
-                    val bolt = Path().apply {
-                        moveTo(cx + w * 0.02f, cy + h * 0.06f)
-                        lineTo(cx - w * 0.08f, cy + h * 0.24f)
-                        lineTo(cx + w * 0.02f, cy + h * 0.24f)
-                        lineTo(cx - w * 0.06f, cy + h * 0.42f)
-                    }
-                    drawPath(bolt, color = Color(0xFFFBBF24).copy(alpha = boltAlpha), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+                    boltPath.reset()
+                    boltPath.moveTo(cx + w * 0.02f, cy + h * 0.06f)
+                    boltPath.lineTo(cx - w * 0.08f, cy + h * 0.24f)
+                    boltPath.lineTo(cx + w * 0.02f, cy + h * 0.24f)
+                    boltPath.lineTo(cx - w * 0.06f, cy + h * 0.42f)
+                    drawPath(boltPath, color = Color(0xFFFBBF24).copy(alpha = boltAlpha), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
                 } else {
                     for (i in -1..1) {
                         val rx = cx + i * w * 0.18f
