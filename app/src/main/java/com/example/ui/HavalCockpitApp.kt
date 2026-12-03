@@ -418,6 +418,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 NavigationScreen(
                                                     telemetry = state.telemetry,
                                                     hasLocationPermission = state.hasLocationPermission,
+                                                    isInternetConnected = state.connectivity.isInternetConnected,
                                                     onRequestLocationPermission = requestLocationPermissions
                                                 )
                                             }

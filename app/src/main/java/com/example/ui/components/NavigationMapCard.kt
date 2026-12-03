@@ -1,13 +1,7 @@
 package com.example.ui.components
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -55,7 +49,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,7 +77,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.preferences.clampMiniMapHeightFraction
 import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.VehicleTelemetryState
@@ -298,6 +291,7 @@ fun NavigationMapCard(
 fun NavigationScreen(
     telemetry: VehicleTelemetryState,
     hasLocationPermission: Boolean,
+    isInternetConnected: Boolean = true,
     onRequestLocationPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -305,7 +299,20 @@ fun NavigationScreen(
     val context = LocalContext.current
     var zoom by remember { mutableFloatStateOf(1.1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var mapZoomLevel by remember { mutableIntStateOf(16) }
+    var mapStyleMode by remember { mutableStateOf(LiveMapStyleMode.NIGHT_TRAFFIC) }
+    var recenterToken by remember { mutableIntStateOf(0) }
+    var webMapFailed by remember { mutableStateOf(false) }
     var selectedPreset by remember { mutableStateOf(navPresets.first()) }
+
+    val activeLat = telemetry.latitude ?: 24.7136
+    val activeLon = telemetry.longitude ?: 46.6753
+
+    LaunchedEffect(isInternetConnected) {
+        if (isInternetConnected) {
+            webMapFailed = false
+        }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -328,7 +335,7 @@ fun NavigationScreen(
                 ) {
                     Column {
                         Text(
-                            text = "نظام الملاحة الليلي - هافال H9",
+                            text = "نظام الملاحة المباشر - هافال H9",
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary
                         )
@@ -338,7 +345,7 @@ fun NavigationScreen(
                             "24.7136, 46.6753 (موقع افتراضي حتى تفعيل GPS)"
                         }
                         Text(
-                            text = coords,
+                            text = telemetry.currentStreetName?.takeIf { it.isNotBlank() }?.let { "$it • $coords" } ?: coords,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                             color = TextSecondary
                         )
@@ -369,10 +376,21 @@ fun NavigationScreen(
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     val query = Uri.encode(selectedPreset.titleAr)
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$query"))
+                                    val intent = Intent(
+                                        Intent.ACTION_VIEW,
+                                        Uri.parse("geo:$activeLat,$activeLon?q=$query")
+                                    ).apply {
+                                        setPackage("com.google.android.apps.maps")
+                                    }
                                     try {
                                         context.startActivity(intent)
                                     } catch (_: Exception) {
+                                        try {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$query"))
+                                            )
+                                        } catch (_: Exception) {
+                                        }
                                     }
                                 },
                             color = CockpitCardElevated,
@@ -391,26 +409,47 @@ fun NavigationScreen(
                     }
                 }
 
-                // Large Interactive Night Map
+                // Large Interactive Live Google Map (with offline vector fallback)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(310.dp)
+                        .height(330.dp)
                         .clip(RoundedCornerShape(20.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                panOffset += dragAmount
-                            }
-                        }
+                        .background(ObsidianBlack)
                 ) {
-                    NightAutomotiveMapCanvas(
-                        bearingDeg = telemetry.compassBearingDeg,
-                        accentColor = accent.primary,
-                        zoomScale = zoom,
-                        panOffset = panOffset,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (isInternetConnected && !webMapFailed) {
+                        GoogleLiveWebMap(
+                            latitude = activeLat,
+                            longitude = activeLon,
+                            bearingDeg = telemetry.compassBearingDeg,
+                            speedKmh = telemetry.speedKmh,
+                            zoomLevel = mapZoomLevel,
+                            styleMode = mapStyleMode,
+                            recenterToken = recenterToken,
+                            onZoomChangedByUser = { mapZoomLevel = it },
+                            onMapTileLoadFallback = { webMapFailed = true },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        panOffset += dragAmount
+                                    }
+                                }
+                        ) {
+                            NightAutomotiveMapCanvas(
+                                bearingDeg = telemetry.compassBearingDeg,
+                                accentColor = accent.primary,
+                                zoomScale = zoom,
+                                panOffset = panOffset,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
 
                     // Speed + Compass overlay
                     Surface(
@@ -440,6 +479,41 @@ fun NavigationScreen(
                         }
                     }
 
+                    // Map Style Toggle Chips (Night + Traffic / Day / Satellite)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LiveMapStyleMode.entries.forEach { mode ->
+                            val selected = mode == mapStyleMode
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        mapStyleMode = mode
+                                        webMapFailed = false
+                                    },
+                                color = if (selected) accent.primary else ObsidianBlack.copy(alpha = 0.84f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = mode.labelAr,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) ObsidianBlack else TextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Map Zoom & Recenter controls
                     Column(
                         modifier = Modifier
@@ -451,7 +525,10 @@ fun NavigationScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
+                                .clickable {
+                                    mapZoomLevel = (mapZoomLevel + 1).coerceAtMost(20)
+                                    zoom = (zoom + 0.25f).coerceAtMost(2.5f)
+                                },
                             color = ObsidianBlack.copy(alpha = 0.86f),
                             shape = CircleShape,
                             border = BorderStroke(1.dp, CockpitOutline)
@@ -464,7 +541,10 @@ fun NavigationScreen(
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable { zoom = (zoom - 0.25f).coerceAtLeast(0.6f) },
+                                .clickable {
+                                    mapZoomLevel = (mapZoomLevel - 1).coerceAtLeast(4)
+                                    zoom = (zoom - 0.25f).coerceAtLeast(0.6f)
+                                },
                             color = ObsidianBlack.copy(alpha = 0.86f),
                             shape = CircleShape,
                             border = BorderStroke(1.dp, CockpitOutline)
@@ -480,6 +560,9 @@ fun NavigationScreen(
                                 .clickable {
                                     panOffset = Offset.Zero
                                     zoom = 1.1f
+                                    mapZoomLevel = 16
+                                    webMapFailed = false
+                                    recenterToken++
                                 },
                             color = accent.primary,
                             shape = CircleShape
@@ -625,66 +708,6 @@ private fun NightAutomotiveMapCanvas(
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun EmbeddedGoogleMapWebView(
-    url: String,
-    reloadToken: Int,
-    onLoadError: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val webView = remember(context) {
-        WebView(context).apply {
-            setBackgroundColor(android.graphics.Color.parseColor("#0A0F18"))
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                setGeolocationEnabled(true)
-                loadWithOverviewMode = true
-                useWideViewPort = true
-                builtInZoomControls = false
-                displayZoomControls = false
-                cacheMode = WebSettings.LOAD_DEFAULT
-            }
-            webViewClient = object : WebViewClient() {
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?
-                ) {
-                    if (request?.isForMainFrame == true) {
-                        onLoadError()
-                    }
-                }
-            }
-        }
-    }
-
-    DisposableEffect(webView) {
-        onDispose {
-            try {
-                webView.stopLoading()
-                webView.destroy()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    AndroidView(
-        factory = { webView },
-        update = { view ->
-            val currentTag = view.tag as? Pair<*, *>
-            val desired = url to reloadToken
-            if (currentTag != desired) {
-                view.tag = desired
-                view.loadUrl(url)
-            }
-        },
-        modifier = modifier
-    )
-}
-
 @Composable
 fun FloatingMiniMapOverlay(
     telemetry: VehicleTelemetryState,
@@ -713,15 +736,19 @@ fun FloatingMiniMapOverlay(
         mutableFloatStateOf(clampMiniMapHeightFraction(heightFraction))
     }
     var mapZoomLevel by remember { mutableIntStateOf(16) }
-    var webReloadToken by remember { mutableIntStateOf(0) }
+    var mapStyleMode by remember { mutableStateOf(LiveMapStyleMode.NIGHT_TRAFFIC) }
+    var recenterToken by remember { mutableIntStateOf(0) }
     var webMapFailed by remember { mutableStateOf(false) }
     var offlinePanOffset by remember { mutableStateOf(Offset.Zero) }
     var offlineZoom by remember { mutableFloatStateOf(1.15f) }
 
     val activeLat = telemetry.latitude ?: 24.7136
     val activeLon = telemetry.longitude ?: 46.6753
-    val embeddedMapUrl = remember(activeLat, activeLon, mapZoomLevel, webReloadToken) {
-        "https://maps.google.com/maps?q=$activeLat,$activeLon&ll=$activeLat,$activeLon&z=$mapZoomLevel&hl=ar&output=embed"
+
+    LaunchedEffect(isInternetConnected) {
+        if (isInternetConnected) {
+            webMapFailed = false
+        }
     }
 
     val panelWidthDp = (maxStageWidthDp * clampMiniMapWidthFraction(liveWidthFraction))
@@ -911,10 +938,16 @@ fun FloatingMiniMapOverlay(
                             .background(ObsidianBlack)
                     ) {
                         if (isInternetConnected && !webMapFailed) {
-                            EmbeddedGoogleMapWebView(
-                                url = embeddedMapUrl,
-                                reloadToken = webReloadToken,
-                                onLoadError = { webMapFailed = true },
+                            GoogleLiveWebMap(
+                                latitude = activeLat,
+                                longitude = activeLon,
+                                bearingDeg = telemetry.compassBearingDeg,
+                                speedKmh = telemetry.speedKmh,
+                                zoomLevel = mapZoomLevel,
+                                styleMode = mapStyleMode,
+                                recenterToken = recenterToken,
+                                onZoomChangedByUser = { mapZoomLevel = it },
+                                onMapTileLoadFallback = { webMapFailed = true },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {
@@ -948,7 +981,7 @@ fun FloatingMiniMapOverlay(
                                         onRequestLocationPermission()
                                     } else {
                                         webMapFailed = false
-                                        webReloadToken++
+                                        recenterToken++
                                     }
                                 },
                             color = ObsidianBlack.copy(alpha = 0.82f),
@@ -970,6 +1003,49 @@ fun FloatingMiniMapOverlay(
                                 color = if (telemetry.hasGpsLock) StatusOptimal else accent.primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
+                        }
+
+                        // Map Style Selector (Night Traffic / Day / Satellite)
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                LiveMapStyleMode.NIGHT_TRAFFIC to "ليلي",
+                                LiveMapStyleMode.DAY_TRAFFIC to "نهاري",
+                                LiveMapStyleMode.SATELLITE to "قمر"
+                            ).forEach { (mode, shortLabel) ->
+                                val selected = mode == mapStyleMode
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 28.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            mapStyleMode = mode
+                                            webMapFailed = false
+                                        }
+                                        .testTag("mini_map_style_${mode.id}"),
+                                    color = if (selected) accent.primary else ObsidianBlack.copy(alpha = 0.82f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = shortLabel,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = if (selected) ObsidianBlack else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         // Concise Zoom + Recenter Floating Controls
@@ -1000,7 +1076,7 @@ fun FloatingMiniMapOverlay(
                                     .size(38.dp)
                                     .clip(CircleShape)
                                     .clickable {
-                                        mapZoomLevel = (mapZoomLevel - 1).coerceAtLeast(10)
+                                        mapZoomLevel = (mapZoomLevel - 1).coerceAtLeast(4)
                                         offlineZoom = (offlineZoom - 0.25f).coerceAtLeast(0.6f)
                                     },
                                 color = ObsidianBlack.copy(alpha = 0.85f),
@@ -1020,7 +1096,7 @@ fun FloatingMiniMapOverlay(
                                         offlineZoom = 1.15f
                                         mapZoomLevel = 16
                                         webMapFailed = false
-                                        webReloadToken++
+                                        recenterToken++
                                     },
                                 color = accent.primary,
                                 shape = CircleShape

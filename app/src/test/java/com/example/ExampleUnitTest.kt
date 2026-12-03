@@ -28,6 +28,8 @@ import com.example.data.telemetry.parseVehicleSpeedKmh
 import com.example.data.update.AppUpdateChecker
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
+import com.example.ui.components.LiveMapStyleMode
+import com.example.ui.components.buildLiveGoogleTileMapHtml
 import com.example.ui.components.formatTripElapsedDuration
 import com.example.ui.formatArabicWeekdayAndDate
 import com.example.ui.theme.CockpitAccentTheme
@@ -177,12 +179,15 @@ class ExampleUnitTest {
 
     @Test
     fun appUpdateVersionParsingAndUrlValidationWorks() {
+        assertEquals(6, AppUpdateChecker.extractBuildCodeFromTag("v2.4-b6"))
         assertEquals(5, AppUpdateChecker.extractBuildCodeFromTag("v2.3-b5"))
         assertEquals(4, AppUpdateChecker.extractBuildCodeFromTag("v2.2-b4"))
         assertEquals(3, AppUpdateChecker.extractBuildCodeFromTag("v2.1-c3"))
         assertNull(AppUpdateChecker.extractBuildCodeFromTag("v2.1"))
 
+        assertEquals("2.4", AppUpdateChecker.extractVersionNameFromTag("v2.4-b6"))
         assertEquals("2.3", AppUpdateChecker.extractVersionNameFromTag("v2.3-b5"))
+        assertTrue(AppUpdateChecker.compareVersionNames("2.4", "2.3") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.3", "2.2") > 0)
         assertEquals(0, AppUpdateChecker.compareVersionNames("2.1", "2.1.0"))
 
@@ -213,5 +218,27 @@ class ExampleUnitTest {
         assertEquals(0.96f, clampMiniMapWidthFraction(1.40f), 0.001f)
         assertEquals(0.40f, clampMiniMapHeightFraction(0.20f), 0.001f)
         assertEquals(0.92f, clampMiniMapHeightFraction(1.20f), 0.001f)
+    }
+
+    @Test
+    fun liveGoogleWebMapHtmlAndStylesAreValid() {
+        assertEquals(LiveMapStyleMode.NIGHT_TRAFFIC, LiveMapStyleMode.fromId("night"))
+        assertEquals(LiveMapStyleMode.DAY_TRAFFIC, LiveMapStyleMode.fromId("day"))
+        assertEquals(LiveMapStyleMode.SATELLITE, LiveMapStyleMode.fromId("hybrid"))
+        assertEquals(LiveMapStyleMode.NIGHT_TRAFFIC, LiveMapStyleMode.fromId("unknown"))
+
+        val html = buildLiveGoogleTileMapHtml(
+            initialLat = 24.7136,
+            initialLon = 46.6753,
+            initialBearing = 90f,
+            initialZoom = 16,
+            initialStyle = LiveMapStyleMode.NIGHT_TRAFFIC
+        )
+        assertTrue(html.contains(".google.com/vt/lyrs="))
+        assertTrue(html.contains("hl=ar"))
+        assertTrue(html.contains("window.updateVehicle"))
+        assertTrue(html.contains("window.setMapZoom"))
+        assertTrue(html.contains("window.setMapStyleMode"))
+        assertTrue(html.contains("window.recenterVehicle"))
     }
 }
