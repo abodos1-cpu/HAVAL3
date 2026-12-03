@@ -31,7 +31,9 @@ import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.components.LiveMapStyleMode
 import com.example.ui.components.buildLiveGoogleTileMapHtml
 import com.example.ui.components.formatTripElapsedDuration
+import com.example.ui.formatArabicWeekday
 import com.example.ui.formatArabicWeekdayAndDate
+import com.example.ui.formatNumericDate
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.resolveCockpitTextColors
 import java.util.Calendar
@@ -179,14 +181,17 @@ class ExampleUnitTest {
 
     @Test
     fun appUpdateVersionParsingAndUrlValidationWorks() {
+        assertEquals(7, AppUpdateChecker.extractBuildCodeFromTag("v2.5-b7"))
         assertEquals(6, AppUpdateChecker.extractBuildCodeFromTag("v2.4-b6"))
         assertEquals(5, AppUpdateChecker.extractBuildCodeFromTag("v2.3-b5"))
         assertEquals(4, AppUpdateChecker.extractBuildCodeFromTag("v2.2-b4"))
         assertEquals(3, AppUpdateChecker.extractBuildCodeFromTag("v2.1-c3"))
         assertNull(AppUpdateChecker.extractBuildCodeFromTag("v2.1"))
 
+        assertEquals("2.5", AppUpdateChecker.extractVersionNameFromTag("v2.5-b7"))
         assertEquals("2.4", AppUpdateChecker.extractVersionNameFromTag("v2.4-b6"))
         assertEquals("2.3", AppUpdateChecker.extractVersionNameFromTag("v2.3-b5"))
+        assertTrue(AppUpdateChecker.compareVersionNames("2.5", "2.4") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.4", "2.3") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.3", "2.2") > 0)
         assertEquals(0, AppUpdateChecker.compareVersionNames("2.1", "2.1.0"))
@@ -208,9 +213,13 @@ class ExampleUnitTest {
             set(Calendar.MONTH, Calendar.DECEMBER)
             set(Calendar.DAY_OF_MONTH, 3) // Thursday
         }
+        assertEquals("الخميس", formatArabicWeekday(cal.time))
+        assertEquals("2026/12/3", formatNumericDate(cal.time))
         assertEquals("الخميس • 2026/12/3", formatArabicWeekdayAndDate(cal.time))
 
         cal.set(Calendar.DAY_OF_MONTH, 6) // Sunday
+        assertEquals("الأحد", formatArabicWeekday(cal.time))
+        assertEquals("2026/12/6", formatNumericDate(cal.time))
         assertEquals("الأحد • 2026/12/6", formatArabicWeekdayAndDate(cal.time))
 
         assertEquals(0.50f, clampMiniMapWidthFraction(0.50f), 0.001f)
@@ -234,11 +243,14 @@ class ExampleUnitTest {
             initialZoom = 16,
             initialStyle = LiveMapStyleMode.NIGHT_TRAFFIC
         )
+        assertTrue(html.contains("no-referrer"))
         assertTrue(html.contains(".google.com/vt/lyrs="))
+        assertTrue(html.contains("cartocdn.com"))
         assertTrue(html.contains("hl=ar"))
         assertTrue(html.contains("window.updateVehicle"))
         assertTrue(html.contains("window.setMapZoom"))
         assertTrue(html.contains("window.setMapStyleMode"))
         assertTrue(html.contains("window.recenterVehicle"))
+        assertTrue(html.contains("window.retryMapTiles"))
     }
 }

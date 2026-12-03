@@ -358,7 +358,7 @@ private fun TopClockAndDateBlock(
 ) {
     Column(
         modifier = modifier
-            .padding(horizontal = 6.dp)
+            .padding(start = 6.dp, end = 10.dp)
             .testTag("top_clock_block"),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.Center
@@ -375,20 +375,54 @@ private fun TopClockAndDateBlock(
             color = headingColor,
             maxLines = 1
         )
-        if (clockDate.dateTextAr.isNotBlank()) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Text(
-                    text = clockDate.dateTextAr,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = ChakraPetchFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = if (compact) 9.8.sp else 11.sp,
-                        lineHeight = 13.sp,
-                        fontFeatureSettings = "tnum"
-                    ),
-                    color = accentColor,
-                    maxLines = 1
-                )
+        val weekday = clockDate.weekdayAr
+        val numericDate = clockDate.numericDateText.ifBlank { clockDate.dateTextAr }
+        if (weekday.isNotBlank() || numericDate.isNotBlank()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.testTag("top_weekday_date_row")
+                ) {
+                    if (weekday.isNotBlank()) {
+                        Text(
+                            text = weekday,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compact) 10.sp else 11.2.sp,
+                                lineHeight = 13.sp
+                            ),
+                            color = headingColor.copy(alpha = 0.92f),
+                            maxLines = 1,
+                            modifier = Modifier.testTag("top_weekday_label")
+                        )
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = if (compact) 9.5.sp else 10.5.sp,
+                                lineHeight = 13.sp
+                            ),
+                            color = accentColor.copy(alpha = 0.72f),
+                            maxLines = 1
+                        )
+                    }
+                    if (numericDate.isNotBlank()) {
+                        Text(
+                            text = numericDate,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = if (compact) 10.sp else 11.2.sp,
+                                lineHeight = 13.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = accentColor,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("top_date_label")
+                        )
+                    }
+                }
             }
         }
     }

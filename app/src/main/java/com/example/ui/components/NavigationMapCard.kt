@@ -417,7 +417,7 @@ fun NavigationScreen(
                         .clip(RoundedCornerShape(20.dp))
                         .background(ObsidianBlack)
                 ) {
-                    if (isInternetConnected && !webMapFailed) {
+                    if (!webMapFailed) {
                         GoogleLiveWebMap(
                             latitude = activeLat,
                             longitude = activeLon,
@@ -427,7 +427,6 @@ fun NavigationScreen(
                             styleMode = mapStyleMode,
                             recenterToken = recenterToken,
                             onZoomChangedByUser = { mapZoomLevel = it },
-                            onMapTileLoadFallback = { webMapFailed = true },
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
@@ -937,7 +936,7 @@ fun FloatingMiniMapOverlay(
                             .clip(RoundedCornerShape(16.dp))
                             .background(ObsidianBlack)
                     ) {
-                        if (isInternetConnected && !webMapFailed) {
+                        if (!webMapFailed) {
                             GoogleLiveWebMap(
                                 latitude = activeLat,
                                 longitude = activeLon,
@@ -947,7 +946,6 @@ fun FloatingMiniMapOverlay(
                                 styleMode = mapStyleMode,
                                 recenterToken = recenterToken,
                                 onZoomChangedByUser = { mapZoomLevel = it },
-                                onMapTileLoadFallback = { webMapFailed = true },
                                 modifier = Modifier.fillMaxSize()
                             )
                         } else {

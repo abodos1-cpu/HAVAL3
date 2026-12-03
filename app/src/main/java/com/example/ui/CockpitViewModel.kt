@@ -59,9 +59,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-fun formatArabicWeekdayAndDate(date: Date = Date()): String {
+fun formatArabicWeekday(date: Date = Date()): String {
     val cal = Calendar.getInstance().apply { time = date }
-    val weekdayAr = when (cal.get(Calendar.DAY_OF_WEEK)) {
+    return when (cal.get(Calendar.DAY_OF_WEEK)) {
         Calendar.SUNDAY -> "الأحد"
         Calendar.MONDAY -> "الإثنين"
         Calendar.TUESDAY -> "الثلاثاء"
@@ -71,7 +71,14 @@ fun formatArabicWeekdayAndDate(date: Date = Date()): String {
         Calendar.SATURDAY -> "السبت"
         else -> ""
     }
-    val dateStr = SimpleDateFormat("yyyy/M/d", Locale.US).format(date)
+}
+
+fun formatNumericDate(date: Date = Date()): String =
+    SimpleDateFormat("yyyy/M/d", Locale.US).format(date)
+
+fun formatArabicWeekdayAndDate(date: Date = Date()): String {
+    val weekdayAr = formatArabicWeekday(date)
+    val dateStr = formatNumericDate(date)
     return if (weekdayAr.isNotEmpty()) "$weekdayAr • $dateStr" else dateStr
 }
 
@@ -105,6 +112,8 @@ enum class MaintenanceStatusLevel { OPTIMAL, WARNING, CRITICAL }
 data class ClockDateState(
     val timeText: String = "00:00",
     val periodAr: String = "ص",
+    val weekdayAr: String = "",
+    val numericDateText: String = "",
     val dateTextAr: String = ""
 )
 
@@ -534,10 +543,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val timeFmt = SimpleDateFormat("hh:mm", Locale.US)
         val amPmFmt = SimpleDateFormat("a", Locale.US)
         val isAm = amPmFmt.format(now).equals("AM", ignoreCase = true)
+        val weekday = formatArabicWeekday(now)
+        val dateNum = formatNumericDate(now)
         return ClockDateState(
             timeText = timeFmt.format(now),
             periodAr = if (isAm) "ص" else "م",
-            dateTextAr = formatArabicWeekdayAndDate(now)
+            weekdayAr = weekday,
+            numericDateText = dateNum,
+            dateTextAr = if (weekday.isNotEmpty()) "$weekday • $dateNum" else dateNum
         )
     }
 

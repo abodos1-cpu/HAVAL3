@@ -12,8 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -560,8 +558,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         )
                         AnimatedVisibility(
                             visible = showMiniMapOverlay,
-                            enter = fadeIn() + scaleIn(initialScale = 0.92f),
-                            exit = fadeOut() + scaleOut(targetScale = 0.92f),
+                            enter = fadeIn(),
+                            exit = fadeOut(),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 62.dp, start = 10.dp, end = 10.dp)

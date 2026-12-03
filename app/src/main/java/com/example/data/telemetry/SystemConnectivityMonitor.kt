@@ -119,17 +119,27 @@ class SystemConnectivityMonitor(private val context: Context) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)
             )
 
         val hasInternet = caps != null &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
+        @Suppress("DEPRECATION")
+        val legacyConnected = try {
+            cm.activeNetworkInfo?.isConnected == true
+        } catch (_: Exception) {
+            false
+        }
+
         _state.update {
             it.copy(
-                isNetworkConnected = hasNetworkTransport,
-                isInternetConnected = hasInternet || (hasNetworkTransport && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                isNetworkConnected = hasNetworkTransport || legacyConnected,
+                isInternetConnected = hasInternet ||
+                    (hasNetworkTransport && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) ||
+                    legacyConnected
             )
         }
     }

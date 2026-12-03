@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.annotation.SuppressLint
 import android.view.MotionEvent
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
 import android.webkit.JavascriptInterface
@@ -82,7 +83,11 @@ fun GoogleLiveWebMap(
 
     val webView = remember(context) {
         WebView(context).apply {
-            setBackgroundColor(android.graphics.Color.parseColor("#0A0F18"))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(android.graphics.Color.parseColor("#0E1522"))
             isHorizontalScrollBarEnabled = false
             isVerticalScrollBarEnabled = false
             overScrollMode = WebView.OVER_SCROLL_NEVER
@@ -99,7 +104,7 @@ fun GoogleLiveWebMap(
                 loadsImagesAutomatically = true
                 blockNetworkImage = false
                 setGeolocationEnabled(true)
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 cacheMode = WebSettings.LOAD_DEFAULT
                 builtInZoomControls = false
                 displayZoomControls = false
@@ -157,7 +162,7 @@ fun GoogleLiveWebMap(
             }
 
             loadDataWithBaseURL(
-                "https://maps.google.com/",
+                "https://localhost/",
                 initialHtml,
                 "text/html",
                 "UTF-8",
@@ -199,7 +204,7 @@ fun GoogleLiveWebMap(
     LaunchedEffect(isPageReady, recenterToken) {
         if (!isPageReady || recenterToken <= 0) return@LaunchedEffect
         webView.evaluateJavascript(
-            "if(window.recenterVehicle){window.recenterVehicle();}",
+            "if(window.recenterVehicle){window.recenterVehicle();}if(window.retryMapTiles){window.retryMapTiles();}",
             null
         )
     }
@@ -236,20 +241,31 @@ internal fun buildLiveGoogleTileMapHtml(
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
-  html, body, #map { width: 100%; height: 100%; overflow: hidden; background: #0A0F18; touch-action: none; user-select: none; }
+  html, body, #map {
+    width: 100%; height: 100%; overflow: hidden;
+    background-color: #0E1522;
+    background-image:
+      linear-gradient(rgba(148,163,184,0.08) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148,163,184,0.08) 1px, transparent 1px);
+    background-size: 48px 48px;
+    touch-action: none; user-select: none;
+  }
   #tileLayer { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }
   .night-filter { filter: invert(90%) hue-rotate(180deg) brightness(95%) contrast(94%) saturate(110%); }
   .day-filter { filter: none; }
-  .tile { position: absolute; width: 256px; height: 256px; pointer-events: none; image-rendering: auto; opacity: 0; transition: opacity 140ms ease-out; }
+  .tile { position: absolute; width: 256px; height: 256px; pointer-events: none; image-rendering: auto; opacity: 0; transition: opacity 120ms ease-out; }
   .tile.loaded { opacity: 1; }
   #carWrap { position: absolute; width: 48px; height: 48px; margin-left: -24px; margin-top: -24px; pointer-events: none; z-index: 20; transition: left 180ms linear, top 180ms linear; }
   #carPulse { position: absolute; inset: 6px; border-radius: 50%; background: rgba(229,184,75,0.28); border: 1.5px solid rgba(229,184,75,0.65); animation: pulse 2s infinite; }
   #carArrow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: transform 180ms linear; }
   @keyframes pulse { 0% { transform: scale(0.85); opacity: 0.9; } 70% { transform: scale(1.45); opacity: 0.15; } 100% { transform: scale(0.85); opacity: 0.9; } }
-  #attr { position: absolute; left: 8px; bottom: 6px; z-index: 25; font-family: sans-serif; font-size: 10px; color: rgba(255,255,255,0.7); background: rgba(8,12,20,0.62); padding: 2px 6px; border-radius: 6px; pointer-events: none; }
+  #statusPill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 24; font-family: sans-serif; font-size: 12px; font-weight: bold; color: #F8FAFC; background: rgba(10,15,24,0.86); border: 1px solid rgba(229,184,75,0.55); padding: 7px 14px; border-radius: 12px; cursor: pointer; }
+  #statusPill.hidden { display: none; }
+  #attr { position: absolute; left: 8px; bottom: 6px; z-index: 25; font-family: sans-serif; font-size: 10px; color: rgba(255,255,255,0.72); background: rgba(8,12,20,0.64); padding: 2px 6px; border-radius: 6px; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -264,6 +280,7 @@ internal fun buildLiveGoogleTileMapHtml(
       </svg>
     </div>
   </div>
+  <div id="statusPill">جاري تحميل خرائط قوقل...</div>
   <div id="attr">Google Maps Live</div>
 </div>
 <script>
@@ -283,10 +300,11 @@ internal fun buildLiveGoogleTileMapHtml(
   var tileLayer = document.getElementById('tileLayer');
   var carWrap = document.getElementById('carWrap');
   var carArrow = document.getElementById('carArrow');
+  var statusPill = document.getElementById('statusPill');
+  var attrEl = document.getElementById('attr');
   var activeTiles = new Map();
   var loadedTileCount = 0;
-  var failedTileCount = 0;
-  var fallbackNotified = false;
+  var activeProviderTier = 0;
 
   function notifyZoom() {
     if (window.AndroidMapBridge && window.AndroidMapBridge.onZoomChangedFromJs) {
@@ -308,23 +326,36 @@ internal fun buildLiveGoogleTileMapHtml(
     return (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
   }
 
-  function tileUrl(x, y, z) {
+  function tileUrlForTier(x, y, z, tier) {
     var sub = Math.abs(x + y) % 4;
-    var lyrs = state.style === 'hybrid' ? 'y' : 'm,traffic';
-    return 'https://mt' + sub + '.google.com/vt/lyrs=' + lyrs + '&hl=ar&x=' + x + '&y=' + y + '&z=' + z;
-  }
-
-  function osmFallbackUrl(x, y, z) {
+    if (tier === 0) {
+      var lyrs0 = state.style === 'hybrid' ? 'y' : 'm,traffic';
+      return 'https://mt' + sub + '.google.com/vt/lyrs=' + lyrs0 + '&hl=ar&x=' + x + '&y=' + y + '&z=' + z;
+    }
+    if (tier === 1) {
+      var lyrs1 = state.style === 'hybrid' ? 's' : 'm';
+      return 'https://mt' + sub + '.google.com/vt/lyrs=' + lyrs1 + '&hl=ar&x=' + x + '&y=' + y + '&z=' + z;
+    }
+    if (tier === 2) {
+      if (state.style === 'hybrid') {
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x;
+      }
+      var cartoSub = ['a','b','c','d'][sub];
+      var cartoStyle = state.style === 'night' ? 'dark_all' : 'rastertiles/voyager';
+      return 'https://' + cartoSub + '.basemaps.cartocdn.com/' + cartoStyle + '/' + z + '/' + x + '/' + y + '.png';
+    }
     return 'https://tile.openstreetmap.org/' + z + '/' + x + '/' + y + '.png';
   }
 
   function updateFilter() {
-    tileLayer.className = state.style === 'night' ? 'night-filter' : 'day-filter';
+    var usesNightInvert = (state.style === 'night') && (activeProviderTier !== 2);
+    tileLayer.className = usesNightInvert ? 'night-filter' : 'day-filter';
   }
 
   function render() {
-    var w = mapEl.clientWidth || 400;
-    var h = mapEl.clientHeight || 300;
+    var w = mapEl.clientWidth;
+    var h = mapEl.clientHeight;
+    if (!w || !h) return;
     var z = state.zoom;
     var maxTiles = Math.pow(2, z);
 
@@ -349,28 +380,32 @@ internal fun buildLiveGoogleTileMapHtml(
           img = document.createElement('img');
           img.className = 'tile';
           img.draggable = false;
+          img.referrerPolicy = 'no-referrer';
+          img.dataset.tier = String(activeProviderTier);
           (function(el, wx, wy, wz) {
             el.onload = function() {
               loadedTileCount++;
-              failedTileCount = 0;
+              var t = parseInt(el.dataset.tier || '0', 10);
+              if (t !== activeProviderTier && loadedTileCount <= 3) {
+                activeProviderTier = t;
+                updateFilter();
+              }
+              attrEl.textContent = (t <= 1) ? 'Google Maps Live' : (t === 2 ? 'Live Map HD' : 'OpenStreetMap');
+              statusPill.classList.add('hidden');
               el.classList.add('loaded');
             };
             el.onerror = function() {
-              if (!el.dataset.fb) {
-                el.dataset.fb = '1';
-                el.src = osmFallbackUrl(wx, wy, wz);
-              } else {
-                failedTileCount++;
-                if (loadedTileCount === 0 && failedTileCount >= 8 && !fallbackNotified) {
-                  fallbackNotified = true;
-                  if (window.AndroidMapBridge && window.AndroidMapBridge.onAllTilesFailedFromJs) {
-                    window.AndroidMapBridge.onAllTilesFailedFromJs();
-                  }
-                }
+              var nextTier = parseInt(el.dataset.tier || '0', 10) + 1;
+              if (nextTier <= 3) {
+                el.dataset.tier = String(nextTier);
+                el.src = tileUrlForTier(wx, wy, wz, nextTier);
+              } else if (loadedTileCount === 0) {
+                statusPill.textContent = 'تعذر تحميل الخريطة — اضغط للتحديث';
+                statusPill.classList.remove('hidden');
               }
             };
           })(img, wrappedX, ty, z);
-          img.src = tileUrl(wrappedX, ty, z);
+          img.src = tileUrlForTier(wrappedX, ty, z, activeProviderTier);
           tileLayer.appendChild(img);
           activeTiles.set(key, img);
         }
@@ -492,8 +527,7 @@ internal fun buildLiveGoogleTileMapHtml(
   window.setMapStyleMode = function(mode) {
     if (mode !== state.style) {
       state.style = mode;
-      failedTileCount = 0;
-      fallbackNotified = false;
+      activeProviderTier = 0;
       updateFilter();
       render();
     }
@@ -506,8 +540,33 @@ internal fun buildLiveGoogleTileMapHtml(
     render();
   };
 
+  window.retryMapTiles = function() {
+    activeTiles.forEach(function(img) {
+      if (img.parentNode) img.parentNode.removeChild(img);
+    });
+    activeTiles.clear();
+    loadedTileCount = 0;
+    activeProviderTier = 0;
+    statusPill.textContent = 'جاري تحميل خرائط قوقل...';
+    statusPill.classList.remove('hidden');
+    updateFilter();
+    render();
+  };
+
+  statusPill.addEventListener('click', window.retryMapTiles);
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(render).observe(mapEl);
+  }
+  setInterval(function() {
+    if (loadedTileCount === 0) {
+      window.retryMapTiles();
+    }
+  }, 5000);
+
   updateFilter();
   render();
+  setTimeout(render, 80);
+  setTimeout(render, 350);
 })();
 </script>
 </body>
