@@ -25,10 +25,20 @@ import kotlinx.coroutines.withContext
 
 private val Context.cockpitDataStore by preferencesDataStore(name = "haval_h9_prefs")
 
-enum class SpeedometerStyle(val id: String, val titleAr: String, val subtitleAr: String) {
-    CLASSIC_ANALOG("classic_analog", "كلاسيكي بعقرب", "عداد دائري تقليدي مع RPM"),
-    DIGITAL_SPORT("digital_sport", "رقمي رياضي", "قوس مضيء وأرقام عريضة"),
-    MINIMAL_HUD("minimal_hud", "بسيط مريح للعين", "عرض ليلي هادئ بدون تشتيت");
+enum class SpeedometerStyle(val id: String, val titleAr: String, val subtitleAr: String, val shortLabelAr: String) {
+    CLASSIC_ANALOG("classic_analog", "كلاسيكي بعقرب", "عداد دائري تقليدي مع RPM", "كلاسيكي"),
+    DIGITAL_SPORT("digital_sport", "رقمي رياضي", "قوس مضيء وأرقام عريضة", "رقمي"),
+    MINIMAL_HUD("minimal_hud", "بسيط مريح للعين", "عرض ليلي هادئ بدون تشتيت", "بسيط"),
+    CYBER_TURBINE("cyber_turbine", "توربيني مستقبلي", "شفرات توربينية وحلقات مزدوجة", "توربيني"),
+    STEALTH_HUD("stealth_hud", "HUD طيران ليلي", "خطوط طيران وتوجيه فائق الوضوح", "طيران"),
+    GT_TWIN_RING("gt_twin_ring", "GT سباق مزدوج", "حلقتان للسرعة وعزم المحرك", "GT"),
+    CHRONO_GOLD("chrono_gold", "كرونو فاخر", "مؤشر ساعات ميكانيكية فخمة", "كرونو"),
+    NEON_ARC_PRO("neon_arc_pro", "نيون أرك برو", "أقواس متوهجة ثلاثية الطبقات", "نيون"),
+    OFFROAD_4X4("offroad_4x4", "دفع رباعي H9", "بوصلة طرق وعرة وإطار مدرع", "4x4"),
+    LINEAR_HORIZON("linear_horizon", "أفقي حديث", "مسار سرعة عريض سريع القراءة", "أفقي"),
+    VECTOR_HEX("vector_hex", "سداسي تكنولوجي", "إطار سداسي هندسي وإضاءة مركزة", "سداسي"),
+    RPM_SHIFT_PRO("rpm_shift_pro", "تبديل السرعات برو", "مؤشرات تصاعدية للسرعة والضغط", "برو"),
+    RETRO_APEX("retro_apex", "كلاسيكي ريترو", "لمسة عدادات الثمانينات الرياضية", "ريترو");
 
     companion object {
         fun fromId(id: String): SpeedometerStyle =
@@ -244,7 +254,10 @@ data class CockpitSettings(
     val miniMapWidthFraction: Float = 0.50f,
     val miniMapHeightFraction: Float = 0.78f,
     val miniMapAutoLaunchGoogleMaps: Boolean = false,
-    val tripBackgroundTrackingEnabled: Boolean = true
+    val tripBackgroundTrackingEnabled: Boolean = true,
+    val engineTempWarningC: Int = 105,
+    val gearboxTempWarningC: Int = 105,
+    val tirePressureAlertPsi: Int = 25
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -319,6 +332,9 @@ class CockpitPreferencesRepository(private val context: Context) {
         val MINI_MAP_HEIGHT_FRACTION = floatPreferencesKey("mini_map_height_fraction")
         val MINI_MAP_AUTO_LAUNCH_GMAPS = booleanPreferencesKey("mini_map_auto_launch_gmaps")
         val TRIP_BACKGROUND_TRACKING_ENABLED = booleanPreferencesKey("trip_background_tracking_enabled")
+        val ENGINE_TEMP_WARNING_C = intPreferencesKey("engine_temp_warning_c")
+        val GEARBOX_TEMP_WARNING_C = intPreferencesKey("gearbox_temp_warning_c")
+        val TIRE_PRESSURE_ALERT_PSI = intPreferencesKey("tire_pressure_alert_psi")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -428,7 +444,10 @@ class CockpitPreferencesRepository(private val context: Context) {
             miniMapWidthFraction = clampMiniMapWidthFraction(prefs[Keys.MINI_MAP_WIDTH_FRACTION] ?: 0.50f),
             miniMapHeightFraction = clampMiniMapHeightFraction(prefs[Keys.MINI_MAP_HEIGHT_FRACTION] ?: 0.78f),
             miniMapAutoLaunchGoogleMaps = prefs[Keys.MINI_MAP_AUTO_LAUNCH_GMAPS] ?: false,
-            tripBackgroundTrackingEnabled = prefs[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] ?: true
+            tripBackgroundTrackingEnabled = prefs[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] ?: true,
+            engineTempWarningC = (prefs[Keys.ENGINE_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
+            gearboxTempWarningC = (prefs[Keys.GEARBOX_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
+            tirePressureAlertPsi = (prefs[Keys.TIRE_PRESSURE_ALERT_PSI] ?: 25).coerceIn(18, 29)
         )
     }
 
@@ -814,5 +833,17 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setTripBackgroundTrackingEnabled(enabled: Boolean) {
         updatePrefs { it[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] = enabled }
+    }
+
+    suspend fun setEngineTempWarningC(tempC: Int) {
+        updatePrefs { it[Keys.ENGINE_TEMP_WARNING_C] = tempC.coerceIn(80, 130) }
+    }
+
+    suspend fun setGearboxTempWarningC(tempC: Int) {
+        updatePrefs { it[Keys.GEARBOX_TEMP_WARNING_C] = tempC.coerceIn(80, 130) }
+    }
+
+    suspend fun setTirePressureAlertPsi(psi: Int) {
+        updatePrefs { it[Keys.TIRE_PRESSURE_ALERT_PSI] = psi.coerceIn(18, 29) }
     }
 }

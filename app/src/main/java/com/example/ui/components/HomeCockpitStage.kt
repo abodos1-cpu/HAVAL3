@@ -164,6 +164,7 @@ fun HomeCockpitStage(
     onToggleSpeedAlertSound: (Boolean) -> Unit = {},
     onStopAlertTone: () -> Unit = {},
     onDismissAlerts: () -> Unit = {},
+    onDismissTireAlert: () -> Unit = {},
     onNavigate: (CockpitDestination) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -279,6 +280,7 @@ fun HomeCockpitStage(
                                     ) {
                                         HomeSpeedometerWidget(
                                             speedKmh = telemetry.speedKmh,
+                                            rpm = telemetry.rpm,
                                             odometerKm = settings.odometerKm,
                                             speedLimitKmh = effectiveSpeedLimitKmh,
                                             isGpsLimitActive = isGpsLimitActive,
@@ -355,6 +357,7 @@ fun HomeCockpitStage(
                                     ) {
                                         HomeSpeedometerWidget(
                                             speedKmh = telemetry.speedKmh,
+                                            rpm = telemetry.rpm,
                                             odometerKm = settings.odometerKm,
                                             speedLimitKmh = effectiveSpeedLimitKmh,
                                             isGpsLimitActive = isGpsLimitActive,
@@ -412,9 +415,18 @@ fun HomeCockpitStage(
                     }
                 }
 
-                // Floating GPS Street Entry, Overspeed & Maintenance Reminder Overlay (30s duration + 10s loud alarm)
+                // Floating Safety Alerts (Overspeed/Engine/Gearbox 5s, Tire Pressure persistent until manual close, Street entry silent)
                 SpeedAndStreetAlertOverlay(
                     isOverSpeedLimit = isOverSpeedLimit || state.overspeedAlertActive,
+                    engineTempAlertActive = state.engineTempAlertActive,
+                    gearboxTempAlertActive = state.gearboxTempAlertActive,
+                    tirePressureAlertActive = state.tirePressureAlertActive,
+                    lowTireAlertSummaryAr = state.lowTireAlertSummaryAr,
+                    engineTempC = telemetry.engineTempC,
+                    engineTempWarningC = settings.engineTempWarningC,
+                    gearboxTempC = telemetry.gearboxTempC,
+                    gearboxTempWarningC = settings.gearboxTempWarningC,
+                    tirePressureAlertPsi = settings.tirePressureAlertPsi,
                     showStreetEntryAlert = telemetry.showStreetEntryAlert,
                     currentStreetName = telemetry.currentStreetName,
                     currentSpeedKmh = telemetry.speedKmh,
@@ -426,6 +438,7 @@ fun HomeCockpitStage(
                     glassColor = glassColor,
                     onStopAlertTone = onStopAlertTone,
                     onDismissAlerts = onDismissAlerts,
+                    onDismissTireAlert = onDismissTireAlert,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .padding(horizontal = stagePadding, vertical = 6.dp)
@@ -1211,6 +1224,15 @@ private fun LargeDynamicWeatherCanvas(
 @Composable
 private fun SpeedAndStreetAlertOverlay(
     isOverSpeedLimit: Boolean,
+    engineTempAlertActive: Boolean,
+    gearboxTempAlertActive: Boolean,
+    tirePressureAlertActive: Boolean,
+    lowTireAlertSummaryAr: String,
+    engineTempC: Int,
+    engineTempWarningC: Int,
+    gearboxTempC: Int,
+    gearboxTempWarningC: Int,
+    tirePressureAlertPsi: Int,
     showStreetEntryAlert: Boolean,
     currentStreetName: String?,
     currentSpeedKmh: Int,
@@ -1222,139 +1244,113 @@ private fun SpeedAndStreetAlertOverlay(
     glassColor: Color,
     onStopAlertTone: () -> Unit,
     onDismissAlerts: () -> Unit,
+    onDismissTireAlert: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val showAny = isOverSpeedLimit || maintenanceAlert != null || (showStreetEntryAlert && !currentStreetName.isNullOrBlank())
+    val showAny = tirePressureAlertActive ||
+        engineTempAlertActive ||
+        gearboxTempAlertActive ||
+        isOverSpeedLimit ||
+        maintenanceAlert != null ||
+        (showStreetEntryAlert && !currentStreetName.isNullOrBlank())
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AnimatedVisibility(visible = showAny, modifier = modifier) {
-            when {
-                isOverSpeedLimit -> {
-                    val pulseTransition = rememberInfiniteTransition(label = "overspeed_pulse")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (tirePressureAlertActive) {
+                    val pulseTransition = rememberInfiniteTransition(label = "tire_alert_pulse")
                     val pulseAlpha by pulseTransition.animateFloat(
-                        initialValue = 0.52f,
-                        targetValue = 0.96f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(520),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "pulse_alpha"
+                        initialValue = 0.72f,
+                        targetValue = 0.98f,
+                        animationSpec = infiniteRepeatable(tween(480), repeatMode = RepeatMode.Reverse),
+                        label = "tire_pulse_alpha"
                     )
                     Surface(
                         color = StatusCritical.copy(alpha = pulseAlpha),
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.8.dp, Color.White),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier.testTag("tire_pressure_warning_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.TireRepair,
+                                contentDescription = "تحذير ضغط الإطارات",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "تحذير: انخفاض ضغط الإطارات ($tirePressureAlertPsi PSI فأقل)!",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "${lowTireAlertSummaryAr.ifBlank { "إطار منخفض" }} • الحد المسموح 30 PSI فأكثر",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = Color.White.copy(alpha = 0.95f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(onClick = onDismissTireAlert)
+                                    .testTag("tire_alert_manual_close_button"),
+                                color = Color.Black.copy(alpha = 0.45f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.8f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Text("إغلاق", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (engineTempAlertActive) {
+                    Surface(
+                        color = StatusCritical.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
                         shadowElevation = 8.dp,
-                        modifier = Modifier.testTag("overspeed_warning_banner")
+                        modifier = Modifier.testTag("engine_temp_warning_banner")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.Warning,
-                                contentDescription = "تحذير تجاوز السرعة",
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
+                            Icon(Icons.Rounded.DeviceThermostat, contentDescription = "تحذير حرارة المكينة", tint = Color.White, modifier = Modifier.size(22.dp))
                             Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = "تنبيه: تجاوزت السرعة المحددة ($speedLimitKmh كم/س)!",
+                                    text = "تحذير: ارتفاع حرارة المكينة (${engineTempC}°C)!",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                                     color = Color.White
                                 )
                                 Text(
-                                    text = buildString {
-                                        if (!currentStreetName.isNullOrBlank()) {
-                                            append("الشارع: $currentStreetName • ")
-                                        }
-                                        append("سرعتك الحالية: $currentSpeedKmh كم/س")
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = ChakraPetchFontFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (isAlertTonePlaying) {
-                                Surface(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onStopAlertTone),
-                                    color = Color.Black.copy(alpha = 0.35f),
-                                    shape = CircleShape
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onDismissAlerts),
-                                color = Color.Black.copy(alpha = 0.35f),
-                                shape = CircleShape
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    }
-                }
-                maintenanceAlert != null -> {
-                    val bg = if (maintenanceAlert.isCritical) StatusCritical.copy(alpha = 0.92f) else glassColor.copy(alpha = 0.92f)
-                    Surface(
-                        color = bg,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.4.dp, if (maintenanceAlert.isCritical) Color.White else accentColor),
-                        shadowElevation = 8.dp,
-                        modifier = Modifier.testTag("maintenance_reminder_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                Icons.Rounded.Build,
-                                contentDescription = "تذكير الصيانة",
-                                tint = if (maintenanceAlert.isCritical) Color.White else accentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    text = maintenanceAlert.titleAr,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = maintenanceAlert.detailAr,
+                                    text = "تجاوزت الحد المضبوط (${engineTempWarningC}°C) • تنبيه 5 ثوانٍ",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (maintenanceAlert.isCritical) Color.White.copy(alpha = 0.92f) else accentColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = Color.White.copy(alpha = 0.94f)
                                 )
-                            }
-                            if (isAlertTonePlaying) {
-                                Surface(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onStopAlertTone),
-                                    color = Color.Black.copy(alpha = 0.35f),
-                                    shape = CircleShape
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-                                }
                             }
                             Surface(
                                 modifier = Modifier
@@ -1371,70 +1367,232 @@ private fun SpeedAndStreetAlertOverlay(
                         }
                     }
                 }
-                !currentStreetName.isNullOrBlank() -> {
+
+                if (gearboxTempAlertActive) {
                     Surface(
-                        color = glassColor.copy(alpha = 0.90f),
+                        color = Color(0xFFD97706).copy(alpha = 0.94f),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.testTag("street_entry_alert_banner")
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.testTag("gearbox_temp_warning_banner")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                Icons.Rounded.NotificationsActive,
-                                contentDescription = "تنبيه دخول شارع",
-                                tint = accentColor,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Rounded.Settings, contentDescription = "تحذير حرارة القير", tint = Color.White, modifier = Modifier.size(22.dp))
                             Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = "دخول: $currentStreetName",
+                                    text = "تحذير: ارتفاع حرارة القير (${gearboxTempC}°C)!",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = Color.White
                                 )
                                 Text(
-                                    text = if (isGpsLimitActive) {
-                                        "السرعة المحددة بالشارع (GPS): $speedLimitKmh كم/س"
-                                    } else {
-                                        "نطاق السرعة المضبوط: $speedLimitKmh كم/س"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = ChakraPetchFontFamily,
-                                        fontFeatureSettings = "tnum"
-                                    ),
-                                    color = accentColor
+                                    text = "تجاوزت الحد المضبوط (${gearboxTempWarningC}°C) • تنبيه 5 ثوانٍ",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.94f)
                                 )
                             }
-                            if (isAlertTonePlaying) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismissAlerts),
+                                color = Color.Black.copy(alpha = 0.35f),
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when {
+                    isOverSpeedLimit -> {
+                        val pulseTransition = rememberInfiniteTransition(label = "overspeed_pulse")
+                        val pulseAlpha by pulseTransition.animateFloat(
+                            initialValue = 0.52f,
+                            targetValue = 0.96f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(520),
+                                repeatMode = RepeatMode.Reverse
+                            ),
+                            label = "pulse_alpha"
+                        )
+                        Surface(
+                            color = StatusCritical.copy(alpha = pulseAlpha),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.testTag("overspeed_warning_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = "تحذير تجاوز السرعة",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "تنبيه: تجاوزت السرعة المحددة ($speedLimitKmh كم/س)!",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            if (!currentStreetName.isNullOrBlank()) {
+                                                append("الشارع: $currentStreetName • ")
+                                            }
+                                            append("سرعتك الحالية: $currentSpeedKmh كم/س")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = ChakraPetchFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (isAlertTonePlaying && !tirePressureAlertActive) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onStopAlertTone),
+                                        color = Color.Black.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onDismissAlerts),
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    maintenanceAlert != null -> {
+                        val bg = if (maintenanceAlert.isCritical) StatusCritical.copy(alpha = 0.92f) else glassColor.copy(alpha = 0.92f)
+                        Surface(
+                            color = bg,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.4.dp, if (maintenanceAlert.isCritical) Color.White else accentColor),
+                            shadowElevation = 8.dp,
+                            modifier = Modifier.testTag("maintenance_reminder_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Build,
+                                    contentDescription = "تذكير الصيانة",
+                                    tint = if (maintenanceAlert.isCritical) Color.White else accentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = maintenanceAlert.titleAr,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = maintenanceAlert.detailAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (maintenanceAlert.isCritical) Color.White.copy(alpha = 0.92f) else accentColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onDismissAlerts),
+                                    color = Color.Black.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    !currentStreetName.isNullOrBlank() && showStreetEntryAlert -> {
+                        Surface(
+                            color = glassColor.copy(alpha = 0.90f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.testTag("street_entry_alert_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.NotificationsActive,
+                                    contentDescription = "إشعار دخول شارع",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "دخول: $currentStreetName",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isGpsLimitActive) {
+                                            "السرعة المحددة بالشارع (GPS): $speedLimitKmh كم/س"
+                                        } else {
+                                            "نطاق السرعة المضبوط: $speedLimitKmh كم/س"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = ChakraPetchFontFamily,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = accentColor
+                                    )
+                                }
                                 Surface(
                                     modifier = Modifier
                                         .size(32.dp)
                                         .clip(CircleShape)
-                                        .clickable(onClick = onStopAlertTone),
+                                        .clickable(onClick = onDismissAlerts),
                                     color = Color.Black.copy(alpha = 0.25f),
                                     shape = CircleShape
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = accentColor, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextPrimary, modifier = Modifier.size(16.dp))
                                     }
-                                }
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onDismissAlerts),
-                                color = Color.Black.copy(alpha = 0.25f),
-                                shape = CircleShape
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextPrimary, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -1448,6 +1606,7 @@ private fun SpeedAndStreetAlertOverlay(
 @Composable
 private fun HomeSpeedometerWidget(
     speedKmh: Int,
+    rpm: Int,
     odometerKm: Double,
     speedLimitKmh: Int,
     isGpsLimitActive: Boolean,
@@ -1626,91 +1785,16 @@ private fun HomeSpeedometerWidget(
                 .testTag("switch_speedometer_button"),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val d = this.size.minDimension * 0.94f
-                val r = d / 2f
-                val c = Offset(this.size.width / 2f, this.size.height * 0.50f)
-                val tl = Offset(c.x - r, c.y - r)
-                val arcSize = Size(d, d)
-
-                if (style == SpeedometerStyle.DIGITAL_SPORT) {
-                    val segs = 22
-                    val activeSegs = ((animatedSpeed / 220f) * segs).toInt()
-                    for (i in 0 until segs) {
-                        if (i < activeSegs) {
-                            drawArc(
-                                brush = gaugeBrush,
-                                startAngle = 145f + i * (250f / segs) + 1.4f,
-                                sweepAngle = (250f / segs) - 2.8f,
-                                useCenter = false,
-                                topLeft = tl,
-                                size = arcSize,
-                                style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
-                            )
-                        } else {
-                            drawArc(
-                                color = Color.White.copy(alpha = 0.16f),
-                                startAngle = 145f + i * (250f / segs) + 1.4f,
-                                sweepAngle = (250f / segs) - 2.8f,
-                                useCenter = false,
-                                topLeft = tl,
-                                size = arcSize,
-                                style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
-                            )
-                        }
-                    }
-                } else if (style == SpeedometerStyle.MINIMAL_HUD) {
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.12f),
-                        startAngle = 0f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = arcSize,
-                        style = Stroke(width = 4.5.dp.toPx())
-                    )
-                    drawArc(
-                        brush = gaugeBrush,
-                        startAngle = -90f,
-                        sweepAngle = (animatedSpeed / 220f) * 360f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = arcSize,
-                        style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                } else {
-                    drawArc(
-                        color = Color.White.copy(alpha = 0.16f),
-                        startAngle = 145f,
-                        sweepAngle = 250f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = arcSize,
-                        style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        brush = gaugeBrush,
-                        startAngle = 145f,
-                        sweepAngle = (animatedSpeed / 220f) * 250f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = arcSize,
-                        style = Stroke(width = 8.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    for (i in 0..16) {
-                        val rad = (145f + (i / 16f) * 250f) * (PI / 180.0)
-                        val outer = r - 11.dp.toPx()
-                        val inner = outer - if (i % 2 == 0) 7.dp.toPx() else 4.dp.toPx()
-                        drawLine(
-                            color = if (i >= 13) StatusCritical.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.55f),
-                            start = Offset(c.x + (cos(rad) * inner).toFloat(), c.y + (sin(rad) * inner).toFloat()),
-                            end = Offset(c.x + (cos(rad) * outer).toFloat(), c.y + (sin(rad) * outer).toFloat()),
-                            strokeWidth = if (i % 2 == 0) 2.dp.toPx() else 1.2.dp.toPx(),
-                            cap = StrokeCap.Round
-                        )
-                    }
-                }
-            }
+            MultiStyleSpeedometerDialCanvas(
+                style = style,
+                animatedSpeed = animatedSpeed,
+                rpm = rpm.toFloat(),
+                gaugeBrush = gaugeBrush,
+                barColor = barColor,
+                accentColor = accentColor,
+                secondaryColor = secondaryAccentColor,
+                isOverLimit = isOverLimit
+            )
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1874,18 +1958,17 @@ private fun HomeSpeedometerWidget(
                             }
                         }
 
-                        Text("النمط:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("النمط (${SpeedometerStyle.entries.size} أشكال):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             SpeedometerStyle.entries.forEach { styleOpt ->
                                 val selected = styleOpt == style
-                                val shortLabel = when (styleOpt) {
-                                    SpeedometerStyle.CLASSIC_ANALOG -> "كلاسيكي"
-                                    SpeedometerStyle.DIGITAL_SPORT -> "رقمي"
-                                    SpeedometerStyle.MINIMAL_HUD -> "بسيط"
-                                }
                                 Surface(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .heightIn(min = 42.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable { onSelectSpeedometerStyle(styleOpt) }
@@ -1894,9 +1977,12 @@ private fun HomeSpeedometerWidget(
                                     shape = RoundedCornerShape(10.dp),
                                     border = BorderStroke(1.dp, if (selected) accentColor else CockpitOutline)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
                                         Text(
-                                            text = shortLabel,
+                                            text = styleOpt.shortLabelAr,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = if (selected) ObsidianBlack else TextPrimary
                                         )
@@ -2092,35 +2178,56 @@ private fun HomeBottomTelemetryStrip(
     val oilRemaining = state.maintenanceCards.firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
     val accent = LocalCockpitAccent.current
 
+    val engineColor = when {
+        state.telemetry.engineTempC >= settings.engineTempWarningC -> StatusCritical
+        state.telemetry.engineTempC >= settings.engineTempWarningC - 5 -> com.example.ui.theme.StatusCaution
+        else -> tabColors.vehicle
+    }
     val engineTile = if (settings.showTileEngineTemp) {
         QuickTileData(
             key = "tile_engine_temp",
             icon = Icons.Rounded.DeviceThermostat,
             title = "حرارة المحرك",
             value = "${state.telemetry.engineTempC}°C",
-            color = tabColors.vehicle,
+            color = engineColor,
             onClick = { onNavigate(CockpitDestination.VEHICLE) }
         )
     } else null
 
+    val gearboxColor = when {
+        state.telemetry.gearboxTempC >= settings.gearboxTempWarningC -> StatusCritical
+        state.telemetry.gearboxTempC >= settings.gearboxTempWarningC - 5 -> com.example.ui.theme.StatusCaution
+        else -> accent.secondary
+    }
     val gearboxTile = if (settings.showTileGearboxTemp) {
         QuickTileData(
             key = "tile_gearbox_temp",
             icon = Icons.Rounded.Settings,
             title = "حرارة القير",
             value = "${state.telemetry.gearboxTempC}°C",
-            color = accent.secondary,
+            color = gearboxColor,
             onClick = { onNavigate(CockpitDestination.VEHICLE) }
         )
     } else null
 
+    val minTirePsi = minOf(
+        state.telemetry.frontLeftTire.pressurePsi,
+        state.telemetry.frontRightTire.pressurePsi,
+        state.telemetry.rearLeftTire.pressurePsi,
+        state.telemetry.rearRightTire.pressurePsi
+    )
+    val tireColor = when {
+        minTirePsi <= settings.tirePressureAlertPsi -> StatusCritical
+        minTirePsi < 30 -> com.example.ui.theme.StatusCaution
+        else -> StatusOptimal
+    }
     val tireTile = if (settings.showTileTirePressure) {
         QuickTileData(
             key = "tile_tire_pressure",
             icon = Icons.Rounded.TireRepair,
             title = "الإطارات",
-            value = "${state.telemetry.frontLeftTire.pressurePsi} PSI",
-            color = StatusOptimal,
+            value = if (minTirePsi <= settings.tirePressureAlertPsi) "$minTirePsi PSI !" else "$minTirePsi PSI",
+            color = tireColor,
             onClick = { onNavigate(CockpitDestination.VEHICLE) }
         )
     } else null

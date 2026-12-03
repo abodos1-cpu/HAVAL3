@@ -50,6 +50,7 @@ data class TireInfo(
     val tempC: Int
 ) {
     val isLow: Boolean get() = pressurePsi < 30
+    val isCriticalLow: Boolean get() = pressurePsi <= 25
     val isHigh: Boolean get() = pressurePsi > 40
     val isWarning: Boolean get() = isLow || isHigh
 }
@@ -619,7 +620,7 @@ class VehicleTelemetryManager(
 
     fun toggleLowTirePressureDemo() {
         _state.update { current ->
-            val targetPsi = if (current.rearRightTire.pressurePsi < 30) 34 else 26
+            val targetPsi = if (current.rearRightTire.pressurePsi < 30) 34 else 24
             current.copy(
                 rearRightTire = current.rearRightTire.copy(
                     pressurePsi = targetPsi,

@@ -367,6 +367,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
                                             onStopAlertTone = viewModel::stopAlertTone,
                                             onDismissAlerts = viewModel::dismissActiveAlerts,
+                                            onDismissTireAlert = viewModel::dismissTirePressureAlert,
                                             onNavigate = {
                                                 isEditLayoutMode = false
                                                 currentDestination = it
@@ -524,6 +525,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onSpeedLimitChange = viewModel::setSpeedLimitKmh,
                                                     onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
                                                     onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
+                                                    onEngineTempWarningChange = viewModel::setEngineTempWarningC,
+                                                    onGearboxTempWarningChange = viewModel::setGearboxTempWarningC,
+                                                    onTirePressureAlertPsiChange = viewModel::setTirePressureAlertPsi,
+                                                    onToggleTireTest = viewModel::toggleLowTirePressureDemo,
                                                     obdSnapshot = state.obdSnapshot,
                                                     onToggleObdAutoConnect = viewModel::setObdAutoConnect,
                                                     onSelectObdAdapterType = viewModel::setObdAdapterType,

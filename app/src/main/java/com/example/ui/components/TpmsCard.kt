@@ -55,20 +55,35 @@ import com.example.ui.theme.TextSecondary
 fun TpmsCard(
     telemetry: VehicleTelemetryState,
     unit: TirePressureUnit,
+    alertLowPsi: Int = 25,
     onToggleTireTest: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
-    val anyWarning = telemetry.frontLeftTire.isWarning ||
-        telemetry.frontRightTire.isWarning ||
-        telemetry.rearLeftTire.isWarning ||
-        telemetry.rearRightTire.isWarning
+    val tires = listOf(
+        telemetry.frontLeftTire,
+        telemetry.frontRightTire,
+        telemetry.rearLeftTire,
+        telemetry.rearRightTire
+    )
+    val anyCritical = tires.any { it.pressurePsi <= alertLowPsi }
+    val anyWarning = tires.any { it.pressurePsi < 30 || it.isHigh }
+    val headerBorder = when {
+        anyCritical -> StatusCritical
+        anyWarning -> StatusCaution
+        else -> CockpitOutline
+    }
+    val headerTint = when {
+        anyCritical -> StatusCritical
+        anyWarning -> StatusCaution
+        else -> accent.primary
+    }
 
     Surface(
         modifier = modifier.testTag("tpms_card"),
         color = CockpitCard,
         shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, if (anyWarning) StatusCaution else CockpitOutline)
+        border = BorderStroke(1.dp, headerBorder)
     ) {
         Column(
             modifier = Modifier
@@ -88,19 +103,23 @@ fun TpmsCard(
                     Icon(
                         imageVector = Icons.Rounded.TireRepair,
                         contentDescription = "ضغط الإطارات",
-                        tint = if (anyWarning) StatusCaution else accent.primary,
+                        tint = headerTint,
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
                         Text(
-                            text = "ضغط الإطارات (TPMS)",
+                            text = "ضغط الإطارات (المسموح 30+ PSI)",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
                         Text(
-                            text = if (telemetry.hasLiveTpms) "قراءة OBD-II مباشرة" else "بدون قطعة OBD (افتراضي)",
+                            text = if (telemetry.hasLiveTpms) {
+                                "قراءة OBD-II مباشرة • تنبيه عند $alertLowPsi وأقل"
+                            } else {
+                                "افتراضي • تنبيه مستمر عند $alertLowPsi PSI فأقل"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (telemetry.hasLiveTpms) StatusOptimal else TextSecondary
+                            color = if (anyCritical) StatusCritical else if (telemetry.hasLiveTpms) StatusOptimal else TextSecondary
                         )
                     }
                 }
@@ -122,7 +141,7 @@ fun TpmsCard(
                         Text(
                             text = if (anyWarning) "إعادة الضبط" else "اختبار تنبيه",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (anyWarning) StatusCaution else accent.primary
+                            color = if (anyCritical) StatusCritical else if (anyWarning) StatusCaution else accent.primary
                         )
                     }
                 }
@@ -143,17 +162,17 @@ fun TpmsCard(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TireReadoutTile(tire = telemetry.frontRightTire, unit = unit)
-                    TireReadoutTile(tire = telemetry.rearRightTire, unit = unit)
+                    TireReadoutTile(tire = telemetry.frontRightTire, unit = unit, alertLowPsi = alertLowPsi)
+                    TireReadoutTile(tire = telemetry.rearRightTire, unit = unit, alertLowPsi = alertLowPsi)
                 }
 
                 // Overhead Black Haval H9 Silhouette Canvas
                 HavalTopDownChassis(
                     accentColor = accent.primary,
-                    flWarning = telemetry.frontLeftTire.isWarning,
-                    frWarning = telemetry.frontRightTire.isWarning,
-                    rlWarning = telemetry.rearLeftTire.isWarning,
-                    rrWarning = telemetry.rearRightTire.isWarning,
+                    flWarning = telemetry.frontLeftTire.pressurePsi < 30 || telemetry.frontLeftTire.isHigh,
+                    frWarning = telemetry.frontRightTire.pressurePsi < 30 || telemetry.frontRightTire.isHigh,
+                    rlWarning = telemetry.rearLeftTire.pressurePsi < 30 || telemetry.rearLeftTire.isHigh,
+                    rrWarning = telemetry.rearRightTire.pressurePsi < 30 || telemetry.rearRightTire.isHigh,
                     modifier = Modifier
                         .width(108.dp)
                         .fillMaxHeight()
@@ -167,8 +186,8 @@ fun TpmsCard(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TireReadoutTile(tire = telemetry.frontLeftTire, unit = unit)
-                    TireReadoutTile(tire = telemetry.rearLeftTire, unit = unit)
+                    TireReadoutTile(tire = telemetry.frontLeftTire, unit = unit, alertLowPsi = alertLowPsi)
+                    TireReadoutTile(tire = telemetry.rearLeftTire, unit = unit, alertLowPsi = alertLowPsi)
                 }
             }
 
@@ -203,11 +222,12 @@ fun TpmsCard(
 @Composable
 private fun TireReadoutTile(
     tire: TireInfo,
-    unit: TirePressureUnit
+    unit: TirePressureUnit,
+    alertLowPsi: Int
 ) {
     val statusColor = when {
-        tire.isLow -> StatusCritical
-        tire.isHigh -> StatusCaution
+        tire.pressurePsi <= alertLowPsi -> StatusCritical
+        tire.pressurePsi < 30 || tire.isHigh -> StatusCaution
         else -> StatusOptimal
     }
 
@@ -216,7 +236,7 @@ private fun TireReadoutTile(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(
             width = 1.dp,
-            color = if (tire.isWarning) statusColor else CockpitOutline
+            color = if (tire.pressurePsi < 30 || tire.isHigh) statusColor else CockpitOutline
         ),
         modifier = Modifier.fillMaxWidth()
     ) {

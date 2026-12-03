@@ -76,12 +76,15 @@ fun VehicleTelemetryScreen(
                         gearboxTempC = state.telemetry.gearboxTempC,
                         batteryVolts = state.telemetry.batteryVolts,
                         fuelPercent = state.telemetry.fuelPercent,
+                        engineCriticalTemp = state.settings.engineTempWarningC,
+                        gearboxCriticalTemp = state.settings.gearboxTempWarningC,
                         isObdLiveEngine = state.telemetry.hasLiveEngineTemp,
                         isObdLiveGearbox = state.telemetry.hasLiveGearboxTemp
                     )
                     TpmsCard(
                         telemetry = state.telemetry,
                         unit = state.settings.tirePressureUnit,
+                        alertLowPsi = state.settings.tirePressureAlertPsi,
                         onToggleTireTest = onToggleTireTest
                     )
                 }
@@ -121,12 +124,15 @@ fun VehicleTelemetryScreen(
                 gearboxTempC = state.telemetry.gearboxTempC,
                 batteryVolts = state.telemetry.batteryVolts,
                 fuelPercent = state.telemetry.fuelPercent,
+                engineCriticalTemp = state.settings.engineTempWarningC,
+                gearboxCriticalTemp = state.settings.gearboxTempWarningC,
                 isObdLiveEngine = state.telemetry.hasLiveEngineTemp,
                 isObdLiveGearbox = state.telemetry.hasLiveGearboxTemp
             )
             TpmsCard(
                 telemetry = state.telemetry,
                 unit = state.settings.tirePressureUnit,
+                alertLowPsi = state.settings.tirePressureAlertPsi,
                 onToggleTireTest = onToggleTireTest
             )
         }

@@ -137,6 +137,10 @@ data class CockpitUiState(
     val isDeviceAppsLoading: Boolean = true,
     val hasLocationPermission: Boolean = false,
     val overspeedAlertActive: Boolean = false,
+    val engineTempAlertActive: Boolean = false,
+    val gearboxTempAlertActive: Boolean = false,
+    val tirePressureAlertActive: Boolean = false,
+    val lowTireAlertSummaryAr: String = "",
     val activeMaintenanceAlert: MaintenanceReminderBanner? = null,
     val isAlertTonePlaying: Boolean = false,
     val liveTripElapsedSeconds: Long = 0L,
@@ -175,22 +179,38 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
 
     private val overspeedAlertActiveFlow = MutableStateFlow(false)
+    private val engineTempAlertActiveFlow = MutableStateFlow(false)
+    private val gearboxTempAlertActiveFlow = MutableStateFlow(false)
+    private val tirePressureAlertActiveFlow = MutableStateFlow(false)
+    private val lowTireAlertSummaryFlow = MutableStateFlow("")
     private val activeMaintenanceAlertFlow = MutableStateFlow<MaintenanceReminderBanner?>(null)
     private val isAlertTonePlayingFlow = MutableStateFlow(false)
     private val liveTripExtraSecondsFlow = MutableStateFlow(0L)
 
     private var toneGenerator: ToneGenerator? = null
     private var alertToneJob: Job? = null
+    private var continuousTireAlarmJob: Job? = null
     private var overspeedLingerJob: Job? = null
+    private var engineAlertJob: Job? = null
+    private var gearboxAlertJob: Job? = null
     private var maintenanceBannerJob: Job? = null
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
     private var wasOverSpeedLimit: Boolean = false
+    private var wasEngineOverheated: Boolean = false
+    private var lastEngineAlarmMillis: Long = 0L
+    private var wasGearboxOverheated: Boolean = false
+    private var lastGearboxAlarmMillis: Long = 0L
+    private var dismissedTireAlertKey: String? = null
     private val notifiedMaintenanceKeys = mutableSetOf<String>()
 
     private data class AlertUiBundle(
         val overspeedActive: Boolean,
+        val engineTempActive: Boolean,
+        val gearboxTempActive: Boolean,
+        val tirePressureActive: Boolean,
+        val lowTireSummary: String,
         val maintenanceBanner: MaintenanceReminderBanner?,
         val isTonePlaying: Boolean,
         val liveTripExtraSec: Long,
@@ -199,6 +219,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val obdDevices: List<ObdDeviceCandidate>
     )
 
+    private data class SafetyAlertFlags(
+        val overspeedActive: Boolean,
+        val engineTempActive: Boolean,
+        val gearboxTempActive: Boolean,
+        val tirePressureActive: Boolean,
+        val lowTireSummary: String
+    )
+
+    private val safetyAlertFlagsFlow = combine(
+        overspeedAlertActiveFlow,
+        engineTempAlertActiveFlow,
+        gearboxTempAlertActiveFlow,
+        tirePressureAlertActiveFlow,
+        lowTireAlertSummaryFlow
+    ) { over, eng, gbx, tireActive, tireSummary ->
+        SafetyAlertFlags(over, eng, gbx, tireActive, tireSummary)
+    }
+
     private val obdCombinedFlow = combine(
         obd2Manager.snapshot,
         obd2Manager.discoveredDevices,
@@ -206,14 +244,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     ) { snap, devs, trackerRunning -> Triple(snap, devs, trackerRunning) }
 
     private val alertsFlow = combine(
-        overspeedAlertActiveFlow,
+        safetyAlertFlagsFlow,
         activeMaintenanceAlertFlow,
         isAlertTonePlayingFlow,
         liveTripExtraSecondsFlow,
         obdCombinedFlow
-    ) { overspeed, maintenance, tonePlaying, tripExtraSec, obdTriple ->
+    ) { safety, maintenance, tonePlaying, tripExtraSec, obdTriple ->
         AlertUiBundle(
-            overspeedActive = overspeed,
+            overspeedActive = safety.overspeedActive,
+            engineTempActive = safety.engineTempActive,
+            gearboxTempActive = safety.gearboxTempActive,
+            tirePressureActive = safety.tirePressureActive,
+            lowTireSummary = safety.lowTireSummary,
             maintenanceBanner = maintenance,
             isTonePlaying = tonePlaying,
             liveTripExtraSec = tripExtraSec,
@@ -280,6 +322,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             isDeviceAppsLoading = appsLoading,
             hasLocationPermission = hasPerm,
             overspeedAlertActive = alertBundle.overspeedActive,
+            engineTempAlertActive = alertBundle.engineTempActive,
+            gearboxTempAlertActive = alertBundle.gearboxTempActive,
+            tirePressureAlertActive = alertBundle.tirePressureActive,
+            lowTireAlertSummaryAr = alertBundle.lowTireSummary,
             activeMaintenanceAlert = alertBundle.maintenanceBanner,
             isAlertTonePlaying = alertBundle.isTonePlaying,
             liveTripElapsedSeconds = settings.tripElapsedSeconds + alertBundle.liveTripExtraSec,
@@ -296,6 +342,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     init {
         startClockTicker()
         observeSpeedAndStreetAlerts()
+        observeVehicleSafetyAlerts()
         observeMaintenanceReminders()
         observeObd2Connection()
         observeBackgroundTripTracker()
@@ -396,6 +443,80 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun observeVehicleSafetyAlerts() {
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(prefsRepo.settingsFlow, telemetryManager.state) { settings, telemetry ->
+                settings to telemetry
+            }.collect { (settings, telemetry) ->
+                val now = System.currentTimeMillis()
+
+                // 1. Engine Coolant Temperature Warning (default >= 105°C, 5-second visual + audio alert)
+                val isEngineHot = telemetry.engineTempC >= settings.engineTempWarningC
+                if (isEngineHot) {
+                    if (!wasEngineOverheated || now - lastEngineAlarmMillis >= 25_000L) {
+                        lastEngineAlarmMillis = now
+                        engineTempAlertActiveFlow.value = true
+                        engineAlertJob?.cancel()
+                        engineAlertJob = viewModelScope.launch {
+                            delay(5_000L)
+                            engineTempAlertActiveFlow.value = false
+                        }
+                        playLoudFiveSecondAlert()
+                    }
+                } else {
+                    engineAlertJob?.cancel()
+                    engineTempAlertActiveFlow.value = false
+                }
+                wasEngineOverheated = isEngineHot
+
+                // 2. Gearbox Fluid Temperature Warning (default >= 105°C, 5-second visual + audio alert)
+                val isGearboxHot = telemetry.gearboxTempC >= settings.gearboxTempWarningC
+                if (isGearboxHot) {
+                    if (!wasGearboxOverheated || now - lastGearboxAlarmMillis >= 25_000L) {
+                        lastGearboxAlarmMillis = now
+                        gearboxTempAlertActiveFlow.value = true
+                        gearboxAlertJob?.cancel()
+                        gearboxAlertJob = viewModelScope.launch {
+                            delay(5_000L)
+                            gearboxTempAlertActiveFlow.value = false
+                        }
+                        playLoudFiveSecondAlert()
+                    }
+                } else {
+                    gearboxAlertJob?.cancel()
+                    gearboxTempAlertActiveFlow.value = false
+                }
+                wasGearboxOverheated = isGearboxHot
+
+                // 3. Tire Pressure Warning (<= 25 PSI critical, allowed 30+ PSI; continuous alarm until manual close)
+                val tires = listOf(
+                    telemetry.frontLeftTire,
+                    telemetry.frontRightTire,
+                    telemetry.rearLeftTire,
+                    telemetry.rearRightTire
+                )
+                val lowTires = tires.filter { it.pressurePsi <= settings.tirePressureAlertPsi }
+                if (lowTires.isNotEmpty()) {
+                    val key = lowTires.map { it.id }.sorted().joinToString(",")
+                    lowTireAlertSummaryFlow.value = lowTires.joinToString(" • ") {
+                        "${it.labelAr} (${it.pressurePsi} PSI)"
+                    }
+                    if (key != dismissedTireAlertKey) {
+                        tirePressureAlertActiveFlow.value = true
+                        startContinuousTireAlarm()
+                    }
+                } else {
+                    if (tires.all { it.pressurePsi >= 30 }) {
+                        dismissedTireAlertKey = null
+                    }
+                    stopContinuousTireAlarm()
+                    tirePressureAlertActiveFlow.value = false
+                    lowTireAlertSummaryFlow.value = ""
+                }
+            }
+        }
+    }
+
     private fun observeMaintenanceReminders() {
         viewModelScope.launch(Dispatchers.Default) {
             combine(prefsRepo.settingsFlow, maintenanceRepo.maintenanceItems) { settings, items ->
@@ -455,8 +576,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** Plays a crisp alarm tone on STREAM_ALARM for 5 seconds on overspeed. */
+    /** Plays a crisp alarm tone on STREAM_ALARM for 5 seconds on overspeed or thermal alerts. */
     fun playLoudFiveSecondAlert() {
+        if (continuousTireAlarmJob?.isActive == true) return
         alertToneJob?.cancel()
         alertToneJob = viewModelScope.launch(Dispatchers.Default) {
             isAlertTonePlayingFlow.value = true
@@ -475,13 +597,54 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
             } catch (_: Exception) {
             } finally {
+                if (continuousTireAlarmJob?.isActive != true) {
+                    isAlertTonePlayingFlow.value = false
+                }
+            }
+        }
+    }
+
+    /** Plays a persistent alarm loop on STREAM_ALARM for low tire pressure until manually dismissed. */
+    private fun startContinuousTireAlarm() {
+        if (continuousTireAlarmJob?.isActive == true) return
+        alertToneJob?.cancel()
+        continuousTireAlarmJob = viewModelScope.launch(Dispatchers.Default) {
+            isAlertTonePlayingFlow.value = true
+            try {
+                val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also {
+                    toneGenerator = it
+                }
+                while (isActive && tirePressureAlertActiveFlow.value) {
+                    tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 520)
+                    delay(700L)
+                }
+                try {
+                    tg.stopTone()
+                } catch (_: Exception) {
+                }
+            } catch (_: Exception) {
+            } finally {
                 isAlertTonePlayingFlow.value = false
+            }
+        }
+    }
+
+    private fun stopContinuousTireAlarm() {
+        continuousTireAlarmJob?.cancel()
+        continuousTireAlarmJob = null
+        if (alertToneJob?.isActive != true) {
+            isAlertTonePlayingFlow.value = false
+            try {
+                toneGenerator?.stopTone()
+            } catch (_: Exception) {
             }
         }
     }
 
     fun stopAlertTone() {
         alertToneJob?.cancel()
+        continuousTireAlarmJob?.cancel()
+        continuousTireAlarmJob = null
         isAlertTonePlayingFlow.value = false
         try {
             toneGenerator?.stopTone()
@@ -489,10 +652,36 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun dismissTirePressureAlert() {
+        val telemetry = telemetryManager.state.value
+        val threshold = uiState.value.settings.tirePressureAlertPsi
+        val lowIds = listOf(
+            telemetry.frontLeftTire,
+            telemetry.frontRightTire,
+            telemetry.rearLeftTire,
+            telemetry.rearRightTire
+        ).filter { it.pressurePsi <= threshold }
+            .map { it.id }
+            .sorted()
+            .joinToString(",")
+        if (lowIds.isNotEmpty()) {
+            dismissedTireAlertKey = lowIds
+        }
+        stopContinuousTireAlarm()
+        tirePressureAlertActiveFlow.value = false
+    }
+
     fun dismissActiveAlerts() {
         stopAlertTone()
         overspeedLingerJob?.cancel()
         overspeedAlertActiveFlow.value = false
+        engineAlertJob?.cancel()
+        engineTempAlertActiveFlow.value = false
+        gearboxAlertJob?.cancel()
+        gearboxTempAlertActiveFlow.value = false
+        if (tirePressureAlertActiveFlow.value) {
+            dismissTirePressureAlert()
+        }
         maintenanceBannerJob?.cancel()
         activeMaintenanceAlertFlow.value = null
         telemetryManager.dismissStreetEntryAlert()
@@ -795,8 +984,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun setSpeedAlertSoundEnabled(enabled: Boolean) {
         viewModelScope.launch {
             prefsRepo.setSpeedAlertSoundEnabled(enabled)
-            if (!enabled) stopAlertTone()
+            if (!enabled && !tirePressureAlertActiveFlow.value) stopAlertTone()
         }
+    }
+
+    fun setEngineTempWarningC(tempC: Int) {
+        viewModelScope.launch { prefsRepo.setEngineTempWarningC(tempC) }
+    }
+
+    fun setGearboxTempWarningC(tempC: Int) {
+        viewModelScope.launch { prefsRepo.setGearboxTempWarningC(tempC) }
+    }
+
+    fun setTirePressureAlertPsi(psi: Int) {
+        viewModelScope.launch { prefsRepo.setTirePressureAlertPsi(psi) }
     }
 
     fun cycleStreetSpeedLimit() {
@@ -929,7 +1130,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         super.onCleared()
         alertToneJob?.cancel()
+        continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()
+        engineAlertJob?.cancel()
+        gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
         obd2Manager.release()
         audioEngine.release()

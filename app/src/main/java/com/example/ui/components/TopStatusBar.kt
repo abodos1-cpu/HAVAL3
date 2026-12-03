@@ -875,10 +875,9 @@ private fun LiveConnectivityStatusCluster(
                 icon = Icons.Rounded.DirectionsCar,
                 label = "OBD",
                 isConnected = isObdConnected,
-                neutralWhenDisconnected = true,
                 surfaceColor = surfaceColor,
                 scale = scale,
-                contentDescription = if (isObdConnected) "OBD متصل بكمبيوتر السيارة" else "إعدادات وصلة OBD",
+                contentDescription = if (isObdConnected) "OBD متصل بكمبيوتر السيارة" else "OBD مفصول — اضغط للإعداد",
                 testTag = "status_obd_chip",
                 onClick = onOpenObdPicker
             )

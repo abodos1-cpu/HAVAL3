@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness4
@@ -34,12 +35,16 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.TextFormat
+import androidx.compose.material.icons.rounded.Thermostat
+import androidx.compose.material.icons.rounded.TireRepair
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -101,6 +106,8 @@ import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ReadyThemePreset
 import com.example.ui.theme.ReadyThemePresets
+import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TabColorSwatches
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.fontFamilyForPreset
@@ -154,6 +161,10 @@ fun CustomizationScreen(
     onSpeedLimitChange: (Int) -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit,
     onToggleSpeedAlertSound: (Boolean) -> Unit,
+    onEngineTempWarningChange: (Int) -> Unit = {},
+    onGearboxTempWarningChange: (Int) -> Unit = {},
+    onTirePressureAlertPsiChange: (Int) -> Unit = {},
+    onToggleTireTest: () -> Unit = {},
     obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
     onToggleObdAutoConnect: (Boolean) -> Unit = {},
     onSelectObdAdapterType: (ObdAdapterType) -> Unit = {},
@@ -516,7 +527,7 @@ fun CustomizationScreen(
             ) {
                 SectionHeaderWithSave(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "ثيمات 4K الجاهزة بألوان متناسقة",
+                    title = "ثيمات 4K الجاهزة (${ReadyThemePresets.presets.size} ثيماً متناسقاً)",
                     saveTag = "save_themes_button",
                     toastText = "تم حفظ الثيم ✓"
                 )
@@ -1108,7 +1119,7 @@ fun CustomizationScreen(
                     }
                 }
 
-                Text("نمط العداد:", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                Text("نمط العداد (${SpeedometerStyle.entries.size} أشكال احترافية):", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 SpeedometerStyle.entries.forEach { style ->
                     val active = style == settings.speedometerStyle
                     Surface(
@@ -1401,6 +1412,233 @@ fun CustomizationScreen(
                     }
                 }
             }
+        }
+
+        // 5.5 Engine / Gearbox Temp & Tire Pressure Safety Alerts
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("safety_alerts_thresholds_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Warning,
+                    title = "تنبيهات حرارة المكينة والقير وضغط الإطارات",
+                    saveTag = "save_safety_thresholds_button",
+                    toastText = "تم حفظ حدود التنبيه والأمان ✓"
+                )
+
+                Text(
+                    text = "تنبهات الحرارة والسرعة لمدة 5 ثوانٍ، بينما تنبيه ضغط الإطارات يستمر بالصوت والشاشة حتى الإغلاق اليدوي.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColors.secondary
+                )
+
+                // Engine Temp Threshold Control
+                AlertThresholdStepperControl(
+                    icon = Icons.Rounded.Thermostat,
+                    title = "تحذير حرارة المكينة",
+                    subtitle = "تنبيه 5 ثوانٍ عند وصول الحرارة إلى ${settings.engineTempWarningC}°C",
+                    valueText = "${settings.engineTempWarningC}°C",
+                    value = settings.engineTempWarningC.toFloat(),
+                    valueRange = 85f..125f,
+                    accentColor = if (settings.engineTempWarningC <= 105) accent.primary else StatusCritical,
+                    sliderTag = "settings_engine_temp_warn_slider",
+                    minusTag = "settings_engine_temp_warn_minus",
+                    plusTag = "settings_engine_temp_warn_plus",
+                    onDecrement = { onEngineTempWarningChange((settings.engineTempWarningC - 1).coerceIn(85, 125)) },
+                    onIncrement = { onEngineTempWarningChange((settings.engineTempWarningC + 1).coerceIn(85, 125)) },
+                    onValueChange = { onEngineTempWarningChange(it.roundToInt().coerceIn(85, 125)) }
+                )
+
+                // Gearbox Temp Threshold Control
+                AlertThresholdStepperControl(
+                    icon = Icons.Rounded.Thermostat,
+                    title = "تحذير حرارة القير",
+                    subtitle = "تنبيه 5 ثوانٍ عند وصول حرارة القير إلى ${settings.gearboxTempWarningC}°C",
+                    valueText = "${settings.gearboxTempWarningC}°C",
+                    value = settings.gearboxTempWarningC.toFloat(),
+                    valueRange = 85f..125f,
+                    accentColor = if (settings.gearboxTempWarningC <= 105) accent.primary else StatusCritical,
+                    sliderTag = "settings_gearbox_temp_warn_slider",
+                    minusTag = "settings_gearbox_temp_warn_minus",
+                    plusTag = "settings_gearbox_temp_warn_plus",
+                    onDecrement = { onGearboxTempWarningChange((settings.gearboxTempWarningC - 1).coerceIn(85, 125)) },
+                    onIncrement = { onGearboxTempWarningChange((settings.gearboxTempWarningC + 1).coerceIn(85, 125)) },
+                    onValueChange = { onGearboxTempWarningChange(it.roundToInt().coerceIn(85, 125)) }
+                )
+
+                // Tire Pressure Alert Threshold Control
+                AlertThresholdStepperControl(
+                    icon = Icons.Rounded.TireRepair,
+                    title = "تحذير انخفاض ضغط الإطارات",
+                    subtitle = "المسموح 30+ PSI • ينبه عند ${settings.tirePressureAlertPsi} PSI فأقل (يستمر حتى الإغلاق اليدوي)",
+                    valueText = "${settings.tirePressureAlertPsi} PSI",
+                    value = settings.tirePressureAlertPsi.toFloat(),
+                    valueRange = 20f..29f,
+                    accentColor = StatusCritical,
+                    sliderTag = "settings_tire_alert_psi_slider",
+                    minusTag = "settings_tire_alert_psi_minus",
+                    plusTag = "settings_tire_alert_psi_plus",
+                    onDecrement = { onTirePressureAlertPsiChange((settings.tirePressureAlertPsi - 1).coerceIn(20, 29)) },
+                    onIncrement = { onTirePressureAlertPsiChange((settings.tirePressureAlertPsi + 1).coerceIn(20, 29)) },
+                    onValueChange = { onTirePressureAlertPsiChange(it.roundToInt().coerceIn(20, 29)) }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onEngineTempWarningChange(105)
+                                onGearboxTempWarningChange(105)
+                                onTirePressureAlertPsiChange(25)
+                                Toast.makeText(context, "تم ضبط القيم الموصى بها (105°C / 25 PSI) ✓", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("settings_reset_safety_thresholds_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusOptimal.copy(alpha = 0.55f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "الافتراضي (105°C / 25 PSI)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = StatusOptimal
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onToggleTireTest)
+                            .testTag("settings_test_tire_alert_button"),
+                        color = StatusCritical.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.65f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                            Text(
+                                text = "اختبار تنبيه الإطارات",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = StatusCritical
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AlertThresholdStepperControl(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    accentColor: Color,
+    sliderTag: String,
+    minusTag: String,
+    plusTag: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    onValueChange: (Float) -> Unit
+) {
+    val textColors = LocalCockpitTextColors.current
+    Surface(
+        color = CockpitCardElevated,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+                    Column {
+                        Text(title, style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onDecrement)
+                            .testTag(minusTag),
+                        color = CockpitCard,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CockpitOutline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "إنقاص $title", tint = textColors.primary)
+                        }
+                    }
+                    Text(
+                        text = valueText,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = accentColor
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onIncrement)
+                            .testTag(plusTag),
+                        color = CockpitCard,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, CockpitOutline)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "زيادة $title", tint = textColors.primary)
+                        }
+                    }
+                }
+            }
+
+            Slider(
+                value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+                onValueChange = onValueChange,
+                valueRange = valueRange,
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag(sliderTag)
+            )
         }
     }
 }

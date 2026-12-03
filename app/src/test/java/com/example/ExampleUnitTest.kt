@@ -3,13 +3,16 @@ package com.example
 import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.preferences.CockpitFontFamilyPreset
+import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
+import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.clampMiniMapHeightFraction
 import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.TireInfo
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.detectObdAdapterProfile
 import com.example.data.telemetry.formatCoordinatesCompact
@@ -35,6 +38,8 @@ import com.example.ui.formatArabicWeekday
 import com.example.ui.formatArabicWeekdayAndDate
 import com.example.ui.formatNumericDate
 import com.example.ui.theme.CockpitAccentTheme
+import com.example.ui.theme.CockpitBackgroundScene
+import com.example.ui.theme.ReadyThemePresets
 import com.example.ui.theme.resolveCockpitTextColors
 import java.util.Calendar
 import org.junit.Assert.assertEquals
@@ -181,6 +186,7 @@ class ExampleUnitTest {
 
     @Test
     fun appUpdateVersionParsingAndUrlValidationWorks() {
+        assertEquals(8, AppUpdateChecker.extractBuildCodeFromTag("v2.6-b8"))
         assertEquals(7, AppUpdateChecker.extractBuildCodeFromTag("v2.5-b7"))
         assertEquals(6, AppUpdateChecker.extractBuildCodeFromTag("v2.4-b6"))
         assertEquals(5, AppUpdateChecker.extractBuildCodeFromTag("v2.3-b5"))
@@ -188,9 +194,11 @@ class ExampleUnitTest {
         assertEquals(3, AppUpdateChecker.extractBuildCodeFromTag("v2.1-c3"))
         assertNull(AppUpdateChecker.extractBuildCodeFromTag("v2.1"))
 
+        assertEquals("2.6", AppUpdateChecker.extractVersionNameFromTag("v2.6-b8"))
         assertEquals("2.5", AppUpdateChecker.extractVersionNameFromTag("v2.5-b7"))
         assertEquals("2.4", AppUpdateChecker.extractVersionNameFromTag("v2.4-b6"))
         assertEquals("2.3", AppUpdateChecker.extractVersionNameFromTag("v2.3-b5"))
+        assertTrue(AppUpdateChecker.compareVersionNames("2.6", "2.5") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.5", "2.4") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.4", "2.3") > 0)
         assertTrue(AppUpdateChecker.compareVersionNames("2.3", "2.2") > 0)
@@ -252,5 +260,25 @@ class ExampleUnitTest {
         assertTrue(html.contains("window.setMapStyleMode"))
         assertTrue(html.contains("window.recenterVehicle"))
         assertTrue(html.contains("window.retryMapTiles"))
+    }
+
+    @Test
+    fun themesSpeedometerStylesAndSafetyThresholdsAreConfigured() {
+        assertTrue(SpeedometerStyle.entries.size >= 13)
+        assertTrue(ReadyThemePresets.presets.size >= 16)
+        assertTrue(CockpitBackgroundScene.entries.size >= 16)
+        assertTrue(CockpitAccentTheme.entries.size >= 18)
+
+        val defaults = CockpitSettings()
+        assertEquals(105, defaults.engineTempWarningC)
+        assertEquals(105, defaults.gearboxTempWarningC)
+        assertEquals(25, defaults.tirePressureAlertPsi)
+
+        val criticalTire = TireInfo(id = "RR", labelAr = "خلفي يمين", pressurePsi = 25, tempC = 32)
+        val safeTire = TireInfo(id = "FL", labelAr = "أمامي يسار", pressurePsi = 30, tempC = 32)
+        assertTrue(criticalTire.isLow)
+        assertTrue(criticalTire.isCriticalLow)
+        assertTrue(!safeTire.isLow)
+        assertTrue(!safeTire.isCriticalLow)
     }
 }

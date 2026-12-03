@@ -59,6 +59,8 @@ fun ThermalGaugesCard(
     gearboxTempC: Int,
     batteryVolts: Float,
     fuelPercent: Int,
+    engineCriticalTemp: Int = 105,
+    gearboxCriticalTemp: Int = 105,
     isObdLiveEngine: Boolean = false,
     isObdLiveGearbox: Boolean = false,
     modifier: Modifier = Modifier
@@ -122,12 +124,12 @@ fun ThermalGaugesCard(
             ) {
                 CircularThermalGauge(
                     titleAr = "حرارة المحرك",
-                    subtitleAr = "المعدل: 85-98°C",
+                    subtitleAr = "حد التنبيه: ${engineCriticalTemp}°C",
                     tempC = engineTempC,
                     minTemp = 40,
-                    maxTemp = 130,
-                    warnTemp = 102,
-                    criticalTemp = 112,
+                    maxTemp = 135,
+                    warnTemp = (engineCriticalTemp - 6).coerceAtLeast(75),
+                    criticalTemp = engineCriticalTemp,
                     accentColor = accent.primary,
                     modifier = Modifier
                         .weight(1f)
@@ -136,12 +138,12 @@ fun ThermalGaugesCard(
 
                 CircularThermalGauge(
                     titleAr = "حرارة القير",
-                    subtitleAr = "المعدل: 70-92°C",
+                    subtitleAr = "حد التنبيه: ${gearboxCriticalTemp}°C",
                     tempC = gearboxTempC,
                     minTemp = 40,
-                    maxTemp = 130,
-                    warnTemp = 98,
-                    criticalTemp = 108,
+                    maxTemp = 135,
+                    warnTemp = (gearboxCriticalTemp - 6).coerceAtLeast(75),
+                    criticalTemp = gearboxCriticalTemp,
                     accentColor = accent.secondary,
                     modifier = Modifier
                         .weight(1f)
