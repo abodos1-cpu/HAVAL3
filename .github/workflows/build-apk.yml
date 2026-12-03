@@ -42,17 +42,12 @@ jobs:
           fi
 
           { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" "cmdline-tools;latest" >/dev/null 2>&1 || true
-          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          fi
-          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
           { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-36" \
             "platforms;android-36.1" \
             "build-tools;36.0.0"
+          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
 
       - name: Prepare debug keystore
         run: |
@@ -61,12 +56,13 @@ jobs:
             exit 1
           fi
           tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA256"
+          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA256" || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.3.1'
+          cache-provider: 'basic'
 
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --no-configuration-cache --stacktrace
