@@ -1,9 +1,16 @@
 package com.example.ui.components
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -18,6 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,10 +50,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,13 +74,18 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.preferences.clampMiniMapHeightFraction
+import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.formatCoordinatesCompact
@@ -606,221 +625,523 @@ private fun NightAutomotiveMapCanvas(
     }
 }
 
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun EmbeddedGoogleMapWebView(
+    url: String,
+    reloadToken: Int,
+    onLoadError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val webView = remember(context) {
+        WebView(context).apply {
+            setBackgroundColor(android.graphics.Color.parseColor("#0A0F18"))
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                setGeolocationEnabled(true)
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                builtInZoomControls = false
+                displayZoomControls = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        onLoadError()
+                    }
+                }
+            }
+        }
+    }
+
+    DisposableEffect(webView) {
+        onDispose {
+            try {
+                webView.stopLoading()
+                webView.destroy()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    AndroidView(
+        factory = { webView },
+        update = { view ->
+            val currentTag = view.tag as? Pair<*, *>
+            val desired = url to reloadToken
+            if (currentTag != desired) {
+                view.tag = desired
+                view.loadUrl(url)
+            }
+        },
+        modifier = modifier
+    )
+}
+
 @Composable
 fun FloatingMiniMapOverlay(
     telemetry: VehicleTelemetryState,
     hasLocationPermission: Boolean,
+    isInternetConnected: Boolean,
     surfaceColor: Color,
+    maxStageWidthDp: Dp,
+    maxStageHeightDp: Dp,
+    widthFraction: Float,
+    heightFraction: Float,
+    autoLaunchGoogleMaps: Boolean,
+    onResizeFractions: (Float, Float) -> Unit,
+    onToggleAutoLaunchGoogleMaps: (Boolean) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onExpandFullMap: () -> Unit,
-    onOpenGoogleMaps: () -> Unit,
+    onOpenGoogleMaps: (queryOverride: String?, adjacentSplit: Boolean) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
-    var zoom by remember { mutableFloatStateOf(1.15f) }
-    var panOffset by remember { mutableStateOf(Offset.Zero) }
+    val density = LocalDensity.current
+    var liveWidthFraction by remember(widthFraction) {
+        mutableFloatStateOf(clampMiniMapWidthFraction(widthFraction))
+    }
+    var liveHeightFraction by remember(heightFraction) {
+        mutableFloatStateOf(clampMiniMapHeightFraction(heightFraction))
+    }
+    var mapZoomLevel by remember { mutableIntStateOf(16) }
+    var webReloadToken by remember { mutableIntStateOf(0) }
+    var webMapFailed by remember { mutableStateOf(false) }
+    var offlinePanOffset by remember { mutableStateOf(Offset.Zero) }
+    var offlineZoom by remember { mutableFloatStateOf(1.15f) }
+
+    val activeLat = telemetry.latitude ?: 24.7136
+    val activeLon = telemetry.longitude ?: 46.6753
+    val embeddedMapUrl = remember(activeLat, activeLon, mapZoomLevel, webReloadToken) {
+        "https://maps.google.com/maps?q=$activeLat,$activeLon&ll=$activeLat,$activeLon&z=$mapZoomLevel&hl=ar&output=embed"
+    }
+
+    val panelWidthDp = (maxStageWidthDp * clampMiniMapWidthFraction(liveWidthFraction))
+        .coerceIn(270.dp, (maxStageWidthDp - 16.dp).coerceAtLeast(270.dp))
+    val panelHeightDp = (maxStageHeightDp * clampMiniMapHeightFraction(liveHeightFraction))
+        .coerceIn(250.dp, (maxStageHeightDp - 16.dp).coerceAtLeast(250.dp))
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
-                .widthIn(min = 280.dp, max = 420.dp)
+                .size(width = panelWidthDp, height = panelHeightDp)
                 .testTag("floating_mini_map_overlay"),
-            color = surfaceColor.copy(alpha = (surfaceColor.alpha + 0.45f).coerceAtMost(0.92f)),
+            color = surfaceColor.copy(alpha = (surfaceColor.alpha + 0.56f).coerceAtMost(0.94f)),
             shape = RoundedCornerShape(22.dp),
-            border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.65f)),
-            shadowElevation = 12.dp
+            border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.72f)),
+            shadowElevation = 16.dp
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    // Concise Top Bar: Title/Street + Size Presets + Actions
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Navigation,
-                            contentDescription = "الخريطة المصغرة",
-                            tint = accent.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "الخريطة المصغرة",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Map,
+                                contentDescription = "خرائط قوقل",
+                                tint = accent.primary,
+                                modifier = Modifier.size(18.dp)
                             )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = telemetry.currentStreetName?.takeIf { it.isNotBlank() }
+                                        ?: "خرائط قوقل السريعة",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${telemetry.speedKmh} كم/س • ${compassDirectionAr(telemetry.compassBearingDeg)} • ${formatCoordinatesCompact(telemetry.latitude, telemetry.longitude)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontSize = 9.5.sp
+                                    ),
+                                    color = accent.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onExpandFullMap)
+                                    .testTag("mini_map_expand_button"),
+                                color = CockpitCardElevated.copy(alpha = 0.80f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInFull,
+                                        contentDescription = "فتح شاشة الملاحة",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onDismiss)
+                                    .testTag("mini_map_close_button"),
+                                color = CockpitCardElevated.copy(alpha = 0.80f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "إغلاق الخريطة",
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Instant Resizable Size Presets + Auto-Launch Google Maps Switch
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf(
+                            Triple("مصغرة", 0.36f, 0.56f),
+                            Triple("نصف شاشة", 0.50f, 0.78f),
+                            Triple("عريضة", 0.72f, 0.84f),
+                            Triple("كاملة", 0.94f, 0.90f)
+                        ).forEach { (label, wFrac, hFrac) ->
+                            val selected = kotlin.math.abs(liveWidthFraction - wFrac) < 0.06f
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        liveWidthFraction = wFrac
+                                        liveHeightFraction = hFrac
+                                        onResizeFractions(wFrac, hFrac)
+                                    }
+                                    .testTag("mini_map_size_${(wFrac * 100).toInt()}"),
+                                color = if (selected) accent.primary else CockpitCardElevated.copy(alpha = 0.75f),
+                                shape = RoundedCornerShape(9.dp),
+                                border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        ),
+                                        color = if (selected) ObsidianBlack else TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(4.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(CockpitCardElevated.copy(alpha = 0.65f))
+                                .clickable { onToggleAutoLaunchGoogleMaps(!autoLaunchGoogleMaps) }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
                             Text(
-                                text = "${formatCoordinatesCompact(telemetry.latitude, telemetry.longitude)} • ${compassDirectionAr(telemetry.compassBearingDeg)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = accent.primary
+                                text = "فتح قوقل ماب تلقائي",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                color = if (autoLaunchGoogleMaps) accent.primary else TextSecondary,
+                                maxLines = 1
+                            )
+                            Switch(
+                                checked = autoLaunchGoogleMaps,
+                                onCheckedChange = onToggleAutoLaunchGoogleMaps,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = accent.primary
+                                ),
+                                modifier = Modifier.size(width = 36.dp, height = 22.dp)
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Main Embedded Google Maps Area (with clean offline fallback)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(ObsidianBlack)
+                    ) {
+                        if (isInternetConnected && !webMapFailed) {
+                            EmbeddedGoogleMapWebView(
+                                url = embeddedMapUrl,
+                                reloadToken = webReloadToken,
+                                onLoadError = { webMapFailed = true },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            offlinePanOffset += dragAmount
+                                        }
+                                    }
+                            ) {
+                                NightAutomotiveMapCanvas(
+                                    bearingDeg = telemetry.compassBearingDeg,
+                                    accentColor = accent.primary,
+                                    zoomScale = offlineZoom,
+                                    panOffset = offlinePanOffset,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        // GPS Pill Overlay
                         Surface(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onExpandFullMap)
-                                .testTag("mini_map_expand_button"),
-                            color = CockpitCardElevated.copy(alpha = 0.75f),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, CockpitOutline)
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clickable {
+                                    if (!hasLocationPermission) {
+                                        onRequestLocationPermission()
+                                    } else {
+                                        webMapFailed = false
+                                        webReloadToken++
+                                    }
+                                },
+                            color = ObsidianBlack.copy(alpha = 0.82f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (telemetry.hasGpsLock) StatusOptimal else CockpitOutline)
+                        ) {
+                            Text(
+                                text = if (telemetry.hasGpsLock) {
+                                    "GPS دقيق • ${telemetry.speedKmh} كم/س"
+                                } else if (!hasLocationPermission) {
+                                    "اضغط لتفعيل GPS"
+                                } else {
+                                    "جاري تحديد الموقع..."
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontSize = 10.sp
+                                ),
+                                color = if (telemetry.hasGpsLock) StatusOptimal else accent.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+
+                        // Concise Zoom + Recenter Floating Controls
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        mapZoomLevel = (mapZoomLevel + 1).coerceAtMost(20)
+                                        offlineZoom = (offlineZoom + 0.25f).coerceAtMost(2.6f)
+                                    },
+                                color = ObsidianBlack.copy(alpha = 0.85f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        mapZoomLevel = (mapZoomLevel - 1).coerceAtLeast(10)
+                                        offlineZoom = (offlineZoom - 0.25f).coerceAtLeast(0.6f)
+                                    },
+                                color = ObsidianBlack.copy(alpha = 0.85f),
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        offlinePanOffset = Offset.Zero
+                                        offlineZoom = 1.15f
+                                        mapZoomLevel = 16
+                                        webMapFailed = false
+                                        webReloadToken++
+                                    },
+                                color = accent.primary,
+                                shape = CircleShape
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.MyLocation, contentDescription = "توسيط موقعي", tint = ObsidianBlack, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    // Quick 1-Tap Google Maps Destinations + Direct Google Maps Launch + Resize Handle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenGoogleMaps(null, true) }
+                                    .testTag("mini_map_open_google_maps"),
+                                color = accent.primary,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInNew,
+                                        contentDescription = "فتح في قوقل ماب",
+                                        tint = ObsidianBlack,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "فتح قوقل ماب",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = ObsidianBlack,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
+                            listOf(
+                                "أقرب محطة وقود" to Icons.Rounded.LocalGasStation,
+                                "المنزل" to Icons.Rounded.Home,
+                                "صيانة هافال" to Icons.Rounded.Navigation
+                            ).forEach { (query, icon) ->
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onOpenGoogleMaps(query, true) },
+                                    color = CockpitCardElevated.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, CockpitOutline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(icon, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
+                                        Text(
+                                            text = query,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Drag-to-resize grip corner (anchored at visual bottom-right of Top-Left panel)
+                        Surface(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .pointerInput(maxStageWidthDp, maxStageHeightDp) {
+                                    detectDragGestures(
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val maxWpx = with(density) { maxStageWidthDp.toPx() }.coerceAtLeast(1f)
+                                            val maxHpx = with(density) { maxStageHeightDp.toPx() }.coerceAtLeast(1f)
+                                            liveWidthFraction = clampMiniMapWidthFraction(
+                                                liveWidthFraction + (dragAmount.x / maxWpx)
+                                            )
+                                            liveHeightFraction = clampMiniMapHeightFraction(
+                                                liveHeightFraction + (dragAmount.y / maxHpx)
+                                            )
+                                        },
+                                        onDragEnd = {
+                                            onResizeFractions(liveWidthFraction, liveHeightFraction)
+                                        }
+                                    )
+                                }
+                                .testTag("mini_map_drag_resize_handle"),
+                            color = CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f))
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Rounded.OpenInFull,
-                                    contentDescription = "توسيع الخريطة",
-                                    tint = TextPrimary,
+                                    contentDescription = "اسحب لتغيير حجم الخريطة",
+                                    tint = accent.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
-                        Surface(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onDismiss)
-                                .testTag("mini_map_close_button"),
-                            color = CockpitCardElevated.copy(alpha = 0.75f),
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, CockpitOutline)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "إغلاق الخريطة المصغرة",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(195.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                panOffset += dragAmount
-                            }
-                        }
-                ) {
-                    NightAutomotiveMapCanvas(
-                        bearingDeg = telemetry.compassBearingDeg,
-                        accentColor = accent.primary,
-                        zoomScale = zoom,
-                        panOffset = panOffset,
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                            .clickable {
-                                if (!hasLocationPermission) onRequestLocationPermission()
-                            },
-                        color = ObsidianBlack.copy(alpha = 0.75f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (telemetry.hasGpsLock) StatusOptimal else CockpitOutline)
-                    ) {
-                        Text(
-                            text = "${telemetry.speedKmh} كم/س • ${if (telemetry.hasGpsLock) "GPS متصل" else "تفعيل GPS"}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = ChakraPetchFontFamily),
-                            color = if (telemetry.hasGpsLock) StatusOptimal else accent.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable { zoom = (zoom + 0.25f).coerceAtMost(2.5f) },
-                            color = ObsidianBlack.copy(alpha = 0.8f),
-                            shape = CircleShape
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable { zoom = (zoom - 0.25f).coerceAtLeast(0.6f) },
-                            color = ObsidianBlack.copy(alpha = 0.8f),
-                            shape = CircleShape
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    panOffset = Offset.Zero
-                                    zoom = 1.15f
-                                },
-                            color = accent.primary,
-                            shape = CircleShape
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.MyLocation, contentDescription = "توسيط", tint = ObsidianBlack, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenGoogleMaps)
-                        .testTag("mini_map_open_google_maps"),
-                    color = accent.primary.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInNew,
-                            contentDescription = "فتح خرائط قوقل",
-                            tint = accent.primary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(modifier = Modifier.size(6.dp))
-                        Text(
-                            text = "الانتقال إلى خرائط قوقل الكاملة",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextPrimary
-                        )
                     }
                 }
             }

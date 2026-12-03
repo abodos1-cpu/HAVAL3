@@ -70,6 +70,10 @@ fun AppUpdateCard(
     val textColors = LocalCockpitTextColors.current
     val scope = rememberCoroutineScope()
     var updateState by remember { mutableStateOf<UpdateCheckState>(UpdateCheckState.Idle) }
+    val installedSigPrefix = remember(context) { AppUpdateChecker.getInstalledSigningSha256Prefix(context) }
+    val hasMatchingSignature = remember(installedSigPrefix) {
+        AppUpdateChecker.isMatchingExpectedSignature(installedSigPrefix)
+    }
 
     Surface(
         color = cardGlassColor,
@@ -127,6 +131,27 @@ fun AppUpdateCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = textColors.secondary
             )
+
+            Surface(
+                color = if (hasMatchingSignature) StatusOptimal.copy(alpha = 0.12f) else StatusCaution.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (hasMatchingSignature) StatusOptimal.copy(alpha = 0.55f) else StatusCaution.copy(alpha = 0.70f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = if (hasMatchingSignature) {
+                        "توقيع الحزمة متطابق (${installedSigPrefix}) — التحديثات القادمة تتثبت مباشرة بدون حذف ✓"
+                    } else {
+                        "تنبيه تعارض الحزم: النسخة المثبتة حالياً توقيعها مختلف (${installedSigPrefix ?: "غير معروف"}) عن توقيع GitHub الموحد. إذا ظهر (خطأ الحزم لا تتطابق)، احذف هذه النسخة مرة واحدة فقط وثبّت الملف الجديد، وبعدها كل التحديثات القادمة ستتثبت تلقائياً بدون حذف."
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (hasMatchingSignature) StatusOptimal else StatusCaution,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
 
             // Permanent direct link box for quick access or copy
             Surface(

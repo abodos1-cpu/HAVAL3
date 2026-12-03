@@ -33,6 +33,7 @@ import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.data.telemetry.SystemConnectivityMonitor
 import com.example.data.telemetry.SystemConnectivityState
+import com.example.data.telemetry.TripTrackerService
 import com.example.data.telemetry.VehicleTelemetryManager
 import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.weather.WeatherPresets
@@ -48,13 +49,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+fun formatArabicWeekdayAndDate(date: Date = Date()): String {
+    val cal = Calendar.getInstance().apply { time = date }
+    val weekdayAr = when (cal.get(Calendar.DAY_OF_WEEK)) {
+        Calendar.SUNDAY -> "الأحد"
+        Calendar.MONDAY -> "الإثنين"
+        Calendar.TUESDAY -> "الثلاثاء"
+        Calendar.WEDNESDAY -> "الأربعاء"
+        Calendar.THURSDAY -> "الخميس"
+        Calendar.FRIDAY -> "الجمعة"
+        Calendar.SATURDAY -> "السبت"
+        else -> ""
+    }
+    val dateStr = SimpleDateFormat("yyyy/M/d", Locale.US).format(date)
+    return if (weekdayAr.isNotEmpty()) "$weekdayAr • $dateStr" else dateStr
+}
 
 enum class CockpitDestination(val route: String, val labelAr: String) {
     COCKPIT("cockpit", "الرئيسية"),
@@ -112,6 +131,7 @@ data class CockpitUiState(
     val activeMaintenanceAlert: MaintenanceReminderBanner? = null,
     val isAlertTonePlaying: Boolean = false,
     val liveTripElapsedSeconds: Long = 0L,
+    val isBackgroundTripTrackerRunning: Boolean = false,
     val obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
     val obdDevices: List<ObdDeviceCandidate> = emptyList()
 )
@@ -129,9 +149,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         context = application,
         scope = viewModelScope,
         onDistanceTraveledKm = { delta ->
-            viewModelScope.launch { prefsRepo.addDistanceKm(delta) }
+            val shouldWriteHere = telemetryManagerStateIsDemo() || !TripTrackerService.isRunning.value
+            if (shouldWriteHere) {
+                viewModelScope.launch { prefsRepo.addDistanceKm(delta) }
+            }
         }
     )
+
+    private fun telemetryManagerStateIsDemo(): Boolean =
+        telemetryManager.state.value.isDemoSimulationActive
 
     private val weatherFlow = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
     private val clockFlow = MutableStateFlow(buildClockDateState())
@@ -159,14 +185,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val maintenanceBanner: MaintenanceReminderBanner?,
         val isTonePlaying: Boolean,
         val liveTripExtraSec: Long,
+        val isTrackerRunning: Boolean,
         val obdSnapshot: ObdLiveSnapshot,
         val obdDevices: List<ObdDeviceCandidate>
     )
 
     private val obdCombinedFlow = combine(
         obd2Manager.snapshot,
-        obd2Manager.discoveredDevices
-    ) { snap, devs -> snap to devs }
+        obd2Manager.discoveredDevices,
+        TripTrackerService.isRunning
+    ) { snap, devs, trackerRunning -> Triple(snap, devs, trackerRunning) }
 
     private val alertsFlow = combine(
         overspeedAlertActiveFlow,
@@ -174,8 +202,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         isAlertTonePlayingFlow,
         liveTripExtraSecondsFlow,
         obdCombinedFlow
-    ) { overspeed, maintenance, tonePlaying, tripExtraSec, obdPair ->
-        AlertUiBundle(overspeed, maintenance, tonePlaying, tripExtraSec, obdPair.first, obdPair.second)
+    ) { overspeed, maintenance, tonePlaying, tripExtraSec, obdTriple ->
+        AlertUiBundle(
+            overspeedActive = overspeed,
+            maintenanceBanner = maintenance,
+            isTonePlaying = tonePlaying,
+            liveTripExtraSec = tripExtraSec,
+            isTrackerRunning = obdTriple.third,
+            obdSnapshot = obdTriple.first,
+            obdDevices = obdTriple.second
+        )
     }
 
     val uiState: StateFlow<CockpitUiState> = combine(
@@ -238,6 +274,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             activeMaintenanceAlert = alertBundle.maintenanceBanner,
             isAlertTonePlaying = alertBundle.isTonePlaying,
             liveTripElapsedSeconds = settings.tripElapsedSeconds + alertBundle.liveTripExtraSec,
+            isBackgroundTripTrackerRunning = alertBundle.isTrackerRunning,
             obdSnapshot = alertBundle.obdSnapshot,
             obdDevices = alertBundle.obdDevices
         )
@@ -252,6 +289,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         observeSpeedAndStreetAlerts()
         observeMaintenanceReminders()
         observeObd2Connection()
+        observeBackgroundTripTracker()
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
@@ -287,6 +325,25 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     port = s.obdWifiPort
                 )
             }
+        }
+    }
+
+    private fun observeBackgroundTripTracker() {
+        viewModelScope.launch(Dispatchers.Main) {
+            combine(locationPermissionFlow, prefsRepo.settingsFlow) { perm, settings ->
+                perm to settings.tripBackgroundTrackingEnabled
+            }.distinctUntilChanged().collect { (hasPerm, enabled) ->
+                syncBackgroundTripService(hasPerm, enabled)
+            }
+        }
+    }
+
+    private fun syncBackgroundTripService(hasLocationPerm: Boolean, enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        if (hasLocationPerm && enabled) {
+            TripTrackerService.start(ctx)
+        } else {
+            TripTrackerService.stop(ctx)
         }
     }
 
@@ -448,16 +505,23 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 if (next != clockFlow.value) {
                     clockFlow.value = next
                 }
-                // Accumulate trip elapsed duration smoothly every second & flush to DataStore every 5s
-                val nextExtra = liveTripExtraSecondsFlow.value + 1L
-                liveTripExtraSecondsFlow.value = nextExtra
-                secondTicks++
-                if (secondTicks >= 5) {
-                    secondTicks = 0
-                    val toFlush = liveTripExtraSecondsFlow.value
-                    if (toFlush > 0L) {
+                if (TripTrackerService.isRunning.value) {
+                    // Foreground Service owns persistent timing & GPS distance to avoid double counting
+                    if (liveTripExtraSecondsFlow.value != 0L) {
                         liveTripExtraSecondsFlow.value = 0L
-                        prefsRepo.addTripElapsedSeconds(toFlush)
+                    }
+                    secondTicks = 0
+                } else {
+                    val nextExtra = liveTripExtraSecondsFlow.value + 1L
+                    liveTripExtraSecondsFlow.value = nextExtra
+                    secondTicks++
+                    if (secondTicks >= 5) {
+                        secondTicks = 0
+                        val toFlush = liveTripExtraSecondsFlow.value
+                        if (toFlush > 0L) {
+                            liveTripExtraSecondsFlow.value = 0L
+                            prefsRepo.addTripElapsedSeconds(toFlush)
+                        }
                     }
                 }
                 delay(1000L)
@@ -469,12 +533,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val now = Date()
         val timeFmt = SimpleDateFormat("hh:mm", Locale.US)
         val amPmFmt = SimpleDateFormat("a", Locale.US)
-        val dateFmt = SimpleDateFormat("yyyy/M/d", Locale.US)
         val isAm = amPmFmt.format(now).equals("AM", ignoreCase = true)
         return ClockDateState(
             timeText = timeFmt.format(now),
             periodAr = if (isAm) "ص" else "م",
-            dateTextAr = dateFmt.format(now)
+            dateTextAr = formatArabicWeekdayAndDate(now)
         )
     }
 
@@ -484,6 +547,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             telemetryManager.startGpsUpdates()
             refreshWeather()
         }
+        syncBackgroundTripService(granted, uiState.value.settings.tripBackgroundTrackingEnabled)
     }
 
     fun refreshWeather() {
@@ -543,6 +607,21 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setTripCustomScale(scale: Float) {
         viewModelScope.launch { prefsRepo.setTripCustomScale(scale) }
+    }
+
+    fun setTripBackgroundTrackingEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setTripBackgroundTrackingEnabled(enabled)
+            syncBackgroundTripService(locationPermissionFlow.value, enabled)
+        }
+    }
+
+    fun setMiniMapSizeFractions(widthFraction: Float, heightFraction: Float) {
+        viewModelScope.launch { prefsRepo.setMiniMapSizeFractions(widthFraction, heightFraction) }
+    }
+
+    fun setMiniMapAutoLaunchGoogleMaps(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setMiniMapAutoLaunchGoogleMaps(enabled) }
     }
 
     fun setDockTabVisible(route: String, visible: Boolean) {

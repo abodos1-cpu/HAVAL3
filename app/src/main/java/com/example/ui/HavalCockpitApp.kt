@@ -140,12 +140,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     val requestLocationPermissions = {
-        permissionLauncher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+        val perms = buildList {
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+        permissionLauncher.launch(perms)
     }
 
     val openObdPickerWithPermission = {
@@ -157,17 +159,22 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    fun openGoogleMaps() {
+    fun openGoogleMaps(queryOverride: String? = null, adjacentSplit: Boolean = true) {
         val lat = state.telemetry.latitude
         val lon = state.telemetry.longitude
-        val uri = if (lat != null && lon != null) {
-            Uri.parse("geo:$lat,$lon?q=$lat,$lon")
-        } else {
-            Uri.parse("geo:0,0?q=")
+        val encodedQuery = queryOverride?.takeIf { it.isNotBlank() }?.let { Uri.encode(it) }
+        val uri = when {
+            encodedQuery != null && lat != null && lon != null -> Uri.parse("geo:$lat,$lon?q=$encodedQuery")
+            encodedQuery != null -> Uri.parse("geo:0,0?q=$encodedQuery")
+            lat != null && lon != null -> Uri.parse("geo:$lat,$lon?q=$lat,$lon")
+            else -> Uri.parse("geo:0,0?q=")
         }
         val mapsIntent = Intent(Intent.ACTION_VIEW, uri).apply {
             setPackage("com.google.android.apps.maps")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (adjacentSplit) {
+                addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+            }
         }
         try {
             context.startActivity(mapsIntent)
@@ -175,6 +182,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             val launchIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
             if (launchIntent != null) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (adjacentSplit) {
+                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                }
                 context.startActivity(launchIntent)
             } else {
                 Toast.makeText(
@@ -308,7 +318,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onOpenScreenDimensions = { showScreenDimensionsDialog = true },
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onOpenObdPicker = openObdPickerWithPermission,
-                                onToggleMiniMap = { showMiniMapOverlay = !showMiniMapOverlay },
+                                onToggleMiniMap = {
+                                    val opening = !showMiniMapOverlay
+                                    showMiniMapOverlay = opening
+                                    if (opening && state.settings.miniMapAutoLaunchGoogleMaps) {
+                                        openGoogleMaps(queryOverride = null, adjacentSplit = true)
+                                    }
+                                },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
                                 onRefreshWeather = viewModel::refreshWeather
                             )
@@ -336,6 +352,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSetSpeedometerScale = viewModel::setSpeedometerCustomScale,
                                             onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
                                             onSetTripScale = viewModel::setTripCustomScale,
+                                            onToggleTripBackgroundTracking = viewModel::setTripBackgroundTrackingEnabled,
                                             onResetTripA = viewModel::resetTripMeter,
                                             onResetTripB = viewModel::resetTripBMeter,
                                             onResetAllTrips = viewModel::resetAllTripMeters,
@@ -473,6 +490,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                         currentDestination = it
                                                     },
                                                     onTripScaleChange = viewModel::setTripCustomScale,
+                                                    onToggleTripBackgroundTracking = viewModel::setTripBackgroundTrackingEnabled,
                                                     onResetAllTrips = viewModel::resetAllTripMeters,
                                                     onApplyReadyThemePreset = viewModel::applyReadyThemePreset,
                                                     onSelectAccentTheme = viewModel::selectAccentTheme,
@@ -545,20 +563,27 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             exit = fadeOut() + scaleOut(targetScale = 0.92f),
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 64.dp, start = 14.dp, end = 14.dp)
+                                .padding(top = 62.dp, start = 10.dp, end = 10.dp)
                         ) {
                             FloatingMiniMapOverlay(
                                 telemetry = state.telemetry,
                                 hasLocationPermission = state.hasLocationPermission,
+                                isInternetConnected = state.connectivity.isInternetConnected,
                                 surfaceColor = miniMapGlassColor,
+                                maxStageWidthDp = (scaledMaxWidth - 20.dp).coerceAtLeast(300.dp),
+                                maxStageHeightDp = (scaledMaxHeight - 116.dp).coerceAtLeast(280.dp),
+                                widthFraction = state.settings.miniMapWidthFraction,
+                                heightFraction = state.settings.miniMapHeightFraction,
+                                autoLaunchGoogleMaps = state.settings.miniMapAutoLaunchGoogleMaps,
+                                onResizeFractions = viewModel::setMiniMapSizeFractions,
+                                onToggleAutoLaunchGoogleMaps = viewModel::setMiniMapAutoLaunchGoogleMaps,
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onExpandFullMap = {
                                     showMiniMapOverlay = false
                                     currentDestination = CockpitDestination.NAVIGATION
                                 },
-                                onOpenGoogleMaps = {
-                                    showMiniMapOverlay = false
-                                    openGoogleMaps()
+                                onOpenGoogleMaps = { query, adjacent ->
+                                    openGoogleMaps(queryOverride = query, adjacentSplit = adjacent)
                                 },
                                 onDismiss = { showMiniMapOverlay = false }
                             )

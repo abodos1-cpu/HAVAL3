@@ -181,6 +181,9 @@ val DEFAULT_DOCK_TABS_ORDER = listOf(
     "customize"
 )
 
+fun clampMiniMapWidthFraction(value: Float): Float = value.coerceIn(0.32f, 0.96f)
+fun clampMiniMapHeightFraction(value: Float): Float = value.coerceIn(0.40f, 0.92f)
+
 data class CockpitSettings(
     val odometerKm: Double = 42_500.0,
     val tripKm: Double = 148.4,
@@ -237,7 +240,11 @@ data class CockpitSettings(
     val obdPreferredDeviceName: String = "",
     val obdPreferredDeviceAddress: String = "",
     val obdWifiHost: String = "192.168.0.10",
-    val obdWifiPort: Int = 35000
+    val obdWifiPort: Int = 35000,
+    val miniMapWidthFraction: Float = 0.50f,
+    val miniMapHeightFraction: Float = 0.78f,
+    val miniMapAutoLaunchGoogleMaps: Boolean = false,
+    val tripBackgroundTrackingEnabled: Boolean = true
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -308,6 +315,10 @@ class CockpitPreferencesRepository(private val context: Context) {
         val OBD_DEVICE_ADDRESS = stringPreferencesKey("obd_device_address")
         val OBD_WIFI_HOST = stringPreferencesKey("obd_wifi_host")
         val OBD_WIFI_PORT = intPreferencesKey("obd_wifi_port")
+        val MINI_MAP_WIDTH_FRACTION = floatPreferencesKey("mini_map_width_fraction")
+        val MINI_MAP_HEIGHT_FRACTION = floatPreferencesKey("mini_map_height_fraction")
+        val MINI_MAP_AUTO_LAUNCH_GMAPS = booleanPreferencesKey("mini_map_auto_launch_gmaps")
+        val TRIP_BACKGROUND_TRACKING_ENABLED = booleanPreferencesKey("trip_background_tracking_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -413,7 +424,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             obdPreferredDeviceName = prefs[Keys.OBD_DEVICE_NAME] ?: "",
             obdPreferredDeviceAddress = prefs[Keys.OBD_DEVICE_ADDRESS] ?: "",
             obdWifiHost = prefs[Keys.OBD_WIFI_HOST]?.takeIf { it.isNotBlank() } ?: "192.168.0.10",
-            obdWifiPort = prefs[Keys.OBD_WIFI_PORT] ?: 35000
+            obdWifiPort = prefs[Keys.OBD_WIFI_PORT] ?: 35000,
+            miniMapWidthFraction = clampMiniMapWidthFraction(prefs[Keys.MINI_MAP_WIDTH_FRACTION] ?: 0.50f),
+            miniMapHeightFraction = clampMiniMapHeightFraction(prefs[Keys.MINI_MAP_HEIGHT_FRACTION] ?: 0.78f),
+            miniMapAutoLaunchGoogleMaps = prefs[Keys.MINI_MAP_AUTO_LAUNCH_GMAPS] ?: false,
+            tripBackgroundTrackingEnabled = prefs[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] ?: true
         )
     }
 
@@ -784,5 +799,20 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.TOP_BAR_ICONS_ALIGNMENT] = TopIconsAlignment.LEFT.id
             it[Keys.TOP_BAR_ICONS_SCALE] = 0.94f
         }
+    }
+
+    suspend fun setMiniMapSizeFractions(widthFraction: Float, heightFraction: Float) {
+        updatePrefs {
+            it[Keys.MINI_MAP_WIDTH_FRACTION] = clampMiniMapWidthFraction(widthFraction)
+            it[Keys.MINI_MAP_HEIGHT_FRACTION] = clampMiniMapHeightFraction(heightFraction)
+        }
+    }
+
+    suspend fun setMiniMapAutoLaunchGoogleMaps(enabled: Boolean) {
+        updatePrefs { it[Keys.MINI_MAP_AUTO_LAUNCH_GMAPS] = enabled }
+    }
+
+    suspend fun setTripBackgroundTrackingEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] = enabled }
     }
 }

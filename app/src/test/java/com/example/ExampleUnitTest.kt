@@ -7,6 +7,8 @@ import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.clampMiniMapHeightFraction
+import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.detectObdAdapterProfile
@@ -27,8 +29,10 @@ import com.example.data.update.AppUpdateChecker
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.components.formatTripElapsedDuration
+import com.example.ui.formatArabicWeekdayAndDate
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.resolveCockpitTextColors
+import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -173,12 +177,13 @@ class ExampleUnitTest {
 
     @Test
     fun appUpdateVersionParsingAndUrlValidationWorks() {
+        assertEquals(5, AppUpdateChecker.extractBuildCodeFromTag("v2.3-b5"))
         assertEquals(4, AppUpdateChecker.extractBuildCodeFromTag("v2.2-b4"))
         assertEquals(3, AppUpdateChecker.extractBuildCodeFromTag("v2.1-c3"))
         assertNull(AppUpdateChecker.extractBuildCodeFromTag("v2.1"))
 
-        assertEquals("2.2", AppUpdateChecker.extractVersionNameFromTag("v2.2-b4"))
-        assertTrue(AppUpdateChecker.compareVersionNames("2.2", "2.1") > 0)
+        assertEquals("2.3", AppUpdateChecker.extractVersionNameFromTag("v2.3-b5"))
+        assertTrue(AppUpdateChecker.compareVersionNames("2.3", "2.2") > 0)
         assertEquals(0, AppUpdateChecker.compareVersionNames("2.1", "2.1.0"))
 
         assertNotNull(
@@ -187,5 +192,26 @@ class ExampleUnitTest {
             )
         )
         assertNull(AppUpdateChecker.sanitizeRepoUrl("https://evil.example.com/fake.apk"))
+        assertTrue(AppUpdateChecker.isMatchingExpectedSignature("F0:75:A6:B4"))
+        assertTrue(!AppUpdateChecker.isMatchingExpectedSignature("11:22:33:44"))
+    }
+
+    @Test
+    fun arabicWeekdayDateFormattingAndMiniMapClampingWork() {
+        val cal = Calendar.getInstance().apply {
+            set(Calendar.YEAR, 2026)
+            set(Calendar.MONTH, Calendar.DECEMBER)
+            set(Calendar.DAY_OF_MONTH, 3) // Thursday
+        }
+        assertEquals("الخميس • 2026/12/3", formatArabicWeekdayAndDate(cal.time))
+
+        cal.set(Calendar.DAY_OF_MONTH, 6) // Sunday
+        assertEquals("الأحد • 2026/12/6", formatArabicWeekdayAndDate(cal.time))
+
+        assertEquals(0.50f, clampMiniMapWidthFraction(0.50f), 0.001f)
+        assertEquals(0.32f, clampMiniMapWidthFraction(0.10f), 0.001f)
+        assertEquals(0.96f, clampMiniMapWidthFraction(1.40f), 0.001f)
+        assertEquals(0.40f, clampMiniMapHeightFraction(0.20f), 0.001f)
+        assertEquals(0.92f, clampMiniMapHeightFraction(1.20f), 0.001f)
     }
 }

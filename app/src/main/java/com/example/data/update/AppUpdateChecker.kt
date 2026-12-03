@@ -1,5 +1,9 @@
 package com.example.data.update
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,6 +49,7 @@ object AppUpdateChecker {
     const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val DIRECT_LATEST_APK_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest/download/car-launcher.apk"
     const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+    const val EXPECTED_SIGNING_SHA256_PREFIX = "F0:75:A6:B4"
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -180,4 +185,28 @@ object AppUpdateChecker {
             null
         }
     }
+
+    @Suppress("DEPRECATION")
+    fun getInstalledSigningSha256Prefix(context: Context): String? {
+        return try {
+            val pm = context.packageManager
+            val rawBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                val sigs = signingInfo?.apkContentsSigners ?: signingInfo?.signingCertificateHistory
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                info.signatures?.firstOrNull()?.toByteArray()
+            }
+            val bytes = rawBytes ?: return null
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            digest.take(4).joinToString(":") { b -> "%02X".format(b) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun isMatchingExpectedSignature(prefix: String?): Boolean =
+        prefix != null && prefix.equals(EXPECTED_SIGNING_SHA256_PREFIX, ignoreCase = true)
 }

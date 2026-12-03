@@ -358,7 +358,7 @@ private fun TopClockAndDateBlock(
 ) {
     Column(
         modifier = modifier
-            .padding(horizontal = 4.dp)
+            .padding(horizontal = 6.dp)
             .testTag("top_clock_block"),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.Center
@@ -376,18 +376,20 @@ private fun TopClockAndDateBlock(
             maxLines = 1
         )
         if (clockDate.dateTextAr.isNotBlank()) {
-            Text(
-                text = clockDate.dateTextAr,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = ChakraPetchFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = if (compact) 9.5.sp else 10.5.sp,
-                    lineHeight = 12.sp,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = accentColor,
-                maxLines = 1
-            )
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Text(
+                    text = clockDate.dateTextAr,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 9.8.sp else 11.sp,
+                        lineHeight = 13.sp,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = accentColor,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

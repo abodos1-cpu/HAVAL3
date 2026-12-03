@@ -29,6 +29,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +59,7 @@ import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import java.util.Locale
@@ -76,11 +79,14 @@ fun HomeTripMeterWidget(
     tripElapsedSeconds: Long,
     odometerKm: Double,
     customScale: Float,
+    tripBackgroundTrackingEnabled: Boolean = true,
+    isBackgroundTripTrackerRunning: Boolean = false,
     accentColor: Color,
     secondaryAccentColor: Color,
     glassColor: Color,
     hudBackgroundAlpha: Float,
     onSetTripScale: (Float) -> Unit,
+    onToggleBackgroundTracking: (Boolean) -> Unit = {},
     onResetTripA: () -> Unit,
     onResetAllTrips: () -> Unit,
     onResetAllIncludingOdometer: () -> Unit,
@@ -160,6 +166,14 @@ fun HomeTripMeterWidget(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isBackgroundTripTrackerRunning || tripBackgroundTrackingEnabled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isBackgroundTripTrackerRunning) StatusOptimal else accentColor.copy(alpha = 0.7f))
+                            )
+                        }
                     }
 
                     Row(
@@ -319,6 +333,38 @@ fun HomeTripMeterWidget(
                             ),
                             modifier = Modifier.testTag("trip_scale_slider")
                         )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "تشغيل عداد الرحلة في الخلفية",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (isBackgroundTripTrackerRunning) {
+                                        "نشط الآن: يحسب المسافة والوقت عند تصغير أو إغلاق التطبيق"
+                                    } else {
+                                        "يحفظ المسافة والوقت تلقائياً حتى في الخلفية"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isBackgroundTripTrackerRunning) StatusOptimal else TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = tripBackgroundTrackingEnabled,
+                                onCheckedChange = onToggleBackgroundTracking,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = accentColor
+                                ),
+                                modifier = Modifier.testTag("trip_background_tracking_switch")
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

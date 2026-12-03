@@ -119,6 +119,7 @@ fun CustomizationScreen(
     onResetLayoutToDefault: () -> Unit,
     onNavigate: (CockpitDestination) -> Unit,
     onTripScaleChange: (Float) -> Unit,
+    onToggleTripBackgroundTracking: (Boolean) -> Unit = {},
     onResetAllTrips: () -> Unit,
     onApplyReadyThemePreset: (ReadyThemePreset) -> Unit,
     onSelectAccentTheme: (CockpitAccentTheme) -> Unit,
@@ -1246,6 +1247,26 @@ fun CustomizationScreen(
                     ),
                     modifier = Modifier.testTag("settings_trip_scale_slider")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("حساب عداد الرحلات في الخلفية", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                        Text("يستمر بحساب المسافة والوقت تلقائياً حتى عند تصغير التطبيق أو إغلاقه", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    }
+                    Switch(
+                        checked = settings.tripBackgroundTrackingEnabled,
+                        onCheckedChange = onToggleTripBackgroundTracking,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("settings_trip_bg_tracking_switch")
+                    )
+                }
             }
         }
 
