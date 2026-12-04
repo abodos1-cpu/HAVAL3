@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 enum class QuranStationCategory(val id: String, val labelAr: String) {
     ALL("all", "الكل"),
     LIVE_RADIO("live_radio", "إذاعات القرآن"),
+    SEERAH("seerah", "السيرة والقصص"),
     HARAMAIN("haramain", "أئمة الحرمين"),
     RECITERS("reciters", "مشايخ وتلاوات"),
     LOCAL("local", "ملفات الجهاز")
@@ -90,6 +91,30 @@ val defaultQuranStations = listOf(
         category = QuranStationCategory.LIVE_RADIO,
         isLiveStream = true,
         streamUrl = "https://backup.qurango.net/radio/tarateel"
+    ),
+    AudioTrackItem(
+        id = "fi_zilal_alsiyra",
+        title = "في ظلال السيرة النبوية",
+        artist = "قصص وأحداث السيرة النبوية الشريفة - بث مباشر",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/fi_zilal_alsiyra"
+    ),
+    AudioTrackItem(
+        id = "almukhtasar_fi_alsiyra",
+        title = "المختصر في السيرة النبوية",
+        artist = "سيرة النبي ﷺ والأحداث النبوية - بث مباشر",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/almukhtasar_fi_alsiyra"
+    ),
+    AudioTrackItem(
+        id = "sahabah_stories",
+        title = "صور من حياة الصحابة",
+        artist = "قصص الصحابة والمواقف النبوية - بث مباشر",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/sahabah"
     ),
     AudioTrackItem(
         id = "saud_shuraim",

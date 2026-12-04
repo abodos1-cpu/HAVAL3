@@ -130,8 +130,10 @@ class ExampleUnitTest {
     @Test
     fun quranRadioStationsAndCustomizationPresetsAreValid() {
         val stations = defaultQuranStations
-        assertTrue(stations.size >= 10)
+        assertTrue(stations.size >= 15)
         assertTrue(stations.all { it.isLiveStream && it.streamUrl?.startsWith("https://") == true })
+        val seerahStations = stations.filter { it.category == com.example.data.audio.QuranStationCategory.SEERAH }
+        assertTrue(seerahStations.size >= 3)
 
         assertEquals(TopIconsAlignment.LEFT, TopIconsAlignment.fromId("left"))
         assertEquals(TopIconsAlignment.CENTER, TopIconsAlignment.fromId("center"))

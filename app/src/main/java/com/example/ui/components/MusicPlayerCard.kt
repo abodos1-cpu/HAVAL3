@@ -555,7 +555,7 @@ fun MediaScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "قنوات إذاعة القرآن وكبار المشايخ (${music.tracks.size})",
+                    text = "قنوات القرآن والسيرة والمشايخ (${music.tracks.size})",
                     style = MaterialTheme.typography.titleMedium,
                     color = textColors.heading
                 )
