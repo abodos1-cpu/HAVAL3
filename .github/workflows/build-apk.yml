@@ -22,11 +22,17 @@ jobs:
           java-version: '21'
 
       - name: Prepare Android SDK & Licenses
+        shell: bash
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          set -eo pipefail
+          LOG=/tmp/sdk.log
+          trap 'MSG=$(tail -n 6 "$LOG" 2>/dev/null | tr "\n" " "); echo "::error title=Android SDK Step Failed::$MSG"' ERR
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           mkdir -p "$SDK_ROOT/licenses"
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
           for hash in 24333f8a63b6825ea9c5514f83c2829b004d1fee 8933bad161af4178b1185d1a37fbf41ea5269c55 d56f5187479451eabf01fb78af6dfcb131a6481e; do
             grep -qxF "$hash" "$SDK_ROOT/licenses/android-sdk-license" 2>/dev/null || printf "\n%s\n" "$hash" >> "$SDK_ROOT/licenses/android-sdk-license"
           done
@@ -34,59 +40,84 @@ jobs:
 
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          fi
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found under $SDK_ROOT"
-            exit 1
+            SDKMANAGER=$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)
           fi
 
-          { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-          if [ ! -d "$SDK_ROOT/platforms/android-36" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
-            { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-              "platform-tools" \
-              "platforms;android-36" \
-              "build-tools;36.0.0"
-            { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          if [ -n "$SDKMANAGER" ]; then
+            { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >"$LOG" 2>&1 || true
+            if [ ! -d "$SDK_ROOT/platforms/android-36" ] || [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
+                "platform-tools" \
+                "platforms;android-36" \
+                "build-tools;36.0.0" >"$LOG" 2>&1
+              { yes || true; } | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >>"$LOG" 2>&1 || true
+            fi
+          fi
+
+          if [ ! -d "$SDK_ROOT/platforms/android-36" ]; then
+            echo "Android 36 platform missing in $SDK_ROOT" >"$LOG"
+            ls -la "$SDK_ROOT/platforms" >>"$LOG" 2>&1 || true
+            false
           fi
 
       - name: Prepare debug keystore
+        shell: bash
         run: |
+          set -eo pipefail
+          LOG=/tmp/keystore.log
+          trap 'MSG=$(tail -n 6 "$LOG" 2>/dev/null | tr "\n" " "); echo "::error title=Keystore Step Failed::$MSG"' ERR
+
           if [ ! -f debug.keystore.base64 ]; then
-            echo "ERROR: debug.keystore.base64 missing! Cannot sign consistently."
-            exit 1
+            echo "debug.keystore.base64 missing" >"$LOG"
+            false
           fi
-          tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
-          keytool -list -v -keystore debug.keystore -storepass android | grep -E "Alias|SHA256" || true
+          tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore 2>"$LOG"
+          keytool -list -v -keystore debug.keystore -storepass android >"$LOG" 2>&1
+          grep -E "Alias|SHA256" "$LOG" || true
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
-          cache-provider: 'basic'
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon --no-configuration-cache --stacktrace
+        shell: bash
+        run: |
+          set -eo pipefail
+          LOG=/tmp/gradle_build.log
+          trap 'MSG=$(grep -iE "FAILURE:|What went wrong:|Caused by:|e: |ERROR:|Exception" "$LOG" 2>/dev/null | head -n 6 | tr "\n" " "); [ -z "$MSG" ] && MSG=$(tail -n 8 "$LOG" 2>/dev/null | tr "\n" " "); echo "::error title=Gradle Build Failed::$MSG"' ERR
+
+          GRADLE_CMD="gradle"
+          if ! command -v gradle >/dev/null 2>&1; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          fi
+          "$GRADLE_CMD" assembleDebug --no-daemon --no-configuration-cache --stacktrace --console=plain 2>&1 | tee "$LOG"
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v6
         with:
           name: Haval-H9-APK
           path: app/build/outputs/apk/debug/app-debug.apk
 
       - name: Publish Direct APK to GitHub Releases
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -eo pipefail
+          LOG=/tmp/release.log
+          trap 'MSG=$(tail -n 6 "$LOG" 2>/dev/null | tr "\n" " "); echo "::error title=GitHub Release Failed::$MSG"' ERR
+
           VERSION_NAME=$(grep -m1 'versionName' app/build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_CODE=$(grep -m1 'versionCode' app/build.gradle.kts | sed -E 's/.*=\s*([0-9]+).*/\1/')
           TAG="v${VERSION_NAME}-b${VERSION_CODE}"
           cp app/build/outputs/apk/debug/app-debug.apk car-launcher.apk
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" car-launcher.apk --clobber
+            gh release upload "$TAG" car-launcher.apk --clobber >"$LOG" 2>&1
           else
             gh release create "$TAG" car-launcher.apk \
               --title "car-launcher v${VERSION_NAME} (Build ${VERSION_CODE})" \
               --notes "تحديث مباشر لتطبيق شاشة هافال H9 (v${VERSION_NAME} - رقم البناء ${VERSION_CODE}). يُثبّت مباشرة فوق النسخة القديمة بدون حذف." \
-              --latest
+              --latest >"$LOG" 2>&1
           fi
