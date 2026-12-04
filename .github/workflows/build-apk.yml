@@ -69,13 +69,28 @@ jobs:
           LOG=/tmp/keystore.log
           trap 'MSG=$(tail -n 6 "$LOG" 2>/dev/null | tr "\n" " "); echo "::error title=Keystore Step Failed::$MSG"' ERR
 
+          KEYSTORE_READY=0
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore 2>"$LOG"
-          elif [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore 2>"$LOG"
-          else
-            echo "::notice::debug.keystore.base64 not tracked in repo; generating CI debug.keystore (add DEBUG_KEYSTORE_BASE64 secret on GitHub for unified F0:75:A6:B4 signing)."
-            rm -f debug.keystore
+            if printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n\t ' | base64 -d > debug.keystore 2>"$LOG" \
+              && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              KEYSTORE_READY=1
+            else
+              echo "::warning::DEBUG_KEYSTORE_BASE64 secret is invalid or incomplete — generating fallback debug.keystore so the APK still builds."
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ "$KEYSTORE_READY" -eq 0 ] && [ -f debug.keystore.base64 ]; then
+            if tr -d '\r\n\t ' < debug.keystore.base64 | base64 -d > debug.keystore 2>"$LOG" \
+              && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              KEYSTORE_READY=1
+            else
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ "$KEYSTORE_READY" -eq 0 ]; then
+            echo "::notice::Generating CI debug.keystore via keytool."
             keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
