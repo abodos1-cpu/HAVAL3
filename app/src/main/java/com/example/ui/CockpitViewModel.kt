@@ -938,6 +938,34 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setAllTabsColor(color) }
     }
 
+    fun setCarOrientation(yawDeg: Float, pitchDeg: Float) {
+        viewModelScope.launch { prefsRepo.setCarOrientation(yawDeg, pitchDeg) }
+    }
+
+    fun setCustomAccentColor(color: Color?) {
+        viewModelScope.launch { prefsRepo.setCustomAccentColor(color) }
+    }
+
+    fun setTopIconsColor(color: Color?) {
+        viewModelScope.launch { prefsRepo.setTopIconsColor(color) }
+    }
+
+    fun setMiddleIconsColor(color: Color?) {
+        viewModelScope.launch { prefsRepo.setMiddleIconsColor(color) }
+    }
+
+    fun setBottomBarUnifiedColor(color: Color?) {
+        viewModelScope.launch { prefsRepo.setBottomBarUnifiedColor(color) }
+    }
+
+    fun setUnifiedAllColors(color: Color) {
+        viewModelScope.launch { prefsRepo.setUnifiedAllColors(color) }
+    }
+
+    fun resetCustomColorsToThemeDefault() {
+        viewModelScope.launch { prefsRepo.resetCustomColorsToThemeDefault() }
+    }
+
     fun selectSpeedometerStyle(style: SpeedometerStyle) {
         viewModelScope.launch { prefsRepo.setSpeedometerStyle(style) }
     }

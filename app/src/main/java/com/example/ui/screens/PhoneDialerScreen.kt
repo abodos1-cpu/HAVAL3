@@ -1,13 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.bluetooth.BluetoothManager
-import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -44,8 +40,10 @@ import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalHospital
@@ -62,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -85,6 +84,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.data.phone.ActiveHfpCallInfo
+import com.example.data.phone.HeadUnitBluetoothHfpClient
+import com.example.data.phone.HeadUnitCallBridge
+import com.example.data.phone.HeadUnitCallEnvironment
+import com.example.data.phone.cleanDialablePhoneNumber
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.SystemConnectivityState
@@ -97,6 +101,7 @@ import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
+import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -163,20 +168,45 @@ fun PhoneDialerScreen(
     }
 
     var pairedPhoneNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var callEnv by remember {
+        mutableStateOf(
+            HeadUnitCallEnvironment(
+                hasSimOrTelecomAccount = false,
+                connectedBtPhoneNames = emptyList(),
+                installedBtPhoneApps = emptyList()
+            )
+        )
+    }
+    var activeHfpCall by remember { mutableStateOf<ActiveHfpCallInfo?>(null) }
+    var callFallbackNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
     var contactsList by remember { mutableStateOf<List<PhoneContactEntry>>(emptyList()) }
     var isLoadingContacts by remember { mutableStateOf(false) }
     val recentCalls = remember { mutableStateListOf<RecentDialEntry>() }
 
+    val hfpClient = remember(context) { HeadUnitBluetoothHfpClient(context) }
+    DisposableEffect(hasBluetoothConnect) {
+        if (hasBluetoothConnect) {
+            hfpClient.bind()
+        }
+        onDispose {
+            hfpClient.release()
+        }
+    }
+
     fun openDialerWithNumber(rawNumber: String, useDirectCallIfGranted: Boolean) {
-        val cleaned = rawNumber.filter { it.isDigit() || it == '+' || it == '*' || it == '#' }
+        val cleaned = cleanDialablePhoneNumber(rawNumber)
+        val env = HeadUnitCallBridge.detectCallingEnvironment(context)
+        callEnv = env
+
         if (cleaned.isBlank()) {
-            try {
-                val dialIntent = Intent(Intent.ACTION_DIAL).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val oemBtApp = env.installedBtPhoneApps.firstOrNull()
+            when {
+                oemBtApp != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, oemBtApp, "") -> Unit
+                env.hasSimOrTelecomAccount -> HeadUnitCallBridge.openSystemPhoneAppUnsafe(context, "", false)
+                else -> {
+                    callFallbackNotice = "" to "شاشة السيارة لا تحتوي على شريحة اتصال (SIM). اربط جوالك عبر البلوتوث (HFP) من الزر أعلاه ثم اتصل مباشرة من هنا."
+                    Toast.makeText(context, "اربط جوالك عبر البلوتوث لإجراء المكالمات", Toast.LENGTH_SHORT).show()
                 }
-                context.startActivity(dialIntent)
-            } catch (_: Exception) {
-                Toast.makeText(context, "تعذر فتح تطبيق الهاتف على هذا الجهاز", Toast.LENGTH_SHORT).show()
             }
             return
         }
@@ -190,29 +220,48 @@ fun PhoneDialerScreen(
             recentCalls.removeAt(recentCalls.lastIndex)
         }
 
-        val uri = Uri.parse("tel:${Uri.encode(cleaned)}")
-        try {
-            if (useDirectCallIfGranted && hasCallPermission) {
-                val callIntent = Intent(Intent.ACTION_CALL, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(callIntent)
-            } else {
-                val dialIntent = Intent(Intent.ACTION_DIAL, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(dialIntent)
-            }
-        } catch (_: Exception) {
-            try {
-                val fallbackIntent = Intent(Intent.ACTION_DIAL, uri).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(fallbackIntent)
-            } catch (_: Exception) {
-                Toast.makeText(context, "لا يوجد تطبيق هاتف مرتبط بهذا الجهاز", Toast.LENGTH_SHORT).show()
+        // 1. Primary on Android Car Head Units: dial directly via Bluetooth HFP Client
+        if (hasBluetoothConnect) {
+            hfpClient.bind()
+            val hfpCall = hfpClient.dialNumber(cleaned)
+            if (hfpCall != null) {
+                activeHfpCall = hfpCall
+                callFallbackNotice = null
+                Toast.makeText(context, "جاري الاتصال عبر بلوتوث (${hfpCall.deviceName}): $cleaned", Toast.LENGTH_SHORT).show()
+                return
             }
         }
+
+        // 2. Fallback on OEM Head Units: launch built-in Bluetooth Phone app (not SIM-only Android Dialer)
+        val oemBtApp = env.installedBtPhoneApps.firstOrNull()
+        if (oemBtApp != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, oemBtApp, cleaned)) {
+            callFallbackNotice = null
+            Toast.makeText(context, "تم نقل الرقم ($cleaned) إلى ${oemBtApp.label} ✓", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        // 3. Only invoke Android Telecom/Dialer if a real SIM or call-capable Telecom account exists
+        if (env.hasSimOrTelecomAccount) {
+            val ok = HeadUnitCallBridge.openSystemPhoneAppUnsafe(
+                context = context,
+                number = cleaned,
+                useDirectCall = useDirectCallIfGranted && hasCallPermission
+            )
+            if (ok) {
+                callFallbackNotice = null
+                return
+            }
+        }
+
+        // 4. Head unit has no SIM account & HFP link not active yet -> copy number & guide user cleanly (avoid SIM error popup)
+        HeadUnitCallBridge.copyNumberToClipboard(context, cleaned)
+        val reason = if (env.connectedBtPhoneNames.isNotEmpty() || connectivity.isBluetoothConnected) {
+            "تم نسخ الرقم ($cleaned). الجوال متصل بدون قناة مكالمات HFP مفعلة — فعّل إذن المكالمات على الجوال في إعدادات البلوتوث أو افتح تطبيق بلوتوث السيارة."
+        } else {
+            "شاشة السيارة بدون شريحة اتصال (SIM) ولا يوجد هاتف مرتبط عبر البلوتوث. تم نسخ الرقم ($cleaned) — اربط جوالك بالبلوتوث لإجراء المكالمة."
+        }
+        callFallbackNotice = cleaned to reason
+        Toast.makeText(context, "تم نسخ الرقم $cleaned — اربط الجوال بالبلوتوث للمكالمات", Toast.LENGTH_LONG).show()
     }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
@@ -239,14 +288,20 @@ fun PhoneDialerScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasBluetoothConnect = granted
-        if (granted) onRequestBluetoothPermission()
+        if (granted) {
+            hfpClient.bind()
+            onRequestBluetoothPermission()
+        }
     }
 
     LaunchedEffect(hasBluetoothConnect, connectivity.isBluetoothConnected) {
+        val env = withContext(Dispatchers.IO) {
+            HeadUnitCallBridge.detectCallingEnvironment(context)
+        }
+        callEnv = env
+        pairedPhoneNames = env.connectedBtPhoneNames
         if (hasBluetoothConnect) {
-            pairedPhoneNames = withContext(Dispatchers.IO) {
-                loadConnectedBluetoothPhoneNames(context)
-            }
+            hfpClient.bind()
         }
     }
 
@@ -266,8 +321,9 @@ fun PhoneDialerScreen(
             openDialerWithNumber("", useDirectCallIfGranted = false)
             return
         }
-        if (hasCallPermission) {
-            openDialerWithNumber(clean, useDirectCallIfGranted = true)
+        // Prefer Bluetooth HFP / Head-Unit BT Phone directly without requiring SIM CALL_PHONE when SIM is missing
+        if (!callEnv.hasSimOrTelecomAccount || hasCallPermission) {
+            openDialerWithNumber(clean, useDirectCallIfGranted = hasCallPermission)
         } else {
             pendingCallAfterGrant = clean
             callPermissionLauncher.launch(Manifest.permission.CALL_PHONE)
@@ -368,9 +424,14 @@ fun PhoneDialerScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (hasCallPermission) "وضع الاتصال المباشر مفعل مع سماعة السيارة" else "اتصال عبر هاتف السيارة المرتبط أو البلوتوث",
+                                    text = when {
+                                        callEnv.hasSimOrTelecomAccount -> "شريحة اتصال جاهزة + ربط بلوتوث السيارة"
+                                        callEnv.installedBtPhoneApps.isNotEmpty() -> "مكالمات البلوتوث عبر ${callEnv.installedBtPhoneApps.first().label}"
+                                        connectivity.isBluetoothConnected -> "اتصال HFP عبر الجوال المرتبط (شاشة بدون SIM)"
+                                        else -> "شاشة السيارة بدون SIM — اربط جوالك بالبلوتوث للمكالمات"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (connectivity.isBluetoothConnected) StatusOptimal else textColors.secondary,
+                                    color = if (connectivity.isBluetoothConnected || callEnv.hasSimOrTelecomAccount) StatusOptimal else StatusCaution,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -381,7 +442,7 @@ fun PhoneDialerScreen(
                             if (!hasBluetoothConnect && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                                 Surface(
                                     modifier = Modifier
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable { bluetoothPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) }
                                         .testTag("grant_bluetooth_phone_button"),
@@ -396,7 +457,7 @@ fun PhoneDialerScreen(
                             }
                             Surface(
                                 modifier = Modifier
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { openBluetoothSettings() }
                                     .testTag("link_mobile_bluetooth_button"),
@@ -413,23 +474,197 @@ fun PhoneDialerScreen(
                                     Text("ربط الجوال", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                                 }
                             }
+                            val oemBtApp = callEnv.installedBtPhoneApps.firstOrNull()
+                            if (oemBtApp != null || callEnv.hasSimOrTelecomAccount) {
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (oemBtApp != null) {
+                                                HeadUnitCallBridge.launchInstalledBtPhoneApp(context, oemBtApp, phoneNumber)
+                                            } else {
+                                                HeadUnitCallBridge.openSystemPhoneAppUnsafe(context, phoneNumber, false)
+                                            }
+                                        }
+                                        .testTag("open_system_phone_app_button"),
+                                    color = CockpitCardElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, CockpitOutline)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.PhoneAndroid, contentDescription = "بلوتوث السيارة", tint = StatusOptimal, modifier = Modifier.size(16.dp))
+                                        Text(
+                                            text = if (oemBtApp != null) "بلوتوث السيارة" else "هاتف النظام",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Active Bluetooth HFP Call Banner
+                activeHfpCall?.let { liveCall ->
+                    Surface(
+                        color = StatusOptimal.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, StatusOptimal.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("active_hfp_call_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Call, contentDescription = null, tint = StatusOptimal, modifier = Modifier.size(20.dp))
+                                Column {
+                                    Text(
+                                        text = "مكالمة نشطة عبر بلوتوث (${liveCall.deviceName})",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = textColors.heading
+                                    )
+                                    Text(
+                                        text = liveCall.number,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = ChakraPetchFontFamily),
+                                        color = StatusOptimal
+                                    )
+                                }
+                            }
                             Surface(
                                 modifier = Modifier
-                                    .heightIn(min = 44.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { openDialerWithNumber("", useDirectCallIfGranted = false) }
-                                    .testTag("open_system_phone_app_button"),
-                                color = CockpitCardElevated,
+                                    .clickable {
+                                        hfpClient.terminateActiveCall()
+                                        activeHfpCall = null
+                                        Toast.makeText(context, "تم إنهاء المكالمة", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("end_hfp_call_button"),
+                                color = StatusCritical.copy(alpha = 0.22f),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, CockpitOutline)
+                                border = BorderStroke(1.dp, StatusCritical)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = "هاتف النظام", tint = StatusOptimal, modifier = Modifier.size(16.dp))
-                                    Text("هاتف النظام", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                                    Icon(Icons.Rounded.CallEnd, contentDescription = "إنهاء المكالمة", tint = StatusCritical, modifier = Modifier.size(18.dp))
+                                    Text("إنهاء", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = StatusCritical)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Helpful SIM-less Head-Unit Guidance Banner (replaces broken Telecom "no calling account" popup)
+                callFallbackNotice?.let { (copiedNum, reasonText) ->
+                    Surface(
+                        color = StatusCaution.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StatusCaution.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("head_unit_call_help_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = reasonText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = textColors.heading,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable { callFallbackNotice = null },
+                                    color = Color.Transparent,
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", tint = textColors.secondary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (copiedNum.isNotBlank()) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                HeadUnitCallBridge.copyNumberToClipboard(context, copiedNum)
+                                                Toast.makeText(context, "تم نسخ $copiedNum ✓", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .testTag("copy_dial_number_button"),
+                                        color = CockpitCardElevated,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ الرقم", tint = accent.primary, modifier = Modifier.size(16.dp))
+                                            Text("نسخ الرقم", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { openBluetoothSettings() },
+                                    color = accent.primary,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text("إعدادات البلوتوث", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = ObsidianBlack)
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            HeadUnitCallBridge.openSystemPhoneAppUnsafe(context, copiedNum, false)
+                                        },
+                                    color = CockpitCardElevated,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, CockpitOutline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text("هاتف النظام", style = MaterialTheme.typography.labelMedium, color = textColors.secondary)
+                                    }
                                 }
                             }
                         }
@@ -443,15 +678,40 @@ fun PhoneDialerScreen(
                             .fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val secondaryButtonLabel = when {
+                            callEnv.installedBtPhoneApps.isNotEmpty() -> "بلوتوث السيارة"
+                            !callEnv.hasSimOrTelecomAccount -> "نسخ الرقم"
+                            else -> "عبر شاشة الجوال"
+                        }
+                        val secondaryAction: () -> Unit = {
+                            val oemApp = callEnv.installedBtPhoneApps.firstOrNull()
+                            when {
+                                oemApp != null -> {
+                                    HeadUnitCallBridge.launchInstalledBtPhoneApp(context, oemApp, phoneNumber)
+                                    Unit
+                                }
+                                !callEnv.hasSimOrTelecomAccount -> {
+                                    val cleaned = cleanDialablePhoneNumber(phoneNumber)
+                                    if (cleaned.isNotBlank()) {
+                                        HeadUnitCallBridge.copyNumberToClipboard(context, cleaned)
+                                        Toast.makeText(context, "تم نسخ الرقم $cleaned ✓", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        openBluetoothSettings()
+                                    }
+                                }
+                                else -> openDialerWithNumber(phoneNumber, useDirectCallIfGranted = false)
+                            }
+                        }
                         DialpadCard(
                             phoneNumber = phoneNumber,
                             glassColor = glassColor,
                             accentPrimary = accent.primary,
+                            secondaryLabel = secondaryButtonLabel,
                             onDigit = { phoneNumber += it },
                             onBackspace = { if (phoneNumber.isNotEmpty()) phoneNumber = phoneNumber.dropLast(1) },
                             onClear = { phoneNumber = "" },
                             onCallNow = { triggerCallAction(phoneNumber) },
-                            onOpenSystemDial = { openDialerWithNumber(phoneNumber, useDirectCallIfGranted = false) },
+                            onOpenSystemDial = secondaryAction,
                             modifier = Modifier
                                 .weight(0.47f)
                                 .fillMaxHeight()
@@ -488,15 +748,40 @@ fun PhoneDialerScreen(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val secondaryButtonLabel = when {
+                            callEnv.installedBtPhoneApps.isNotEmpty() -> "بلوتوث السيارة"
+                            !callEnv.hasSimOrTelecomAccount -> "نسخ الرقم"
+                            else -> "عبر شاشة الجوال"
+                        }
+                        val secondaryAction: () -> Unit = {
+                            val oemApp = callEnv.installedBtPhoneApps.firstOrNull()
+                            when {
+                                oemApp != null -> {
+                                    HeadUnitCallBridge.launchInstalledBtPhoneApp(context, oemApp, phoneNumber)
+                                    Unit
+                                }
+                                !callEnv.hasSimOrTelecomAccount -> {
+                                    val cleaned = cleanDialablePhoneNumber(phoneNumber)
+                                    if (cleaned.isNotBlank()) {
+                                        HeadUnitCallBridge.copyNumberToClipboard(context, cleaned)
+                                        Toast.makeText(context, "تم نسخ الرقم $cleaned ✓", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        openBluetoothSettings()
+                                    }
+                                }
+                                else -> openDialerWithNumber(phoneNumber, useDirectCallIfGranted = false)
+                            }
+                        }
                         DialpadCard(
                             phoneNumber = phoneNumber,
                             glassColor = glassColor,
                             accentPrimary = accent.primary,
+                            secondaryLabel = secondaryButtonLabel,
                             onDigit = { phoneNumber += it },
                             onBackspace = { if (phoneNumber.isNotEmpty()) phoneNumber = phoneNumber.dropLast(1) },
                             onClear = { phoneNumber = "" },
                             onCallNow = { triggerCallAction(phoneNumber) },
-                            onOpenSystemDial = { openDialerWithNumber(phoneNumber, useDirectCallIfGranted = false) },
+                            onOpenSystemDial = secondaryAction,
                             modifier = Modifier.fillMaxWidth()
                         )
 
@@ -535,6 +820,7 @@ private fun DialpadCard(
     phoneNumber: String,
     glassColor: Color,
     accentPrimary: Color,
+    secondaryLabel: String = "بلوتوث السيارة",
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -747,8 +1033,8 @@ private fun DialpadCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Rounded.Dialpad, contentDescription = "شاشة الجوال", tint = accentPrimary, modifier = Modifier.size(18.dp))
-                        Text("عبر شاشة الجوال", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Icon(Icons.Rounded.Dialpad, contentDescription = secondaryLabel, tint = accentPrimary, modifier = Modifier.size(18.dp))
+                        Text(secondaryLabel, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                     }
                 }
             }
@@ -1080,32 +1366,6 @@ private fun ContactsAndHistoryCard(
                 }
             }
         }
-    }
-}
-
-@SuppressLint("MissingPermission")
-private fun loadConnectedBluetoothPhoneNames(context: Context): List<String> {
-    return try {
-        val manager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager ?: return emptyList()
-        val adapter = manager.adapter ?: return emptyList()
-        val connected = runCatching {
-            manager.getConnectedDevices(BluetoothProfile.GATT)
-        }.getOrDefault(emptyList())
-        val allNames = (connected.mapNotNull { it.name } + adapter.bondedDevices.orEmpty().mapNotNull { it.name })
-            .map { it.trim() }
-            .filter { name ->
-                name.isNotBlank() &&
-                    !name.contains("obd", ignoreCase = true) &&
-                    !name.contains("elm", ignoreCase = true) &&
-                    !name.contains("vlink", ignoreCase = true) &&
-                    !name.contains("vgate", ignoreCase = true)
-            }
-            .distinct()
-        allNames.take(3)
-    } catch (_: SecurityException) {
-        emptyList()
-    } catch (_: Exception) {
-        emptyList()
     }
 }
 

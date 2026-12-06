@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
+import com.example.data.phone.cleanDialablePhoneNumber
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -35,13 +36,18 @@ import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.components.LiveMapStyleMode
 import com.example.ui.components.buildLiveGoogleTileMapHtml
+import com.example.ui.components.clampCarPitchDeg
 import com.example.ui.components.formatTripElapsedDuration
+import com.example.ui.components.normalizeCarYawDeg
+import com.example.ui.components.resolveCarDirectionLabelAr
+import com.example.ui.components.resolveCarTurntableFrames
 import com.example.ui.formatArabicWeekday
 import com.example.ui.formatArabicWeekdayAndDate
 import com.example.ui.formatNumericDate
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePresets
+import com.example.ui.theme.resolveCockpitAccentPalette
 import com.example.ui.theme.resolveCockpitTextColors
 import java.util.Calendar
 import org.junit.Assert.assertEquals
@@ -359,5 +365,67 @@ class ExampleUnitTest {
         assertTrue(criticalTire.isCriticalLow)
         assertTrue(!safeTire.isLow)
         assertTrue(!safeTire.isCriticalLow)
+    }
+
+    @Test
+    fun interactive3DCarTurntableUnifiedColorsAndDialCleanupWork() {
+        // 3D Turntable normalization & keyframe resolution
+        assertEquals(0f, normalizeCarYawDeg(360f), 0.01f)
+        assertEquals(315f, normalizeCarYawDeg(-45f), 0.01f)
+        assertEquals(-12f, clampCarPitchDeg(-30f), 0.01f)
+        assertEquals(14f, clampCarPitchDeg(40f), 0.01f)
+
+        val (frontLower, frontUpper) = resolveCarTurntableFrames(0f)
+        assertEquals(R.drawable.img_h9_angle_front, frontLower.drawableRes)
+        assertEquals(R.drawable.img_h9_angle_front_side, frontUpper.drawableRes)
+        assertEquals(0f, frontUpper.blendAlpha, 0.01f)
+        assertEquals("أمامي مباشر", resolveCarDirectionLabelAr(0f))
+
+        val (sideLower, _) = resolveCarTurntableFrames(90f)
+        assertEquals(R.drawable.img_h9_angle_side, sideLower.drawableRes)
+        assertTrue(!sideLower.flipX)
+        assertEquals("الجانب الأيمن", resolveCarDirectionLabelAr(90f))
+
+        val (rearLower, _) = resolveCarTurntableFrames(180f)
+        assertEquals(R.drawable.img_h9_angle_rear, rearLower.drawableRes)
+        assertEquals("خلفي مباشر", resolveCarDirectionLabelAr(180f))
+
+        val (leftSideLower, _) = resolveCarTurntableFrames(270f)
+        assertEquals(R.drawable.img_h9_angle_side, leftSideLower.drawableRes)
+        assertTrue(leftSideLower.flipX)
+        assertEquals("الجانب الأيسر", resolveCarDirectionLabelAr(270f))
+
+        val (wrapLower, wrapUpper) = resolveCarTurntableFrames(350f)
+        assertEquals(R.drawable.img_h9_angle_front_side, wrapLower.drawableRes)
+        assertEquals(R.drawable.img_h9_angle_front, wrapUpper.drawableRes)
+        assertTrue(wrapUpper.blendAlpha > 0.75f)
+
+        // Unified color overrides across any of the 15 themes
+        val defaultPalette = resolveCockpitAccentPalette(CockpitAccentTheme.LUXURY_GOLD)
+        assertEquals(CockpitAccentTheme.LUXURY_GOLD.primary, defaultPalette.primary)
+        assertEquals(CockpitAccentTheme.LUXURY_GOLD.primary, defaultPalette.topIconColor)
+        assertEquals(CockpitAccentTheme.LUXURY_GOLD.primary, defaultPalette.middleIconColor)
+        assertTrue(!defaultPalette.hasCustomPrimary)
+
+        val customHex = 0xFF38BDF8.toInt().toLong()
+        val topHex = 0xFF10B981.toInt().toLong()
+        val middleHex = 0xFFEF4444.toInt().toLong()
+        val customPalette = resolveCockpitAccentPalette(
+            accentTheme = CockpitAccentTheme.LUXURY_GOLD,
+            customPrimaryArgb = customHex,
+            customTopIconsArgb = topHex,
+            customMiddleIconsArgb = middleHex
+        )
+        assertTrue(customPalette.hasCustomPrimary)
+        assertTrue(customPalette.hasCustomTopIcons)
+        assertTrue(customPalette.hasCustomMiddleIcons)
+        assertEquals(androidx.compose.ui.graphics.Color(customHex.toInt()), customPalette.primary)
+        assertEquals(androidx.compose.ui.graphics.Color(topHex.toInt()), customPalette.topIconColor)
+        assertEquals(androidx.compose.ui.graphics.Color(middleHex.toInt()), customPalette.middleIconColor)
+
+        // Phone dial sanitization
+        assertEquals("+966501234567", cleanDialablePhoneNumber(" +966 50-123-4567 "))
+        assertEquals("*900#", cleanDialablePhoneNumber(" *900# "))
+        assertEquals("0551234567", cleanDialablePhoneNumber("055+123 4567"))
     }
 }

@@ -12,6 +12,7 @@ import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.CockpitUiState
+import com.example.ui.components.Car3DStudioCard
 import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.SpeedometerCard
 import com.example.ui.components.ThermalGaugesCard
@@ -25,6 +26,7 @@ fun VehicleTelemetryScreen(
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onToggleTireTest: () -> Unit,
+    onSetCarOrientation: (Float, Float) -> Unit = { _, _ -> },
     onToggleObdAutoConnect: (Boolean) -> Unit = {},
     onSelectObdAdapterType: (ObdAdapterType) -> Unit = {},
     onOpenObdDevicePicker: () -> Unit = {},
@@ -32,7 +34,9 @@ fun VehicleTelemetryScreen(
     onDisconnectObd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val speedBarColor = state.settings.speedometerBarColorPreset.resolveColor(LocalCockpitAccent.current.primary)
+    val accent = LocalCockpitAccent.current
+    val baseBarAccent = if (accent.hasCustomMiddleIcons) accent.middleIconColor else accent.primary
+    val speedBarColor = state.settings.speedometerBarColorPreset.resolveColor(baseBarAccent)
     if (isWide) {
         Column(
             modifier = modifier
@@ -40,6 +44,13 @@ fun VehicleTelemetryScreen(
                 .testTag("vehicle_telemetry_screen"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Car3DStudioCard(
+                vehicleName = state.settings.vehicleName,
+                yawDeg = state.settings.carYawDeg,
+                pitchDeg = state.settings.carPitchDeg,
+                isWide = true,
+                onOrientationChange = onSetCarOrientation
+            )
             Obd2ConnectionCard(
                 settings = state.settings,
                 obdSnapshot = state.obdSnapshot,
@@ -97,6 +108,13 @@ fun VehicleTelemetryScreen(
                 .testTag("vehicle_telemetry_screen"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Car3DStudioCard(
+                vehicleName = state.settings.vehicleName,
+                yawDeg = state.settings.carYawDeg,
+                pitchDeg = state.settings.carPitchDeg,
+                isWide = false,
+                onOrientationChange = onSetCarOrientation
+            )
             Obd2ConnectionCard(
                 settings = state.settings,
                 obdSnapshot = state.obdSnapshot,

@@ -169,6 +169,7 @@ fun HomeCockpitStage(
     onCompassScaleChange: (Float) -> Unit,
     onRequestLocationPermission: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
+    onSetCarOrientation: (Float, Float) -> Unit = { _, _ -> },
     onSelectWeatherCity: (String) -> Unit = {},
     onRefreshWeather: () -> Unit = {},
     onCycleStreetSpeedLimit: () -> Unit,
@@ -182,6 +183,7 @@ fun HomeCockpitStage(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val middleAccent = accent.middleIconColor
     val settings = state.settings
     val telemetry = state.telemetry
     val hudAlpha = settings.hudBackgroundAlpha.coerceIn(0.03f, 0.90f)
@@ -190,7 +192,11 @@ fun HomeCockpitStage(
         accent = accent,
         alpha = hudAlpha
     )
-    val customBarColor = settings.speedometerBarColorPreset.resolveColor(accent.primary)
+    val customBarColor = if (settings.speedometerBarColorPreset == SpeedometerBarColorPreset.THEME_AUTO) {
+        middleAccent
+    } else {
+        settings.speedometerBarColorPreset.resolveColor(middleAccent)
+    }
     val isGpsLimitActive = settings.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null
     val effectiveSpeedLimitKmh = if (isGpsLimitActive) {
         telemetry.gpsRoadSpeedLimitKmh!!
@@ -273,9 +279,11 @@ fun HomeCockpitStage(
                                             glassColor = glassColor,
                                             isCompactHero = false,
                                             onOpenThemes = onOpenThemes,
+                                            onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                             onSelectWeatherCity = onSelectWeatherCity,
                                             onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
+                                            onSetCarOrientation = onSetCarOrientation,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -285,7 +293,7 @@ fun HomeCockpitStage(
                                     val rightWeight = if (settings.showHomeVehicleHero) (1f - animatedCarWeight) else 1f
                                     EditableHomeSlot(
                                         isEditMode = isEditLayoutMode,
-                                        accentColor = accent.primary,
+                                        accentColor = middleAccent,
                                         onRemove = { onToggleHomeWidget("speedometer", false) },
                                         modifier = Modifier
                                             .weight(rightWeight)
@@ -306,8 +314,8 @@ fun HomeCockpitStage(
                                             barColor = customBarColor,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
-                                            accentColor = accent.primary,
-                                            secondaryAccentColor = accent.secondary,
+                                            accentColor = middleAccent,
+                                            secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
                                             glassColor = glassColor,
                                             hudBackgroundStyle = settings.hudBackgroundStyle,
                                             hudBackgroundAlpha = hudAlpha,
@@ -351,9 +359,11 @@ fun HomeCockpitStage(
                                             glassColor = glassColor,
                                             isCompactHero = true,
                                             onOpenThemes = onOpenThemes,
+                                            onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                             onSelectWeatherCity = onSelectWeatherCity,
                                             onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
+                                            onSetCarOrientation = onSetCarOrientation,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -362,7 +372,7 @@ fun HomeCockpitStage(
                                 if (settings.showHomeSpeedometer) {
                                     EditableHomeSlot(
                                         isEditMode = isEditLayoutMode,
-                                        accentColor = accent.primary,
+                                        accentColor = middleAccent,
                                         onRemove = { onToggleHomeWidget("speedometer", false) },
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -383,8 +393,8 @@ fun HomeCockpitStage(
                                             barColor = customBarColor,
                                             customScale = fittedSpeedScale,
                                             isOverLimit = isOverSpeedLimit,
-                                            accentColor = accent.primary,
-                                            secondaryAccentColor = accent.secondary,
+                                            accentColor = middleAccent,
+                                            secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
                                             glassColor = glassColor,
                                             hudBackgroundStyle = settings.hudBackgroundStyle,
                                             hudBackgroundAlpha = hudAlpha,
@@ -735,12 +745,15 @@ private fun VehicleHeroPanel(
     glassColor: Color,
     isCompactHero: Boolean,
     onOpenThemes: () -> Unit,
+    onOpenCar3D: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
+    onSetCarOrientation: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
+    val middleAccent = accent.middleIconColor
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showWeatherCityDialog by remember { mutableStateOf(false) }
     var draftVehicleName by remember(state.settings.vehicleName) {
@@ -788,13 +801,13 @@ private fun VehicleHeroPanel(
                             .testTag("open_themes_shortcut"),
                         color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
                         shape = heroBtnShape,
-                        border = BorderStroke(heroUiStyle.borderWidthDp.dp, accent.primary.copy(alpha = 0.50f))
+                        border = BorderStroke(heroUiStyle.borderWidthDp.dp, middleAccent.copy(alpha = 0.55f))
                     ) {
                         Row(
                             modifier = Modifier
                                 .themeSurfaceDecorator(
                                     mode = heroUiStyle.surfaceDecoratorMode,
-                                    highlightColor = accent.primary,
+                                    highlightColor = middleAccent,
                                     isActive = false
                                 )
                                 .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -804,7 +817,7 @@ private fun VehicleHeroPanel(
                             ThemeDecoratedIcon(
                                 imageVector = Icons.Rounded.Wallpaper,
                                 contentDescription = "فتح الثيمات",
-                                tint = accent.primary,
+                                tint = middleAccent,
                                 badgeMode = heroUiStyle.iconBadgeMode,
                                 iconSize = 15.dp,
                                 containerSize = 21.dp
@@ -817,110 +830,87 @@ private fun VehicleHeroPanel(
                         }
                     }
 
-                    // Compact vehicle badge tucked neatly under Themes without city name
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 30.dp)
-                            .clip(heroBtnShape)
-                            .clickable {
-                                draftVehicleName = state.settings.vehicleName
-                                showEditNameDialog = true
-                            }
-                            .testTag("edit_vehicle_name_button"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
-                        shape = heroBtnShape,
-                        border = BorderStroke(0.8.dp, accent.primary.copy(alpha = 0.28f))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 30.dp)
+                                .clip(heroBtnShape)
+                                .clickable(onClick = onOpenCar3D)
+                                .testTag("open_car_3d_studio_button"),
+                            color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.78f)),
+                            shape = heroBtnShape,
+                            border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (isCompactHero) 10.5.sp else 11.5.sp
+                                text = "3D",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                color = middleAccent,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
                             )
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "تعديل اسم السيارة",
-                                tint = accent.primary,
-                                modifier = Modifier.size(12.dp)
-                            )
+                        }
+
+                        // Compact vehicle badge tucked neatly under Themes
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 30.dp)
+                                .clip(heroBtnShape)
+                                .clickable {
+                                    draftVehicleName = state.settings.vehicleName
+                                    showEditNameDialog = true
+                                }
+                                .testTag("edit_vehicle_name_button"),
+                            color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
+                            shape = heroBtnShape,
+                            border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.28f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = if (isCompactHero) 10.5.sp else 11.5.sp
+                                    ),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "تعديل اسم السيارة",
+                                    tint = middleAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // Car Showcase Zone strictly below Sky Row, shifted slightly right toward the Speedometer
+            // Interactive 3D Car Showcase Zone synced with "سيارتي"
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .graphicsLayer {
-                        translationX = (if (isCompactHero) 10.dp else 18.dp).toPx()
-                    }
             ) {
-                Canvas(
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    val glowCenter = Offset(size.width * 0.52f, size.height * 0.66f)
-                    val glowRadius = (size.maxDimension * 0.46f).coerceAtLeast(1f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accent.primary.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            center = glowCenter,
-                            radius = glowRadius
-                        )
-                    )
-                }
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth(0.84f)
-                        .height(26.dp)
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 2.dp)
-                ) {
-                    drawOval(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.68f),
-                                Color.Black.copy(alpha = 0.32f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width / 2f, size.height / 2f),
-                            radius = size.width * 0.52f
-                        ),
-                        topLeft = Offset.Zero,
-                        size = size
-                    )
-                }
-
-                val heroContext = LocalContext.current
-                val heroImageRequest = remember(heroContext) {
-                    ImageRequest.Builder(heroContext)
-                        .data(R.drawable.img_user_haval_h9)
-                        .precision(Precision.INEXACT)
-                        .size(960, 560)
-                        .build()
-                }
-                AsyncImage(
-                    model = heroImageRequest,
+                Interactive3DHavalCarView(
+                    yawDeg = state.settings.carYawDeg,
+                    pitchDeg = state.settings.carPitchDeg,
+                    accentColor = middleAccent,
                     contentDescription = "سيارتي ${state.settings.vehicleName}",
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.BottomCenter,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 4.dp)
+                    enableDragRotation = true,
+                    showTurntableRing = true,
+                    onOrientationChanged = onSetCarOrientation,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }
@@ -2350,6 +2340,7 @@ private fun HomeBottomTelemetryStrip(
     val engineColor = when {
         state.telemetry.engineTempC >= settings.engineTempWarningC -> StatusCritical
         state.telemetry.engineTempC >= settings.engineTempWarningC - 5 -> com.example.ui.theme.StatusCaution
+        accent.hasCustomMiddleIcons -> accent.middleIconColor
         else -> tabColors.vehicle
     }
     val engineTile = if (settings.showTileEngineTemp) {
@@ -2366,6 +2357,7 @@ private fun HomeBottomTelemetryStrip(
     val gearboxColor = when {
         state.telemetry.gearboxTempC >= settings.gearboxTempWarningC -> StatusCritical
         state.telemetry.gearboxTempC >= settings.gearboxTempWarningC - 5 -> com.example.ui.theme.StatusCaution
+        accent.hasCustomMiddleIcons -> accent.middleIconColor
         else -> accent.secondary
     }
     val gearboxTile = if (settings.showTileGearboxTemp) {
@@ -2388,6 +2380,7 @@ private fun HomeBottomTelemetryStrip(
     val tireColor = when {
         minTirePsi <= settings.tirePressureAlertPsi -> StatusCritical
         minTirePsi < 30 -> com.example.ui.theme.StatusCaution
+        accent.hasCustomMiddleIcons -> accent.middleIconColor
         else -> StatusOptimal
     }
     val tireTile = if (settings.showTileTirePressure) {
@@ -2407,7 +2400,7 @@ private fun HomeBottomTelemetryStrip(
             icon = iconSet.maintenance,
             title = "تذكير الصيانة",
             value = "الزيت $oilRemaining% متبقي",
-            color = tabColors.maintenance,
+            color = if (accent.hasCustomMiddleIcons) accent.middleIconColor else tabColors.maintenance,
             onClick = { onNavigate(CockpitDestination.MAINTENANCE) }
         )
     } else null
@@ -2441,7 +2434,7 @@ private fun HomeBottomTelemetryStrip(
     fun RenderOrderedSlot(key: String, idx: Int, totalCount: Int, slotModifier: Modifier) {
         EditableHomeSlot(
             isEditMode = isEditLayoutMode,
-            accentColor = accent.primary,
+            accentColor = accent.middleIconColor,
             onRemove = { onRemoveWidget(key) },
             slotKey = key,
             isSwapSelected = isEditLayoutMode && selectedSwapTileKey == key,
@@ -2461,8 +2454,8 @@ private fun HomeBottomTelemetryStrip(
                     customScale = fittedTripScale,
                     tripBackgroundTrackingEnabled = settings.tripBackgroundTrackingEnabled,
                     isBackgroundTripTrackerRunning = state.isBackgroundTripTrackerRunning,
-                    accentColor = accent.primary,
-                    secondaryAccentColor = accent.secondary,
+                    accentColor = accent.middleIconColor,
+                    secondaryAccentColor = if (accent.hasCustomMiddleIcons) accent.middleIconColor else accent.secondary,
                     glassColor = glassColor,
                     hudBackgroundAlpha = hudAlpha,
                     onSetTripScale = onSetTripScale,

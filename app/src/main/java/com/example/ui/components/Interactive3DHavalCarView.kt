@@ -1,0 +1,839 @@
+package com.example.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.AnimationState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDecay
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.RotateRight
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.ui.theme.ChakraPetchFontFamily
+import com.example.ui.theme.CockpitCardElevated
+import com.example.ui.theme.CockpitOutline
+import com.example.ui.theme.LocalCockpitAccent
+import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.ObsidianBlack
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+data class CarKeyframeFrame(
+    @DrawableRes val drawableRes: Int,
+    val flipX: Boolean,
+    val blendAlpha: Float,
+    val keyframeYawDeg: Float
+)
+
+private data class CarKeyframeSpec(
+    val yawDeg: Float,
+    @DrawableRes val drawableRes: Int,
+    val flipX: Boolean,
+    val labelAr: String
+)
+
+private val CAR_TURNTABLE_KEYFRAMES = listOf(
+    CarKeyframeSpec(0f, R.drawable.img_h9_angle_front, false, "أمامي مباشر"),
+    CarKeyframeSpec(45f, R.drawable.img_h9_angle_front_side, true, "أمامي مائل يمين"),
+    CarKeyframeSpec(90f, R.drawable.img_h9_angle_side, false, "الجانب الأيمن"),
+    CarKeyframeSpec(135f, R.drawable.img_user_haval_h9, false, "خلفي مائل يمين"),
+    CarKeyframeSpec(180f, R.drawable.img_h9_angle_rear, false, "خلفي مباشر"),
+    CarKeyframeSpec(225f, R.drawable.img_user_haval_h9, true, "خلفي مائل يسار"),
+    CarKeyframeSpec(270f, R.drawable.img_h9_angle_side, true, "الجانب الأيسر"),
+    CarKeyframeSpec(315f, R.drawable.img_h9_angle_front_side, false, "أمامي مائل يسار")
+)
+
+private val CAR_UNIQUE_DRAWABLES = listOf(
+    R.drawable.img_h9_angle_front,
+    R.drawable.img_h9_angle_front_side,
+    R.drawable.img_h9_angle_side,
+    R.drawable.img_user_haval_h9,
+    R.drawable.img_h9_angle_rear
+)
+
+/**
+ * In-memory pre-warmed GPU texture cache for the 5 Haval H9 turntable keyframes.
+ * Pre-decodes on Dispatchers.IO once per app process so 360° drag/fling never hits
+ * Coil async decode latency, disk I/O, or frame drops on car head units.
+ */
+private object CarTurntableBitmapCache {
+    private val painters = ConcurrentHashMap<Int, BitmapPainter>()
+    private val readyCount = mutableIntStateOf(0)
+    private val mutex = Mutex()
+
+    suspend fun ensurePrewarmed(context: Context) {
+        if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
+        val appCtx = context.applicationContext
+        mutex.withLock {
+            if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
+            withContext(Dispatchers.IO) {
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inScaled = false
+                }
+                CAR_UNIQUE_DRAWABLES.forEach { resId ->
+                    if (!painters.containsKey(resId)) {
+                        runCatching {
+                            BitmapFactory.decodeResource(appCtx.resources, resId, opts)?.let { bmp ->
+                                val scaled = if (bmp.width > 880) {
+                                    val targetW = 880
+                                    val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
+                                        .roundToInt()
+                                        .coerceAtLeast(1)
+                                    Bitmap.createScaledBitmap(bmp, targetW, targetH, true).also {
+                                        if (it !== bmp) bmp.recycle()
+                                    }
+                                } else {
+                                    bmp
+                                }
+                                runCatching { scaled.prepareToDraw() }
+                                painters[resId] = BitmapPainter(
+                                    image = scaled.asImageBitmap(),
+                                    filterQuality = FilterQuality.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            readyCount.intValue = painters.size
+        }
+    }
+
+    @Composable
+    fun painterFor(@DrawableRes resId: Int): Painter {
+        val count = readyCount.intValue
+        val cached = remember(resId, count) { painters[resId] }
+        return cached ?: painterResource(id = resId)
+    }
+}
+
+fun normalizeCarYawDeg(yawDeg: Float): Float {
+    val mod = yawDeg % 360f
+    return if (mod < 0f) mod + 360f else mod
+}
+
+fun clampCarPitchDeg(pitchDeg: Float): Float = pitchDeg.coerceIn(-12f, 14f)
+
+fun resolveCarTurntableFrames(yawDeg: Float): Pair<CarKeyframeFrame, CarKeyframeFrame> {
+    val norm = normalizeCarYawDeg(yawDeg)
+    val sectorIndex = ((norm / 45f).toInt()).coerceIn(0, 7)
+    val nextIndex = (sectorIndex + 1) % 8
+    val lower = CAR_TURNTABLE_KEYFRAMES[sectorIndex]
+    val upper = CAR_TURNTABLE_KEYFRAMES[nextIndex]
+    val t = ((norm - lower.yawDeg) / 45f).coerceIn(0f, 1f)
+    return Pair(
+        CarKeyframeFrame(
+            drawableRes = lower.drawableRes,
+            flipX = lower.flipX,
+            blendAlpha = (1f - t).coerceIn(0f, 1f),
+            keyframeYawDeg = lower.yawDeg
+        ),
+        CarKeyframeFrame(
+            drawableRes = upper.drawableRes,
+            flipX = upper.flipX,
+            blendAlpha = t.coerceIn(0f, 1f),
+            keyframeYawDeg = upper.yawDeg
+        )
+    )
+}
+
+fun resolveCarDirectionLabelAr(yawDeg: Float): String {
+    val norm = normalizeCarYawDeg(yawDeg)
+    val nearest = CAR_TURNTABLE_KEYFRAMES.minByOrNull { spec ->
+        val diff = abs(norm - spec.yawDeg)
+        minOf(diff, 360f - diff)
+    }
+    return nearest?.labelAr ?: "خلفي مائل يمين"
+}
+
+private fun shortestYawDelta(fromDeg: Float, toDeg: Float): Float {
+    return ((toDeg - fromDeg + 540f) % 360f) - 180f
+}
+
+@Composable
+fun Interactive3DHavalCarView(
+    yawDeg: Float,
+    pitchDeg: Float,
+    accentColor: Color,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    enableDragRotation: Boolean = true,
+    showTurntableRing: Boolean = true,
+    autoSpinActive: Boolean = false,
+    onLiveAnglePreview: ((Float, Float) -> Unit)? = null,
+    onOrientationChanged: (Float, Float) -> Unit = { _, _ -> }
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        CarTurntableBitmapCache.ensurePrewarmed(context)
+    }
+
+    val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
+    val pitchState = remember { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
+    var isDragging by remember { mutableStateOf(false) }
+    var flingJob by remember { mutableStateOf<Job?>(null) }
+
+    // Sync external angle updates (chips glide smoothly; slider steps snap immediately)
+    LaunchedEffect(yawDeg, autoSpinActive) {
+        if (!isDragging && !autoSpinActive && flingJob?.isActive != true) {
+            val target = normalizeCarYawDeg(yawDeg)
+            val start = normalizeCarYawDeg(yawState.floatValue)
+            val delta = shortestYawDelta(start, target)
+            if (abs(delta) > 12f) {
+                animate(
+                    initialValue = 0f,
+                    targetValue = delta,
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                ) { value, _ ->
+                    yawState.floatValue = normalizeCarYawDeg(start + value)
+                }
+            } else if (abs(delta) > 0.25f) {
+                yawState.floatValue = target
+            }
+        }
+    }
+
+    LaunchedEffect(pitchDeg) {
+        if (!isDragging) {
+            val target = clampCarPitchDeg(pitchDeg)
+            if (abs(pitchState.floatValue - target) > 0.2f) {
+                pitchState.floatValue = target
+            }
+        }
+    }
+
+    // VSync-locked 60fps auto-spin with zero coroutine allocations per frame
+    LaunchedEffect(autoSpinActive) {
+        if (autoSpinActive) {
+            flingJob?.cancel()
+            var lastNanos = 0L
+            while (true) {
+                val nextYaw = withFrameNanos { frameNanos ->
+                    val computed = if (lastNanos != 0L) {
+                        val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                        normalizeCarYawDeg(yawState.floatValue + dtSec * 44f)
+                    } else {
+                        yawState.floatValue
+                    }
+                    lastNanos = frameNanos
+                    computed
+                }
+                yawState.floatValue = nextYaw
+                onLiveAnglePreview?.invoke(nextYaw, pitchState.floatValue)
+            }
+        }
+    }
+
+    // Only recompose Image slot assignment when crossing a 45-degree sector boundary
+    val activeSectorIndex by remember {
+        derivedStateOf {
+            ((normalizeCarYawDeg(yawState.floatValue) / 45f).toInt()).coerceIn(0, 7)
+        }
+    }
+    val lowerSpec = CAR_TURNTABLE_KEYFRAMES[activeSectorIndex]
+    val upperSpec = CAR_TURNTABLE_KEYFRAMES[(activeSectorIndex + 1) % 8]
+
+    val painterA = CarTurntableBitmapCache.painterFor(lowerSpec.drawableRes)
+    val painterB = CarTurntableBitmapCache.painterFor(upperSpec.drawableRes)
+
+    Box(
+        modifier = modifier
+            .then(
+                if (enableDragRotation) {
+                    Modifier.pointerInput(Unit) {
+                        val velocityTracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                flingJob?.cancel()
+                                isDragging = true
+                                velocityTracker.resetTracking()
+                            },
+                            onDragCancel = {
+                                isDragging = false
+                                val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                onOrientationChanged(finalYaw, pitchState.floatValue)
+                            },
+                            onDragEnd = {
+                                isDragging = false
+                                val vx = velocityTracker.calculateVelocity().x
+                                val degPerSec = (-vx * 0.26f).coerceIn(-520f, 520f)
+                                if (abs(degPerSec) > 28f) {
+                                    flingJob = scope.launch {
+                                        val startYaw = normalizeCarYawDeg(yawState.floatValue)
+                                        AnimationState(
+                                            initialValue = startYaw,
+                                            initialVelocity = degPerSec
+                                        ).animateDecay(
+                                            animationSpec = exponentialDecay(frictionMultiplier = 2.4f)
+                                        ) {
+                                            val wrapped = normalizeCarYawDeg(value)
+                                            yawState.floatValue = wrapped
+                                            onLiveAnglePreview?.invoke(wrapped, pitchState.floatValue)
+                                        }
+                                        val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                        onOrientationChanged(finalYaw, pitchState.floatValue)
+                                    }
+                                } else {
+                                    val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                    onOrientationChanged(finalYaw, pitchState.floatValue)
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(
+                                    change.uptimeMillis,
+                                    change.position
+                                )
+                                val nextYaw = normalizeCarYawDeg(yawState.floatValue - dragAmount * 0.45f)
+                                yawState.floatValue = nextYaw
+                                onLiveAnglePreview?.invoke(nextYaw, pitchState.floatValue)
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        // Draw-phase studio glow + 3D orbital turntable ring (zero recomposition per degree)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val glowCenter = Offset(size.width * 0.5f, size.height * 0.68f)
+            val glowRadius = (size.maxDimension * 0.48f).coerceAtLeast(1f)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.16f),
+                        Color.Transparent
+                    ),
+                    center = glowCenter,
+                    radius = glowRadius
+                )
+            )
+
+            if (showTurntableRing) {
+                val ringWidth = size.width * 0.84f
+                val ringHeight = (size.height * 0.22f).coerceIn(18.dp.toPx(), 48.dp.toPx())
+                val topLeft = Offset((size.width - ringWidth) / 2f, size.height - ringHeight - 4.dp.toPx())
+
+                drawOval(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.34f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width / 2f, topLeft.y + ringHeight * 0.5f),
+                        radius = ringWidth * 0.54f
+                    ),
+                    topLeft = topLeft,
+                    size = Size(ringWidth, ringHeight)
+                )
+
+                drawOval(
+                    color = accentColor.copy(alpha = 0.45f),
+                    topLeft = topLeft,
+                    size = Size(ringWidth, ringHeight),
+                    style = Stroke(width = 1.6.dp.toPx())
+                )
+
+                val currentYaw = normalizeCarYawDeg(yawState.floatValue)
+                val rad = (currentYaw - 90f) * (PI / 180.0)
+                val cx = size.width / 2f
+                val cy = topLeft.y + ringHeight / 2f
+                val rx = ringWidth / 2f
+                val ry = ringHeight / 2f
+                val marker = Offset(
+                    x = cx + (cos(rad) * rx).toFloat(),
+                    y = cy + (sin(rad) * ry).toFloat()
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 4.2.dp.toPx(),
+                    center = marker
+                )
+            }
+        }
+
+        // Frame A (lower sector keyframe): transforms run strictly inside RenderNode graphicsLayer
+        Image(
+            painter = painterA,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .graphicsLayer {
+                    val norm = normalizeCarYawDeg(yawState.floatValue)
+                    val t = ((norm - lowerSpec.yawDeg) / 45f).coerceIn(0f, 1f)
+                    val delta = shortestYawDelta(lowerSpec.yawDeg, norm).coerceIn(-45f, 45f)
+                    cameraDistance = 14f * density
+                    alpha = (1f - t).coerceIn(0f, 1f)
+                    scaleX = if (lowerSpec.flipX) -1f else 1f
+                    rotationY = (delta * 0.28f).coerceIn(-12f, 12f)
+                    rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
+                }
+        )
+
+        // Frame B (upper sector keyframe)
+        Image(
+            painter = painterB,
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            alignment = Alignment.BottomCenter,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .graphicsLayer {
+                    val norm = normalizeCarYawDeg(yawState.floatValue)
+                    val t = ((norm - lowerSpec.yawDeg) / 45f).coerceIn(0f, 1f)
+                    val delta = shortestYawDelta(upperSpec.yawDeg, norm).coerceIn(-45f, 45f)
+                    cameraDistance = 14f * density
+                    alpha = t.coerceIn(0f, 1f)
+                    scaleX = if (upperSpec.flipX) -1f else 1f
+                    rotationY = (delta * 0.28f).coerceIn(-12f, 12f)
+                    rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
+                }
+        )
+    }
+}
+
+@Composable
+private fun LiveAngleSubtitle(
+    yawProvider: () -> Float,
+    pitchProvider: () -> Float,
+    accentColor: Color
+) {
+    val roundedYaw by remember { derivedStateOf { yawProvider().roundToInt() } }
+    val roundedPitch by remember { derivedStateOf { pitchProvider().roundToInt() } }
+    val directionLabel by remember { derivedStateOf { resolveCarDirectionLabelAr(yawProvider()) } }
+
+    Text(
+        text = "الزاوية: $roundedYaw° ($directionLabel) • الميلان: $roundedPitch°",
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontFamily = ChakraPetchFontFamily,
+            fontFeatureSettings = "tnum"
+        ),
+        color = accentColor
+    )
+}
+
+@Composable
+fun Car3DStudioCard(
+    vehicleName: String,
+    yawDeg: Float,
+    pitchDeg: Float,
+    isWide: Boolean,
+    onOrientationChange: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+
+    // committedYaw/committedPitch drive chips & sliders; livePreviewYaw/Pitch update only the compact header subtitle at 60fps
+    var committedYaw by remember(yawDeg) { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
+    var committedPitch by remember(pitchDeg) { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
+    val livePreviewYaw = remember(yawDeg) { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
+    val livePreviewPitch = remember(pitchDeg) { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
+    var autoSpinEnabled by remember { mutableStateOf(false) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (autoSpinEnabled) {
+                onOrientationChange(livePreviewYaw.floatValue, livePreviewPitch.floatValue)
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Surface(
+            color = CockpitCardElevated.copy(alpha = 0.88f),
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("car_3d_studio_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(accent.primarySoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RotateRight,
+                                contentDescription = "معاينة ثلاثية الأبعاد 3D",
+                                tint = accent.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "عرض السيارة ثلاثي الأبعاد 3D • $vehicleName",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = textColors.heading
+                            )
+                            LiveAngleSubtitle(
+                                yawProvider = { livePreviewYaw.floatValue },
+                                pitchProvider = { livePreviewPitch.floatValue },
+                                accentColor = accent.primary
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val nextSpin = !autoSpinEnabled
+                                    autoSpinEnabled = nextSpin
+                                    if (!nextSpin) {
+                                        committedYaw = livePreviewYaw.floatValue
+                                        committedPitch = livePreviewPitch.floatValue
+                                        onOrientationChange(committedYaw, committedPitch)
+                                    }
+                                }
+                                .testTag("car_3d_autospin_button"),
+                            color = if (autoSpinEnabled) accent.primary else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (autoSpinEnabled) accent.primary else CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RotateRight,
+                                    contentDescription = "تدوير تلقائي",
+                                    tint = if (autoSpinEnabled) ObsidianBlack else accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (autoSpinEnabled) "إيقاف الدوران" else "دوران 360°",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (autoSpinEnabled) ObsidianBlack else textColors.primary
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    autoSpinEnabled = false
+                                    committedYaw = 135f
+                                    committedPitch = 0f
+                                    livePreviewYaw.floatValue = 135f
+                                    livePreviewPitch.floatValue = 0f
+                                    onOrientationChange(135f, 0f)
+                                }
+                                .testTag("car_3d_reset_button"),
+                            color = CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.RestartAlt,
+                                    contentDescription = "استعادة الزاوية الافتراضية",
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "الافتراضي",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 3D Turntable Interactive Stage (VSync 60fps, zero disk writes or parent recompositions during swipe)
+                Surface(
+                    color = ObsidianBlack.copy(alpha = 0.52f),
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.30f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isWide) 248.dp else 210.dp)
+                        .testTag("car_3d_interactive_stage")
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Interactive3DHavalCarView(
+                            yawDeg = committedYaw,
+                            pitchDeg = committedPitch,
+                            accentColor = accent.middleIconColor,
+                            contentDescription = vehicleName,
+                            enableDragRotation = true,
+                            showTurntableRing = true,
+                            autoSpinActive = autoSpinEnabled,
+                            onLiveAnglePreview = { previewYaw, previewPitch ->
+                                livePreviewYaw.floatValue = previewYaw
+                                livePreviewPitch.floatValue = previewPitch
+                            },
+                            onOrientationChanged = { newYaw, newPitch ->
+                                autoSpinEnabled = false
+                                committedYaw = newYaw
+                                committedPitch = newPitch
+                                livePreviewYaw.floatValue = newYaw
+                                livePreviewPitch.floatValue = newPitch
+                                onOrientationChange(newYaw, newPitch)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+
+                        Surface(
+                            color = ObsidianBlack.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.TouchApp,
+                                    contentDescription = null,
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "اسحب يميناً أو يساراً بسلاسة لتدوير السيارة وحفظ الزاوية",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Quick 8 Directional Angle Presets
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        0f to "واجهة أمامية",
+                        45f to "أمامي يمين",
+                        90f to "جنب يمين",
+                        135f to "خلفي يمين",
+                        180f to "خلفية مباشرة",
+                        225f to "خلفي يسار",
+                        270f to "جنب يسار",
+                        315f to "أمامي يسار"
+                    ).forEach { (presetAngle, label) ->
+                        val diff = abs(normalizeCarYawDeg(committedYaw) - presetAngle)
+                        val selected = minOf(diff, 360f - diff) < 12f
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    autoSpinEnabled = false
+                                    committedYaw = presetAngle
+                                    livePreviewYaw.floatValue = presetAngle
+                                    onOrientationChange(presetAngle, committedPitch)
+                                }
+                                .testTag("car_3d_angle_chip_${presetAngle.toInt()}"),
+                            color = if (selected) accent.primary else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DirectionsCar,
+                                    contentDescription = label,
+                                    tint = if (selected) ObsidianBlack else accent.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "$label (${presetAngle.toInt()}°)",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) ObsidianBlack else textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Fine 360° Yaw + Pitch Tilt Sliders (saved cleanly onValueChangeFinished without disk hitching)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1.35f)) {
+                        Text(
+                            text = "التدوير الأفقي 360° (${committedYaw.roundToInt()}°)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                        Slider(
+                            value = committedYaw.coerceIn(0f, 359f),
+                            onValueChange = {
+                                autoSpinEnabled = false
+                                val next = normalizeCarYawDeg(it)
+                                committedYaw = next
+                                livePreviewYaw.floatValue = next
+                            },
+                            onValueChangeFinished = {
+                                onOrientationChange(committedYaw, committedPitch)
+                            },
+                            valueRange = 0f..359f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = accent.primary,
+                                activeTrackColor = accent.primary,
+                                inactiveTrackColor = CockpitOutline
+                            ),
+                            modifier = Modifier.testTag("car_3d_yaw_slider")
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "زاوية الميلان (${committedPitch.roundToInt()}°)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                        Slider(
+                            value = committedPitch.coerceIn(-12f, 14f),
+                            onValueChange = {
+                                val next = clampCarPitchDeg(it)
+                                committedPitch = next
+                                livePreviewPitch.floatValue = next
+                            },
+                            onValueChangeFinished = {
+                                onOrientationChange(committedYaw, committedPitch)
+                            },
+                            valueRange = -12f..14f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = accent.secondary,
+                                activeTrackColor = accent.secondary,
+                                inactiveTrackColor = CockpitOutline
+                            ),
+                            modifier = Modifier.testTag("car_3d_pitch_slider")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -100,6 +100,8 @@ fun BottomCarbonDock(
     val uiStyle = LocalCockpitUiStyle.current
     val iconSet = uiStyle.iconSet
     val tabColors = state.settings.tabColors
+    val unifiedBottomColor = state.settings.bottomBarUnifiedColorArgb?.let { Color(it.toInt()) }
+    val hasCustomBottomColor = unifiedBottomColor != null
     val tabAlpha = state.settings.tabBackgroundAlpha.coerceIn(0.05f, 0.88f)
     val glassBase = resolveHudGlassColor(
         style = state.settings.hudBackgroundStyle,
@@ -145,49 +147,49 @@ fun BottomCarbonDock(
             titleAr = "التطبيقات",
             icon = iconSet.apps,
             badgeText = "${state.deviceApps.size} تطبيق",
-            tabColor = tabColors.apps
+            tabColor = unifiedBottomColor ?: tabColors.apps
         ),
         CockpitDestination.NAVIGATION.route to BottomDockTab(
             destination = CockpitDestination.NAVIGATION,
             titleAr = "الخرائط",
             icon = iconSet.navigation,
             badgeText = "قوقل ماب",
-            tabColor = tabColors.navigation
+            tabColor = unifiedBottomColor ?: tabColors.navigation
         ),
         CockpitDestination.MEDIA.route to BottomDockTab(
             destination = CockpitDestination.MEDIA,
             titleAr = "القرآن",
             icon = iconSet.media,
             badgeText = state.music.currentTrack.title,
-            tabColor = tabColors.media
+            tabColor = unifiedBottomColor ?: tabColors.media
         ),
         CockpitDestination.MAINTENANCE.route to BottomDockTab(
             destination = CockpitDestination.MAINTENANCE,
             titleAr = "الصيانة",
             icon = iconSet.maintenance,
             badgeText = "الزيت $oilRemaining%",
-            tabColor = tabColors.maintenance
+            tabColor = unifiedBottomColor ?: tabColors.maintenance
         ),
         CockpitDestination.VEHICLE.route to BottomDockTab(
             destination = CockpitDestination.VEHICLE,
             titleAr = "السيارة",
             icon = iconSet.vehicle,
             badgeText = "${state.telemetry.engineTempC}°C • ${state.telemetry.frontLeftTire.pressurePsi} PSI",
-            tabColor = tabColors.vehicle
+            tabColor = unifiedBottomColor ?: tabColors.vehicle
         ),
         CockpitDestination.CUSTOMIZE.route to BottomDockTab(
             destination = CockpitDestination.CUSTOMIZE,
             titleAr = "الإعدادات",
             icon = iconSet.customize,
             badgeText = "الثيمات والشفافية",
-            tabColor = tabColors.customize
+            tabColor = unifiedBottomColor ?: tabColors.customize
         ),
         CockpitDestination.PHONE.route to BottomDockTab(
             destination = CockpitDestination.PHONE,
             titleAr = "الاتصال",
             icon = iconSet.phone,
             badgeText = if (state.connectivity.isBluetoothConnected) "جوال متصل" else "ربط الجوال",
-            tabColor = tabColors.phone
+            tabColor = unifiedBottomColor ?: tabColors.phone
         )
     )
     val tabs = state.settings.visibleDockTabs.mapNotNull { allTabsByRoute[it] }
@@ -254,6 +256,8 @@ fun BottomCarbonDock(
                     fitAllTabs = fitAllTabs,
                     glassBaseColor = glassBase,
                     tabAlpha = tabAlpha,
+                    unifiedBottomColor = unifiedBottomColor,
+                    hasCustomBottomColor = hasCustomBottomColor,
                     isEditLayoutMode = isEditLayoutMode,
                     selectedSwapRoute = selectedSwapRoute,
                     onClickTab = ::handleTabTap,
@@ -329,6 +333,8 @@ private fun ConnectedAndroidBottomBar(
     fitAllTabs: Boolean,
     glassBaseColor: Color,
     tabAlpha: Float,
+    unifiedBottomColor: Color? = null,
+    hasCustomBottomColor: Boolean = false,
     isEditLayoutMode: Boolean,
     selectedSwapRoute: String?,
     onClickTab: (BottomDockTab) -> Unit,
@@ -337,6 +343,7 @@ private fun ConnectedAndroidBottomBar(
     onSetDockTabVisible: (String, Boolean) -> Unit
 ) {
     val accent = LocalCockpitAccent.current
+    val barHighlightColor = unifiedBottomColor ?: accent.primary
     val barShape = if (uiStyle.dockBarMode == DockBarMode.CONNECTED_ANDROID_LINE) {
         RoundedCornerShape(26.dp)
     } else {
@@ -353,12 +360,12 @@ private fun ConnectedAndroidBottomBar(
         color = Color.Transparent,
         shape = barShape,
         border = BorderStroke(
-            width = 1.dp,
+            width = if (hasCustomBottomColor) 1.4.dp else 1.dp,
             brush = Brush.horizontalGradient(
                 listOf(
-                    accent.primary.copy(alpha = 0.42f),
-                    Color.White.copy(alpha = 0.20f),
-                    accent.primary.copy(alpha = 0.42f)
+                    barHighlightColor.copy(alpha = 0.65f),
+                    barHighlightColor.copy(alpha = if (hasCustomBottomColor) 0.45f else 0.20f),
+                    barHighlightColor.copy(alpha = 0.65f)
                 )
             )
         )
@@ -397,6 +404,7 @@ private fun ConnectedAndroidBottomBar(
                         uiStyle = uiStyle,
                         isSelected = currentDestination == tab.destination,
                         isShortScreen = isShortScreen,
+                        hasCustomBottomColor = hasCustomBottomColor,
                         isEditLayoutMode = isEditLayoutMode,
                         isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.destination.route,
                         canMoveEarlier = idx > 0,
@@ -413,7 +421,10 @@ private fun ConnectedAndroidBottomBar(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(if (isShortScreen) 28.dp else 36.dp)
-                                .background(Color.White.copy(alpha = 0.16f))
+                                .background(
+                                    if (hasCustomBottomColor) barHighlightColor.copy(alpha = 0.34f)
+                                    else Color.White.copy(alpha = 0.16f)
+                                )
                         )
                     }
                 }
@@ -429,6 +440,7 @@ private fun ConnectedAndroidTabSlot(
     uiStyle: CockpitUiStylePreset,
     isSelected: Boolean,
     isShortScreen: Boolean,
+    hasCustomBottomColor: Boolean = false,
     isEditLayoutMode: Boolean,
     isSwapSource: Boolean,
     canMoveEarlier: Boolean,
@@ -461,6 +473,7 @@ private fun ConnectedAndroidTabSlot(
                     isSwapSource -> swapHighlightColor.copy(alpha = 0.24f)
                     isEditLayoutMode -> accent.primary.copy(alpha = 0.08f)
                     isSelected -> activeTint.copy(alpha = 0.16f)
+                    hasCustomBottomColor -> activeTint.copy(alpha = 0.07f)
                     else -> Color.Transparent
                 }
             )
@@ -493,15 +506,15 @@ private fun ConnectedAndroidTabSlot(
                 }
             )
             .drawBehind {
-                if (isSelected && !isEditLayoutMode) {
-                    val lineW = size.width * 0.42f
+                if ((isSelected || hasCustomBottomColor) && !isEditLayoutMode) {
+                    val lineW = size.width * if (isSelected) 0.44f else 0.26f
                     val startX = (size.width - lineW) / 2f
                     val y = size.height - 2.dp.toPx()
                     drawLine(
-                        color = activeTint,
+                        color = if (isSelected) activeTint else activeTint.copy(alpha = 0.58f),
                         start = Offset(startX, y),
                         end = Offset(startX + lineW, y),
-                        strokeWidth = 2.4.dp.toPx()
+                        strokeWidth = (if (isSelected) 2.4f else 1.5f).dp.toPx()
                     )
                 }
             }
@@ -514,16 +527,30 @@ private fun ConnectedAndroidTabSlot(
             verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 2.dp else 3.dp)
         ) {
             if (drawableRes != null) {
-                Image(
-                    painter = painterResource(id = drawableRes),
-                    contentDescription = tab.titleAr,
-                    modifier = Modifier.size(if (isShortScreen) 26.dp else 30.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(if (isShortScreen) 28.dp else 32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .then(
+                            if (hasCustomBottomColor || isSelected) {
+                                Modifier.background(activeTint.copy(alpha = if (isSelected) 0.24f else 0.14f))
+                            } else {
+                                Modifier
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = drawableRes),
+                        contentDescription = tab.titleAr,
+                        modifier = Modifier.size(if (isShortScreen) 25.dp else 29.dp)
+                    )
+                }
             } else {
                 Icon(
                     imageVector = tab.icon,
                     contentDescription = tab.titleAr,
-                    tint = if (isSelected || isSwapSource) activeTint else Color.White.copy(alpha = 0.94f),
+                    tint = if (isSelected || isSwapSource || hasCustomBottomColor) activeTint else Color.White.copy(alpha = 0.94f),
                     modifier = Modifier.size(if (isShortScreen) 22.dp else 25.dp)
                 )
             }
@@ -536,7 +563,7 @@ private fun ConnectedAndroidTabSlot(
                 color = when {
                     isSwapSource -> swapHighlightColor
                     isEditLayoutMode -> accent.primary
-                    isSelected -> activeTint
+                    isSelected || hasCustomBottomColor -> activeTint
                     else -> textColors.heading
                 },
                 maxLines = 1,

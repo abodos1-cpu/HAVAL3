@@ -22,19 +22,68 @@ data class CockpitTextColors(
     val secondary: Color = TextSecondary
 )
 
-val LocalCockpitAccent = staticCompositionLocalOf { CockpitAccentTheme.LUXURY_GOLD }
+@Immutable
+data class CockpitAccentPalette(
+    val primary: Color,
+    val primarySoft: Color,
+    val secondary: Color,
+    val glow: Color,
+    val topIconColor: Color = primary,
+    val middleIconColor: Color = primary,
+    val hasCustomPrimary: Boolean = false,
+    val hasCustomTopIcons: Boolean = false,
+    val hasCustomMiddleIcons: Boolean = false
+)
+
+fun resolveCockpitAccentPalette(
+    accentTheme: CockpitAccentTheme,
+    customPrimaryArgb: Long? = null,
+    customTopIconsArgb: Long? = null,
+    customMiddleIconsArgb: Long? = null
+): CockpitAccentPalette {
+    val hasPrimary = customPrimaryArgb != null
+    val resolvedPrimary = customPrimaryArgb?.let { Color(it.toInt()) } ?: accentTheme.primary
+    val resolvedSoft = if (hasPrimary) resolvedPrimary.copy(alpha = 0.22f) else accentTheme.primarySoft
+    val resolvedSecondary = if (hasPrimary) lerp(resolvedPrimary, Color.White, 0.26f) else accentTheme.secondary
+    val resolvedGlow = if (hasPrimary) resolvedPrimary else accentTheme.glow
+    val resolvedTop = customTopIconsArgb?.let { Color(it.toInt()) } ?: resolvedPrimary
+    val resolvedMiddle = customMiddleIconsArgb?.let { Color(it.toInt()) } ?: resolvedPrimary
+    return CockpitAccentPalette(
+        primary = resolvedPrimary,
+        primarySoft = resolvedSoft,
+        secondary = resolvedSecondary,
+        glow = resolvedGlow,
+        topIconColor = resolvedTop,
+        middleIconColor = resolvedMiddle,
+        hasCustomPrimary = hasPrimary,
+        hasCustomTopIcons = customTopIconsArgb != null,
+        hasCustomMiddleIcons = customMiddleIconsArgb != null
+    )
+}
+
+val LocalCockpitAccent = staticCompositionLocalOf {
+    resolveCockpitAccentPalette(CockpitAccentTheme.LUXURY_GOLD)
+}
 val LocalCockpitTextColors = staticCompositionLocalOf { CockpitTextColors() }
 val LocalCockpitUiStyle = staticCompositionLocalOf { CockpitUiStylePreset.CLASSIC_GOLD_PILL }
 
 fun resolveCockpitTextColors(
     preset: CockpitTextColorPreset,
     accentTheme: CockpitAccentTheme
+): CockpitTextColors = resolveCockpitTextColors(
+    preset = preset,
+    accent = resolveCockpitAccentPalette(accentTheme)
+)
+
+fun resolveCockpitTextColors(
+    preset: CockpitTextColorPreset,
+    accent: CockpitAccentPalette
 ): CockpitTextColors {
     return when (preset) {
         CockpitTextColorPreset.THEME_HARMONY -> CockpitTextColors(
-            primary = lerp(Color(0xFFF8FAFC), accentTheme.primary, 0.14f),
-            heading = lerp(Color(0xFFF8FAFC), accentTheme.primary, 0.34f),
-            secondary = lerp(Color(0xFFCBD5E1), accentTheme.secondary, 0.22f)
+            primary = lerp(Color(0xFFF8FAFC), accent.primary, 0.14f),
+            heading = lerp(Color(0xFFF8FAFC), accent.primary, 0.34f),
+            secondary = lerp(Color(0xFFCBD5E1), accent.secondary, 0.22f)
         )
         CockpitTextColorPreset.PURE_WHITE -> CockpitTextColors(
             primary = Color(0xFFFFFFFF),
@@ -67,6 +116,9 @@ fun resolveCockpitTextColors(
 @Composable
 fun HavalCockpitTheme(
     accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
+    customAccentColorArgb: Long? = null,
+    topIconsColorArgb: Long? = null,
+    middleIconsColorArgb: Long? = null,
     uiStylePreset: CockpitUiStylePreset = CockpitUiStylePreset.CLASSIC_GOLD_PILL,
     fontFamilyPreset: CockpitFontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
     fontScaleMultiplier: Float = 1.12f,
@@ -74,8 +126,16 @@ fun HavalCockpitTheme(
     fontColorPreset: CockpitTextColorPreset = CockpitTextColorPreset.THEME_HARMONY,
     content: @Composable () -> Unit
 ) {
-    val textColors = remember(fontColorPreset, accentTheme) {
-        resolveCockpitTextColors(fontColorPreset, accentTheme)
+    val accentPalette = remember(accentTheme, customAccentColorArgb, topIconsColorArgb, middleIconsColorArgb) {
+        resolveCockpitAccentPalette(
+            accentTheme = accentTheme,
+            customPrimaryArgb = customAccentColorArgb,
+            customTopIconsArgb = topIconsColorArgb,
+            customMiddleIconsArgb = middleIconsColorArgb
+        )
+    }
+    val textColors = remember(fontColorPreset, accentPalette) {
+        resolveCockpitTextColors(fontColorPreset, accentPalette)
     }
     val typography = remember(fontFamilyPreset, fontScaleMultiplier, boldTextEnabled) {
         buildCockpitTypography(
@@ -94,11 +154,11 @@ fun HavalCockpitTheme(
     }
 
     val colorScheme = darkColorScheme(
-        primary = accentTheme.primary,
+        primary = accentPalette.primary,
         onPrimary = ObsidianBlack,
-        primaryContainer = accentTheme.primarySoft,
-        onPrimaryContainer = accentTheme.primary,
-        secondary = accentTheme.secondary,
+        primaryContainer = accentPalette.primarySoft,
+        onPrimaryContainer = accentPalette.primary,
+        secondary = accentPalette.secondary,
         onSecondary = ObsidianBlack,
         secondaryContainer = CockpitCardElevated,
         onSecondaryContainer = textColors.primary,
@@ -115,7 +175,7 @@ fun HavalCockpitTheme(
     )
 
     CompositionLocalProvider(
-        LocalCockpitAccent provides accentTheme,
+        LocalCockpitAccent provides accentPalette,
         LocalCockpitTextColors provides textColors,
         LocalCockpitUiStyle provides uiStylePreset
     ) {

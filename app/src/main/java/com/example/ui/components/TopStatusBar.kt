@@ -201,7 +201,7 @@ fun TopStatusBar(
             )
             .drawBehind {
                 drawLine(
-                    color = accent.primary.copy(alpha = 0.30f),
+                    color = accent.topIconColor.copy(alpha = 0.34f),
                     start = Offset(0f, size.height),
                     end = Offset(size.width, size.height),
                     strokeWidth = 1.dp.toPx()
@@ -221,13 +221,13 @@ fun TopStatusBar(
                     ) {
                         HavalLogoHeader(
                             canNavigateBack = canNavigateBack,
-                            accentColor = accent.primary,
+                            accentColor = accent.topIconColor,
                             onClick = onBackToHome
                         )
                         TopClockAndDateBlock(
                             clockDate = clockDate,
                             headingColor = textColors.heading,
-                            accentColor = accent.primary,
+                            accentColor = accent.topIconColor,
                             compact = true
                         )
                     }
@@ -264,7 +264,7 @@ fun TopStatusBar(
                         longitude = longitude,
                         compassCustomScale = compassCustomScale,
                         glassColor = glassColor,
-                        accentColor = accent.primary,
+                        accentColor = accent.topIconColor,
                         activeIconScale = activeIconScale,
                         horizontalAlign = horizontalAlign,
                         onOpenLayoutEditor = onOpenLayoutEditor,
@@ -290,7 +290,7 @@ fun TopStatusBar(
                 ) {
                     HavalLogoHeader(
                         canNavigateBack = canNavigateBack,
-                        accentColor = accent.primary,
+                        accentColor = accent.topIconColor,
                         onClick = onBackToHome
                     )
 
@@ -327,7 +327,7 @@ fun TopStatusBar(
                         longitude = longitude,
                         compassCustomScale = compassCustomScale,
                         glassColor = glassColor,
-                        accentColor = accent.primary,
+                        accentColor = accent.topIconColor,
                         activeIconScale = activeIconScale,
                         horizontalAlign = horizontalAlign,
                         onOpenLayoutEditor = onOpenLayoutEditor,
@@ -345,7 +345,7 @@ fun TopStatusBar(
                     TopClockAndDateBlock(
                         clockDate = clockDate,
                         headingColor = textColors.heading,
-                        accentColor = accent.primary,
+                        accentColor = accent.topIconColor,
                         compact = false,
                         modifier = Modifier.padding(end = 2.dp)
                     )
@@ -961,8 +961,9 @@ private fun ConnectivityStatusChip(
     val uiStyle = LocalCockpitUiStyle.current
     val chipShape = uiStyle.cardShape(compact = true)
     val statusColor = when {
+        accent.hasCustomTopIcons -> if (isConnected) accent.topIconColor else accent.topIconColor.copy(alpha = 0.62f)
         isConnected -> StatusOptimal
-        neutralWhenDisconnected -> accent.primary
+        neutralWhenDisconnected -> accent.topIconColor
         else -> StatusCritical
     }
     Surface(
@@ -1019,7 +1020,11 @@ private fun MiniGoogleMapShortcut(
     val accent = LocalCockpitAccent.current
     val uiStyle = LocalCockpitUiStyle.current
     val tileShape = uiStyle.cardShape(compact = true)
-    val statusColor = if (isConnected) StatusOptimal else StatusCritical
+    val statusColor = when {
+        accent.hasCustomTopIcons -> accent.topIconColor
+        isConnected -> StatusOptimal
+        else -> StatusCritical
+    }
     Surface(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -1027,18 +1032,18 @@ private fun MiniGoogleMapShortcut(
             .clip(tileShape)
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
-        color = if (isSelected) accent.primarySoft else surfaceColor,
+        color = if (isSelected) accent.topIconColor.copy(alpha = 0.22f) else surfaceColor,
         shape = tileShape,
         border = BorderStroke(
             width = if (isSelected) 1.8.dp else uiStyle.borderWidthDp.dp,
-            color = if (isSelected) accent.primary else statusColor.copy(alpha = 0.65f)
+            color = if (isSelected) accent.topIconColor else statusColor.copy(alpha = 0.65f)
         )
     ) {
         Column(
             modifier = Modifier
                 .themeSurfaceDecorator(
                     mode = uiStyle.surfaceDecoratorMode,
-                    highlightColor = if (isSelected) accent.primary else statusColor,
+                    highlightColor = if (isSelected) accent.topIconColor else statusColor,
                     isActive = isSelected
                 )
                 .padding(horizontal = (6f * scale).dp, vertical = 3.dp),
@@ -1056,7 +1061,7 @@ private fun MiniGoogleMapShortcut(
                     fontSize = (8.8f * scale).sp,
                     fontWeight = FontWeight.Bold
                 ),
-                color = if (isSelected) accent.primary else statusColor,
+                color = if (isSelected) accent.topIconColor else statusColor,
                 maxLines = 1
             )
         }

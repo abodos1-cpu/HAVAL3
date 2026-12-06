@@ -14,10 +14,12 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.compose.ui.graphics.lerp
 import com.example.data.telemetry.ObdAdapterType
+import com.example.ui.theme.CockpitAccentPalette
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.CockpitUiStylePreset
 import com.example.ui.theme.ReadyThemePreset
+import com.example.ui.theme.ReadyThemePresets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -164,6 +166,19 @@ fun resolveHudGlassColor(
     return base.copy(alpha = safeAlpha)
 }
 
+fun resolveHudGlassColor(
+    style: HudBackgroundStyle,
+    accent: CockpitAccentPalette,
+    alpha: Float
+): Color {
+    val safeAlpha = alpha.coerceIn(0.03f, 0.92f)
+    val base = when (style) {
+        HudBackgroundStyle.THEME_HARMONY -> lerp(Color(0xFF070C14), accent.primary, 0.16f)
+        else -> style.swatchColor
+    }
+    return base.copy(alpha = safeAlpha)
+}
+
 data class TabColorConfig(
     val apps: Color = Color(0xFF38BDF8),
     val navigation: Color = Color(0xFFF59E0B),
@@ -281,7 +296,13 @@ data class CockpitSettings(
     val tripBackgroundTrackingEnabled: Boolean = true,
     val engineTempWarningC: Int = 105,
     val gearboxTempWarningC: Int = 105,
-    val tirePressureAlertPsi: Int = 25
+    val tirePressureAlertPsi: Int = 25,
+    val carYawDeg: Float = 135f,
+    val carPitchDeg: Float = 0f,
+    val customAccentColorArgb: Long? = null,
+    val topIconsColorArgb: Long? = null,
+    val middleIconsColorArgb: Long? = null,
+    val bottomBarUnifiedColorArgb: Long? = null
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -365,18 +386,30 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ENGINE_TEMP_WARNING_C = intPreferencesKey("engine_temp_warning_c")
         val GEARBOX_TEMP_WARNING_C = intPreferencesKey("gearbox_temp_warning_c")
         val TIRE_PRESSURE_ALERT_PSI = intPreferencesKey("tire_pressure_alert_psi")
+        val CAR_YAW_DEG = floatPreferencesKey("car_yaw_deg")
+        val CAR_PITCH_DEG = floatPreferencesKey("car_pitch_deg")
+        val CUSTOM_ACCENT_COLOR_ARGB = longPreferencesKey("custom_accent_color_argb")
+        val TOP_ICONS_COLOR_ARGB = longPreferencesKey("top_icons_color_argb")
+        val MIDDLE_ICONS_COLOR_ARGB = longPreferencesKey("middle_icons_color_argb")
+        val BOTTOM_BAR_UNIFIED_COLOR_ARGB = longPreferencesKey("bottom_bar_unified_color_argb")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
         val accent = CockpitAccentTheme.fromId(
             prefs[Keys.ACCENT_THEME] ?: CockpitAccentTheme.LUXURY_GOLD.id
         )
+        val customAccentArgb = prefs[Keys.CUSTOM_ACCENT_COLOR_ARGB]
+        val topIconsColorArgb = prefs[Keys.TOP_ICONS_COLOR_ARGB]
+        val middleIconsColorArgb = prefs[Keys.MIDDLE_ICONS_COLOR_ARGB]
+        val bottomUnifiedColorArgb = prefs[Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB]
+        val effectiveDefaultPrimary = customAccentArgb?.let { Color(it.toInt()) } ?: accent.primary
+        val effectiveDefaultSecondary = if (customAccentArgb != null) lerp(effectiveDefaultPrimary, Color.White, 0.26f) else accent.secondary
         val defaultTab = TabColorConfig(
-            apps = accent.secondary,
+            apps = effectiveDefaultSecondary,
             navigation = Color(0xFFF59E0B),
             media = Color(0xFFFB923C),
-            maintenance = accent.primary,
-            vehicle = accent.primary,
+            maintenance = effectiveDefaultPrimary,
+            vehicle = effectiveDefaultPrimary,
             customize = Color(0xFFCBD5E1),
             phone = Color(0xFF34D399)
         )
@@ -501,7 +534,13 @@ class CockpitPreferencesRepository(private val context: Context) {
             tripBackgroundTrackingEnabled = prefs[Keys.TRIP_BACKGROUND_TRACKING_ENABLED] ?: true,
             engineTempWarningC = (prefs[Keys.ENGINE_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
             gearboxTempWarningC = (prefs[Keys.GEARBOX_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
-            tirePressureAlertPsi = (prefs[Keys.TIRE_PRESSURE_ALERT_PSI] ?: 25).coerceIn(18, 29)
+            tirePressureAlertPsi = (prefs[Keys.TIRE_PRESSURE_ALERT_PSI] ?: 25).coerceIn(18, 29),
+            carYawDeg = (((prefs[Keys.CAR_YAW_DEG] ?: 135f) % 360f) + 360f) % 360f,
+            carPitchDeg = (prefs[Keys.CAR_PITCH_DEG] ?: 0f).coerceIn(-12f, 14f),
+            customAccentColorArgb = customAccentArgb,
+            topIconsColorArgb = topIconsColorArgb,
+            middleIconsColorArgb = middleIconsColorArgb,
+            bottomBarUnifiedColorArgb = bottomUnifiedColorArgb
         )
     }
 
@@ -742,7 +781,10 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setAccentTheme(theme: CockpitAccentTheme) {
-        updatePrefs { it[Keys.ACCENT_THEME] = theme.id }
+        updatePrefs {
+            it[Keys.ACCENT_THEME] = theme.id
+            it.remove(Keys.CUSTOM_ACCENT_COLOR_ARGB)
+        }
     }
 
     suspend fun applyReadyThemePreset(preset: ReadyThemePreset) {
@@ -756,6 +798,10 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SPEEDOMETER_BAR_COLOR] = preset.barColorPreset.id
             prefs[Keys.FONT_FAMILY_PRESET] = preset.fontFamilyPreset.id
             prefs[Keys.FONT_COLOR_PRESET] = preset.fontColorPreset.id
+            prefs.remove(Keys.CUSTOM_ACCENT_COLOR_ARGB)
+            prefs.remove(Keys.TOP_ICONS_COLOR_ARGB)
+            prefs.remove(Keys.MIDDLE_ICONS_COLOR_ARGB)
+            prefs.remove(Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB)
             if (preset.tabColors.size >= 5) {
                 prefs[Keys.TAB_COLOR_APPS] = preset.tabColors[0].toArgb().toLong()
                 prefs[Keys.TAB_COLOR_NAV] = preset.tabColors[1].toArgb().toLong()
@@ -771,6 +817,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setTabColor(route: String, color: Color) {
         val argb = color.toArgb().toLong()
         updatePrefs { prefs ->
+            prefs.remove(Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB)
             when (route) {
                 "apps" -> prefs[Keys.TAB_COLOR_APPS] = argb
                 "navigation" -> prefs[Keys.TAB_COLOR_NAV] = argb
@@ -786,6 +833,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setAllTabsColor(color: Color) {
         val argb = color.toArgb().toLong()
         updatePrefs { prefs ->
+            prefs[Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB] = argb
             prefs[Keys.TAB_COLOR_APPS] = argb
             prefs[Keys.TAB_COLOR_NAV] = argb
             prefs[Keys.TAB_COLOR_MEDIA] = argb
@@ -793,6 +841,114 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.TAB_COLOR_VEHICLE] = argb
             prefs[Keys.TAB_COLOR_CUSTOM] = argb
             prefs[Keys.TAB_COLOR_PHONE] = argb
+        }
+    }
+
+    suspend fun setCarOrientation(yawDeg: Float, pitchDeg: Float) {
+        val normYaw = ((yawDeg % 360f) + 360f) % 360f
+        val clampedPitch = pitchDeg.coerceIn(-12f, 14f)
+        updatePrefs {
+            it[Keys.CAR_YAW_DEG] = normYaw
+            it[Keys.CAR_PITCH_DEG] = clampedPitch
+        }
+    }
+
+    suspend fun setCustomAccentColor(color: Color?) {
+        updatePrefs { prefs ->
+            if (color == null) {
+                prefs.remove(Keys.CUSTOM_ACCENT_COLOR_ARGB)
+            } else {
+                prefs[Keys.CUSTOM_ACCENT_COLOR_ARGB] = color.toArgb().toLong()
+                prefs[Keys.SPEEDOMETER_BAR_COLOR] = SpeedometerBarColorPreset.THEME_AUTO.id
+            }
+        }
+    }
+
+    suspend fun setTopIconsColor(color: Color?) {
+        updatePrefs { prefs ->
+            if (color == null) prefs.remove(Keys.TOP_ICONS_COLOR_ARGB)
+            else prefs[Keys.TOP_ICONS_COLOR_ARGB] = color.toArgb().toLong()
+        }
+    }
+
+    suspend fun setMiddleIconsColor(color: Color?) {
+        updatePrefs { prefs ->
+            if (color == null) {
+                prefs.remove(Keys.MIDDLE_ICONS_COLOR_ARGB)
+            } else {
+                prefs[Keys.MIDDLE_ICONS_COLOR_ARGB] = color.toArgb().toLong()
+                prefs[Keys.SPEEDOMETER_BAR_COLOR] = SpeedometerBarColorPreset.THEME_AUTO.id
+            }
+        }
+    }
+
+    suspend fun setBottomBarUnifiedColor(color: Color?) {
+        updatePrefs { prefs ->
+            if (color == null) {
+                prefs.remove(Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB)
+            } else {
+                val argb = color.toArgb().toLong()
+                prefs[Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB] = argb
+                prefs[Keys.TAB_COLOR_APPS] = argb
+                prefs[Keys.TAB_COLOR_NAV] = argb
+                prefs[Keys.TAB_COLOR_MEDIA] = argb
+                prefs[Keys.TAB_COLOR_MAINT] = argb
+                prefs[Keys.TAB_COLOR_VEHICLE] = argb
+                prefs[Keys.TAB_COLOR_CUSTOM] = argb
+                prefs[Keys.TAB_COLOR_PHONE] = argb
+            }
+        }
+    }
+
+    suspend fun setUnifiedAllColors(color: Color) {
+        val argb = color.toArgb().toLong()
+        updatePrefs { prefs ->
+            prefs[Keys.CUSTOM_ACCENT_COLOR_ARGB] = argb
+            prefs[Keys.TOP_ICONS_COLOR_ARGB] = argb
+            prefs[Keys.MIDDLE_ICONS_COLOR_ARGB] = argb
+            prefs[Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB] = argb
+            prefs[Keys.SPEEDOMETER_BAR_COLOR] = SpeedometerBarColorPreset.THEME_AUTO.id
+            prefs[Keys.TAB_COLOR_APPS] = argb
+            prefs[Keys.TAB_COLOR_NAV] = argb
+            prefs[Keys.TAB_COLOR_MEDIA] = argb
+            prefs[Keys.TAB_COLOR_MAINT] = argb
+            prefs[Keys.TAB_COLOR_VEHICLE] = argb
+            prefs[Keys.TAB_COLOR_CUSTOM] = argb
+            prefs[Keys.TAB_COLOR_PHONE] = argb
+        }
+    }
+
+    suspend fun resetCustomColorsToThemeDefault() {
+        updatePrefs { prefs ->
+            prefs.remove(Keys.CUSTOM_ACCENT_COLOR_ARGB)
+            prefs.remove(Keys.TOP_ICONS_COLOR_ARGB)
+            prefs.remove(Keys.MIDDLE_ICONS_COLOR_ARGB)
+            prefs.remove(Keys.BOTTOM_BAR_UNIFIED_COLOR_ARGB)
+            val uiStyle = CockpitUiStylePreset.fromId(
+                prefs[Keys.UI_STYLE_PRESET] ?: CockpitUiStylePreset.CLASSIC_GOLD_PILL.id
+            )
+            val matchingPreset = ReadyThemePresets.presets.firstOrNull { it.uiStylePreset == uiStyle }
+            if (matchingPreset != null) {
+                prefs[Keys.SPEEDOMETER_BAR_COLOR] = matchingPreset.barColorPreset.id
+                if (matchingPreset.tabColors.size >= 5) {
+                    prefs[Keys.TAB_COLOR_APPS] = matchingPreset.tabColors[0].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_NAV] = matchingPreset.tabColors[1].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_MEDIA] = matchingPreset.tabColors[2].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_MAINT] = matchingPreset.tabColors[0].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_VEHICLE] = matchingPreset.tabColors[3].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_CUSTOM] = matchingPreset.tabColors[4].toArgb().toLong()
+                    prefs[Keys.TAB_COLOR_PHONE] = matchingPreset.tabColors[2].toArgb().toLong()
+                }
+            } else {
+                prefs[Keys.SPEEDOMETER_BAR_COLOR] = SpeedometerBarColorPreset.THEME_AUTO.id
+                prefs.remove(Keys.TAB_COLOR_APPS)
+                prefs.remove(Keys.TAB_COLOR_NAV)
+                prefs.remove(Keys.TAB_COLOR_MEDIA)
+                prefs.remove(Keys.TAB_COLOR_MAINT)
+                prefs.remove(Keys.TAB_COLOR_VEHICLE)
+                prefs.remove(Keys.TAB_COLOR_CUSTOM)
+                prefs.remove(Keys.TAB_COLOR_PHONE)
+            }
         }
     }
 

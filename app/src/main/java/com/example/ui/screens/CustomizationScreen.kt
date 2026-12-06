@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -63,6 +64,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,13 +74,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.example.R
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -94,6 +96,7 @@ import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.ui.CockpitDestination
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.CockpitLayoutEditorContent
+import com.example.ui.components.Interactive3DHavalCarView
 import com.example.ui.components.LauncherUtils
 import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.ScenicBackgroundCanvas
@@ -149,6 +152,12 @@ fun CustomizationScreen(
     onSelectAccentTheme: (CockpitAccentTheme) -> Unit,
     onSetTabColor: (String, Color) -> Unit,
     onSetAllTabsColor: (Color) -> Unit,
+    onSetCustomAccentColor: (Color?) -> Unit = {},
+    onSetTopIconsColor: (Color?) -> Unit = {},
+    onSetMiddleIconsColor: (Color?) -> Unit = {},
+    onSetBottomBarUnifiedColor: (Color?) -> Unit = {},
+    onSetUnifiedAllColors: (Color) -> Unit = {},
+    onResetCustomColorsToDefault: () -> Unit = {},
     onHudBackgroundStyleChange: (HudBackgroundStyle) -> Unit,
     onAllTransparencyChange: (Float) -> Unit,
     onHudBackgroundAlphaChange: (Float) -> Unit,
@@ -315,14 +324,16 @@ fun CustomizationScreen(
                         )
                     )
             ) {
-                AsyncImage(
-                    model = R.drawable.img_user_haval_h9,
+                Interactive3DHavalCarView(
+                    yawDeg = settings.carYawDeg,
+                    pitchDeg = settings.carPitchDeg,
+                    accentColor = accent.middleIconColor,
                     contentDescription = settings.vehicleName,
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterEnd,
+                    enableDragRotation = false,
+                    showTurntableRing = true,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 )
                 Box(
                     modifier = Modifier
@@ -757,6 +768,18 @@ fun CustomizationScreen(
                 }
             }
         }
+
+        // 1.1 Unified Color Customization for ALL 15 Themes + Top / Middle / Bottom Bars Together
+        UnifiedThemeAndBarsColorCard(
+            settings = settings,
+            cardGlassColor = cardGlassColor,
+            onSetCustomAccentColor = onSetCustomAccentColor,
+            onSetTopIconsColor = onSetTopIconsColor,
+            onSetMiddleIconsColor = onSetMiddleIconsColor,
+            onSetBottomBarUnifiedColor = onSetBottomBarUnifiedColor,
+            onSetUnifiedAllColors = onSetUnifiedAllColors,
+            onResetCustomColorsToDefault = onResetCustomColorsToDefault
+        )
         }
 
         // 1.2 Independent 15 Background Photos Switcher (changes background image only!)
@@ -2122,4 +2145,337 @@ private fun ThemeUiStyleMiniPreview(preset: ReadyThemePreset) {
         }
     }
 }
+
+@Composable
+private fun UnifiedThemeAndBarsColorCard(
+    settings: CockpitSettings,
+    cardGlassColor: Color,
+    onSetCustomAccentColor: (Color?) -> Unit,
+    onSetTopIconsColor: (Color?) -> Unit,
+    onSetMiddleIconsColor: (Color?) -> Unit,
+    onSetBottomBarUnifiedColor: (Color?) -> Unit,
+    onSetUnifiedAllColors: (Color) -> Unit,
+    onResetCustomColorsToDefault: () -> Unit
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
+
+    // 0 = All together, 1 = Theme Accent, 2 = Top Bar, 3 = Middle Tiles & Speedo, 4 = Bottom Bar
+    var targetZone by remember { mutableIntStateOf(0) }
+
+    val activeZoneColor = when (targetZone) {
+        1 -> accent.primary
+        2 -> accent.topIconColor
+        3 -> accent.middleIconColor
+        4 -> settings.bottomBarUnifiedColorArgb?.let { Color(it.toInt()) } ?: accent.primary
+        else -> accent.primary
+    }
+
+    val hsvArray = remember { FloatArray(3) }
+    android.graphics.Color.colorToHSV(activeZoneColor.toArgb(), hsvArray)
+    var hueDeg by remember(targetZone, activeZoneColor) { mutableFloatStateOf(hsvArray[0]) }
+    var brightnessVal by remember(targetZone, activeZoneColor) {
+        mutableFloatStateOf(hsvArray[2].coerceIn(0.40f, 0.96f))
+    }
+
+    val applyToTarget: (Color) -> Unit = { chosen ->
+        when (targetZone) {
+            0 -> onSetUnifiedAllColors(chosen)
+            1 -> onSetCustomAccentColor(chosen)
+            2 -> onSetTopIconsColor(chosen)
+            3 -> onSetMiddleIconsColor(chosen)
+            4 -> onSetBottomBarUnifiedColor(chosen)
+        }
+    }
+
+    val richSwatches = remember {
+        listOf(
+            "ذهبي" to Color(0xFFE5B84B),
+            "عسلي" to Color(0xFFF59E0B),
+            "رمال" to Color(0xFFD4A373),
+            "أبيض لؤلؤي" to Color(0xFFF8FAFC),
+            "أحمر رياضي" to Color(0xFFEF4444),
+            "وردي كرزي" to Color(0xFFF43F5E),
+            "سماوي" to Color(0xFF38BDF8),
+            "أزرق ملكي" to Color(0xFF3B82F6),
+            "تركواز" to Color(0xFF00E5FF),
+            "أخضر زمردي" to Color(0xFF10B981),
+            "أخضر نعناعي" to Color(0xFF34D399),
+            "بنفسجي" to Color(0xFFA855F7),
+            "لافندر" to Color(0xFFC084FC),
+            "نحاسي" to Color(0xFFEA580C),
+            "تيتانيوم" to Color(0xFF94A3B8),
+            "نيون ليموني" to Color(0xFFA3E635)
+        )
+    }
+
+    val hasAnyOverride = settings.customAccentColorArgb != null ||
+        settings.topIconsColorArgb != null ||
+        settings.middleIconsColorArgb != null ||
+        settings.bottomBarUnifiedColorArgb != null
+
+    Surface(
+        color = cardGlassColor,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.2.dp, accent.primary.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("unified_color_editor_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SectionHeaderWithSave(
+                icon = Icons.Rounded.Palette,
+                title = "تعديل ألوان الثيمات والأيقونات (السفلية والعلوية والوسطية)",
+                saveTag = "save_unified_colors_button",
+                toastText = "تم حفظ ألوان الثيم والأيقونات ✓"
+            )
+
+            Text(
+                text = "عدّل لون جميع الثيمات الـ 15 ولون أيقونات الشريط العلوي والوسطي والسفلي معاً بضغطة واحدة أو كل قسم على حدة:",
+                style = MaterialTheme.typography.bodySmall,
+                color = textColors.secondary
+            )
+
+            // Target selector chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    0 to "الكل معاً (الثيم + الأيقونات)",
+                    1 to "لون الثيم العام",
+                    2 to "الأيقونات العلوية",
+                    3 to "الأيقونات الوسطية والعداد",
+                    4 to "الأيقونات السفلية"
+                ).forEach { (idx, label) ->
+                    val chosen = targetZone == idx
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { targetZone = idx }
+                            .testTag("color_target_$idx"),
+                        color = if (chosen) accent.primary else CockpitCardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (chosen) accent.primary else CockpitOutline)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (chosen) ObsidianBlack else textColors.heading
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live Zone Preview Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val bottomSwatch = settings.bottomBarUnifiedColorArgb?.let { Color(it.toInt()) } ?: accent.primary
+                listOf(
+                    "العلوية" to accent.topIconColor,
+                    "الوسطية" to accent.middleIconColor,
+                    "السفلية" to bottomSwatch
+                ).forEach { (zoneName, zoneColor) ->
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        color = CockpitCardElevated.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, zoneColor.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .clip(CircleShape)
+                                    .background(zoneColor)
+                            )
+                            Text(
+                                text = zoneName,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = textColors.primary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 16 Quick Rich Color Swatches
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                richSwatches.forEachIndexed { idx, (nameAr, swatchColor) ->
+                    val isSelected = activeZoneColor.toArgb() == swatchColor.toArgb()
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                applyToTarget(swatchColor)
+                                Toast.makeText(context, "تم تطبيق اللون ($nameAr) ✓", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(4.dp)
+                            .testTag("unified_swatch_$idx")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = "مختار",
+                                    tint = if (swatchColor.luminance() > 0.5f) ObsidianBlack else Color.White
+                                )
+                            }
+                        }
+                        Text(
+                            text = nameAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) accent.primary else textColors.secondary
+                        )
+                    }
+                }
+            }
+
+            // Free Custom Color Sliders (Hue + Brightness)
+            val customPreviewColor = Color.hsv(
+                hue = hueDeg.coerceIn(0f, 360f),
+                saturation = 0.86f,
+                value = brightnessVal.coerceIn(0.40f, 0.96f)
+            )
+
+            Text(
+                text = "تدرج لوني حر (اختر أي درجة لون تناسبك):",
+                style = MaterialTheme.typography.labelSmall,
+                color = textColors.secondary
+            )
+            Slider(
+                value = hueDeg,
+                onValueChange = { hueDeg = it },
+                valueRange = 0f..360f,
+                colors = SliderDefaults.colors(
+                    thumbColor = customPreviewColor,
+                    activeTrackColor = customPreviewColor,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("unified_hue_slider")
+            )
+
+            Text(
+                text = "درجة السطوع: ${(brightnessVal * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = textColors.secondary
+            )
+            Slider(
+                value = brightnessVal,
+                onValueChange = { brightnessVal = it },
+                valueRange = 0.40f..0.96f,
+                colors = SliderDefaults.colors(
+                    thumbColor = customPreviewColor,
+                    activeTrackColor = customPreviewColor,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("unified_value_slider")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            applyToTarget(customPreviewColor)
+                            Toast.makeText(context, "تم تطبيق اللون المخصص ✓", Toast.LENGTH_SHORT).show()
+                        }
+                        .testTag("apply_custom_hsv_color_button"),
+                    color = customPreviewColor,
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ColorLens,
+                            contentDescription = "تطبيق اللون المخصص",
+                            tint = if (customPreviewColor.luminance() > 0.5f) ObsidianBlack else Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (targetZone == 0) "تطبيق على الكل معاً" else "تطبيق على القسم المحدد",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (customPreviewColor.luminance() > 0.5f) ObsidianBlack else Color.White
+                        )
+                    }
+                }
+
+                if (hasAnyOverride) {
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onResetCustomColorsToDefault()
+                                Toast.makeText(context, "تمت استعادة ألوان الثيم الافتراضية ✓", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("reset_custom_colors_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = "استعادة ألوان الثيم الافتراضية",
+                                tint = accent.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "الافتراضي",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = textColors.heading
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 
