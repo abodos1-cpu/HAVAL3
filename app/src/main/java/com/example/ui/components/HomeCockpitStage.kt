@@ -866,20 +866,22 @@ private fun VehicleHeroPanel(
                         translationX = (if (isCompactHero) 10.dp else 18.dp).toPx()
                     }
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    accent.primary.copy(alpha = 0.14f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(0.55f, 0.74f),
-                                radius = 640f
-                            )
+                Canvas(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    val glowCenter = Offset(size.width * 0.52f, size.height * 0.66f)
+                    val glowRadius = (size.maxDimension * 0.46f).coerceAtLeast(1f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.primary.copy(alpha = 0.14f),
+                                Color.Transparent
+                            ),
+                            center = glowCenter,
+                            radius = glowRadius
                         )
-                )
+                    )
+                }
 
                 Canvas(
                     modifier = Modifier
