@@ -305,7 +305,8 @@ data class CockpitSettings(
     val customAccentColorArgb: Long? = null,
     val topIconsColorArgb: Long? = null,
     val middleIconsColorArgb: Long? = null,
-    val bottomBarUnifiedColorArgb: Long? = null
+    val bottomBarUnifiedColorArgb: Long? = null,
+    val preferredPhoneAppPackage: String = ""
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -397,6 +398,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TOP_ICONS_COLOR_ARGB = longPreferencesKey("top_icons_color_argb")
         val MIDDLE_ICONS_COLOR_ARGB = longPreferencesKey("middle_icons_color_argb")
         val BOTTOM_BAR_UNIFIED_COLOR_ARGB = longPreferencesKey("bottom_bar_unified_color_argb")
+        val PREFERRED_PHONE_APP_PACKAGE = stringPreferencesKey("preferred_phone_app_package")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -547,7 +549,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             customAccentColorArgb = customAccentArgb,
             topIconsColorArgb = topIconsColorArgb,
             middleIconsColorArgb = middleIconsColorArgb,
-            bottomBarUnifiedColorArgb = bottomUnifiedColorArgb
+            bottomBarUnifiedColorArgb = bottomUnifiedColorArgb,
+            preferredPhoneAppPackage = prefs[Keys.PREFERRED_PHONE_APP_PACKAGE].orEmpty().trim()
         )
     }
 
@@ -1204,5 +1207,9 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setTirePressureAlertPsi(psi: Int) {
         updatePrefs { it[Keys.TIRE_PRESSURE_ALERT_PSI] = psi.coerceIn(18, 29) }
+    }
+
+    suspend fun setPreferredPhoneAppPackage(packageName: String) {
+        updatePrefs { it[Keys.PREFERRED_PHONE_APP_PACKAGE] = packageName.trim() }
     }
 }

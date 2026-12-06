@@ -1192,6 +1192,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun toggleMusicShuffle() = audioEngine.toggleShuffle()
     fun toggleMusicRepeat() = audioEngine.toggleRepeat()
     fun addLocalAudioFile(uri: Uri) = audioEngine.addLocalAudioUri(uri)
+    fun setPreferredPhoneAppPackage(packageName: String) {
+        viewModelScope.launch { prefsRepo.setPreferredPhoneAppPackage(packageName) }
+    }
 
     override fun onCleared() {
         super.onCleared()

@@ -24,7 +24,8 @@ import kotlinx.coroutines.flow.update
 data class SystemConnectivityState(
     val isInternetConnected: Boolean = false,
     val isNetworkConnected: Boolean = false,
-    val isBluetoothConnected: Boolean = false
+    val isBluetoothConnected: Boolean = false,
+    val isBluetoothEnabled: Boolean = false
 )
 
 class SystemConnectivityMonitor(private val context: Context) {
@@ -89,6 +90,10 @@ class SystemConnectivityMonitor(private val context: Context) {
                 addAction(BluetoothAdapter.ACTION_CONNECTION_STATE_CHANGED)
                 addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
                 addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
+                addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED)
+                addAction("android.bluetooth.headsetclient.profile.action.CONNECTION_STATE_CHANGED")
+                addAction("android.bluetooth.a2dp-sink.profile.action.CONNECTION_STATE_CHANGED")
+                addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
@@ -164,8 +169,30 @@ class SystemConnectivityMonitor(private val context: Context) {
             false
         }
 
+        val adapter = try {
+            bluetoothManager?.adapter
+        } catch (_: Exception) {
+            null
+        }
+
         val isBtAdapterEnabled = try {
-            bluetoothManager?.adapter?.isEnabled == true
+            adapter?.isEnabled == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Exception) {
+            false
+        }
+
+        val hasConnectedBondedDevice = try {
+            if (isBtAdapterEnabled && adapter != null) {
+                val isConnectedMethod = BluetoothDevice::class.java.getMethod("isConnected")
+                @Suppress("MissingPermission")
+                adapter.bondedDevices.orEmpty().any { dev ->
+                    runCatching { isConnectedMethod.invoke(dev) as? Boolean == true }.getOrDefault(false)
+                }
+            } else {
+                false
+            }
         } catch (_: SecurityException) {
             false
         } catch (_: Exception) {
@@ -173,7 +200,10 @@ class SystemConnectivityMonitor(private val context: Context) {
         }
 
         _state.update {
-            it.copy(isBluetoothConnected = hasAudioBtDevice || hasPanBtNetwork || isBtAdapterEnabled)
+            it.copy(
+                isBluetoothEnabled = isBtAdapterEnabled,
+                isBluetoothConnected = hasAudioBtDevice || hasPanBtNetwork || hasConnectedBondedDevice
+            )
         }
     }
 

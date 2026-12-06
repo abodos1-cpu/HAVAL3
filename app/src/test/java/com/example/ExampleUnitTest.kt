@@ -2,7 +2,11 @@ package com.example
 
 import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
+import com.example.data.phone.HeadUnitPhoneAppCategory
+import com.example.data.phone.classifyHeadUnitPhonePackage
 import com.example.data.phone.cleanDialablePhoneNumber
+import com.example.data.phone.formatWhatsAppPhoneDigits
+import com.example.data.phone.isObdOrAccessoryBluetoothName
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -447,9 +451,42 @@ class ExampleUnitTest {
         assertEquals(androidx.compose.ui.graphics.Color(topHex.toInt()), customPalette.topIconColor)
         assertEquals(androidx.compose.ui.graphics.Color(middleHex.toInt()), customPalette.middleIconColor)
 
-        // Phone dial sanitization
+        // Phone dial sanitization & Head-Unit Call Bridge classification
         assertEquals("+966501234567", cleanDialablePhoneNumber(" +966 50-123-4567 "))
         assertEquals("*900#", cleanDialablePhoneNumber(" *900# "))
         assertEquals("0551234567", cleanDialablePhoneNumber("055+123 4567"))
+
+        assertEquals("966501234567", formatWhatsAppPhoneDigits("0501234567"))
+        assertEquals("966501234567", formatWhatsAppPhoneDigits("+966 50 123 4567"))
+        assertEquals("966501234567", formatWhatsAppPhoneDigits("00966501234567"))
+        assertEquals("966501234567", formatWhatsAppPhoneDigits("501234567"))
+
+        assertTrue(isObdOrAccessoryBluetoothName("OBDII"))
+        assertTrue(isObdOrAccessoryBluetoothName("vLinker MC"))
+        assertTrue(!isObdOrAccessoryBluetoothName("iPhone 15 Pro"))
+        assertTrue(!isObdOrAccessoryBluetoothName("Galaxy S24 Ultra"))
+
+        assertEquals(
+            HeadUnitPhoneAppCategory.OEM_BT_PHONE,
+            classifyHeadUnitPhonePackage("com.syu.bt", "بلوتوث", "com.example", hasSimAccount = false)
+        )
+        assertEquals(
+            HeadUnitPhoneAppCategory.CARPLAY_BRIDGE,
+            classifyHeadUnitPhonePackage("com.zjinnova.zlink", "ZLINK", "com.example", hasSimAccount = false)
+        )
+        assertEquals(
+            HeadUnitPhoneAppCategory.VOIP_CALL,
+            classifyHeadUnitPhonePackage("com.whatsapp", "WhatsApp", "com.example", hasSimAccount = false)
+        )
+        assertNull(
+            classifyHeadUnitPhonePackage("com.syu.btmusic", "موسيقى البلوتوث", "com.example", hasSimAccount = false)
+        )
+        assertNull(
+            classifyHeadUnitPhonePackage("com.google.android.dialer", "الهاتف", "com.example", hasSimAccount = false)
+        )
+        assertEquals(
+            HeadUnitPhoneAppCategory.SYSTEM_TELECOM,
+            classifyHeadUnitPhonePackage("com.google.android.dialer", "الهاتف", "com.example", hasSimAccount = true)
+        )
     }
 }

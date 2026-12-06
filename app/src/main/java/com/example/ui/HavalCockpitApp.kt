@@ -595,6 +595,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 connectivity = state.connectivity,
                                                 hudBackgroundStyle = state.settings.hudBackgroundStyle,
                                                 hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
+                                                preferredPhoneAppPackage = state.settings.preferredPhoneAppPackage,
+                                                onSelectPreferredPhoneApp = viewModel::setPreferredPhoneAppPackage,
                                                 onRequestBluetoothPermission = {
                                                     bluetoothPermissionLauncher.launch(bluetoothPermissions)
                                                 },
