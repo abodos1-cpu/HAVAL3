@@ -16,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -80,13 +81,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
 import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.TopIconsAlignment
@@ -926,6 +928,7 @@ private fun LiveConnectivityStatusCluster(
             MiniGoogleMapShortcut(
                 isConnected = hasGpsLock || connectivity.isInternetConnected,
                 isSelected = isMiniMapOpen,
+                surfaceColor = surfaceColor,
                 scale = scale,
                 onClick = onToggleMiniMap
             )
@@ -992,6 +995,7 @@ private fun ConnectivityStatusChip(
 private fun MiniGoogleMapShortcut(
     isConnected: Boolean,
     isSelected: Boolean,
+    surfaceColor: Color,
     scale: Float = 1.0f,
     onClick: () -> Unit
 ) {
@@ -1001,158 +1005,36 @@ private fun MiniGoogleMapShortcut(
     val statusColor = if (isConnected) StatusOptimal else StatusCritical
     Surface(
         modifier = Modifier
-            .size(width = (48f * scale).dp.coerceAtLeast(46.dp), height = 48.dp)
+            .heightIn(min = 48.dp)
+            .widthIn(min = (44f * scale).dp)
             .clip(tileShape)
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
-        color = Color(0xFFF1F5F9),
+        color = if (isSelected) accent.primarySoft else surfaceColor,
         shape = tileShape,
         border = BorderStroke(
-            width = if (isSelected) 2.dp else 1.3.dp,
-            color = if (isSelected) accent.primary else statusColor.copy(alpha = 0.85f)
+            width = if (isSelected) 1.8.dp else uiStyle.borderWidthDp.dp,
+            color = if (isSelected) accent.primary else statusColor.copy(alpha = 0.65f)
         )
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Classic recognizable Google Maps 4-color road tile + iconic multicolored teardrop pin
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-
-                // Clean map tile base (cream/pale road grey + green park + blue water)
-                drawRect(color = Color(0xFFECEFF1))
-
-                // Green park quadrant (top-left)
-                val parkPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w * 0.56f, 0f)
-                    lineTo(w * 0.28f, h * 0.58f)
-                    lineTo(0f, h * 0.48f)
-                    close()
-                }
-                drawPath(parkPath, color = Color(0xFF66BB6A))
-
-                // Blue water / river region (right-bottom)
-                val waterPath = Path().apply {
-                    moveTo(w * 0.62f, h * 0.36f)
-                    lineTo(w, h * 0.16f)
-                    lineTo(w, h)
-                    lineTo(w * 0.34f, h)
-                    close()
-                }
-                drawPath(waterPath, color = Color(0xFF64B5F6))
-
-                // Diagonal crisp white avenue
-                drawLine(
-                    color = Color.White,
-                    start = Offset(0f, h * 0.66f),
-                    end = Offset(w, h * 0.18f),
-                    strokeWidth = 3.8.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                // Cross road
-                drawLine(
-                    color = Color.White,
-                    start = Offset(w * 0.24f, 0f),
-                    end = Offset(w * 0.72f, h),
-                    strokeWidth = 3.2.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-                // Golden-yellow highway stripe
-                drawLine(
-                    color = Color(0xFFFBBC05),
-                    start = Offset(0f, h * 0.30f),
-                    end = Offset(w * 0.92f, h * 0.88f),
-                    strokeWidth = 2.6.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                // Iconic Google Maps multicolored drop pin in center
-                val cx = w * 0.50f
-                val headY = h * 0.36f
-                val pinR = (minOf(w, h) * 0.25f)
-                val tipY = headY + pinR * 1.95f
-
-                // Drop shadow under pin
-                drawCircle(
-                    color = Color(0x44000000),
-                    radius = pinR * 0.55f,
-                    center = Offset(cx, tipY + 1.dp.toPx())
-                )
-
-                val pinPath = Path().apply {
-                    moveTo(cx, tipY)
-                    cubicTo(
-                        cx - pinR * 0.55f, headY + pinR * 0.95f,
-                        cx - pinR, headY + pinR * 0.40f,
-                        cx - pinR, headY
-                    )
-                    cubicTo(
-                        cx - pinR, headY - pinR * 0.62f,
-                        cx - pinR * 0.55f, headY - pinR,
-                        cx, headY - pinR
-                    )
-                    cubicTo(
-                        cx + pinR * 0.55f, headY - pinR,
-                        cx + pinR, headY - pinR * 0.62f,
-                        cx + pinR, headY
-                    )
-                    cubicTo(
-                        cx + pinR, headY + pinR * 0.40f,
-                        cx + pinR * 0.55f, headY + pinR * 0.95f,
-                        cx, tipY
-                    )
-                    close()
-                }
-
-                // Clip inside teardrop and paint classic 4 Google Maps colors (Red, Yellow, Green, Blue)
-                clipPath(pinPath) {
-                    // Red top arch
-                    drawRect(
-                        color = Color(0xFFEA4335),
-                        topLeft = Offset(cx - pinR, headY - pinR),
-                        size = androidx.compose.ui.geometry.Size(pinR * 2f, pinR * 0.86f)
-                    )
-                    // Yellow left shoulder
-                    drawRect(
-                        color = Color(0xFFFBBC05),
-                        topLeft = Offset(cx - pinR, headY - pinR * 0.14f),
-                        size = androidx.compose.ui.geometry.Size(pinR, pinR * 1.05f)
-                    )
-                    // Blue right wing
-                    drawRect(
-                        color = Color(0xFF4285F4),
-                        topLeft = Offset(cx, headY - pinR * 0.28f),
-                        size = androidx.compose.ui.geometry.Size(pinR, pinR * 1.35f)
-                    )
-                    // Green lower tip
-                    drawRect(
-                        color = Color(0xFF34A853),
-                        topLeft = Offset(cx - pinR, headY + pinR * 0.72f),
-                        size = androidx.compose.ui.geometry.Size(pinR * 2f, pinR * 1.4f)
-                    )
-                }
-
-                // Crisp white border around pin & center white hole
-                drawPath(
-                    path = pinPath,
-                    color = Color.White,
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = pinR * 0.42f,
-                    center = Offset(cx, headY)
-                )
-            }
-
-            // Tiny live connectivity status dot in top-start corner
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(3.dp)
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(statusColor)
+        Column(
+            modifier = Modifier.padding(horizontal = (6f * scale).dp, vertical = 3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.ic_google_maps_classic),
+                contentDescription = "الخريطة المصغرة",
+                modifier = Modifier.size((21f * scale).dp.coerceIn(18.dp, 26.dp))
+            )
+            Text(
+                text = "خريطة",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = (8.8f * scale).sp,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = if (isSelected) accent.primary else statusColor,
+                maxLines = 1
             )
         }
     }
@@ -1541,6 +1423,7 @@ private fun TopStatusBarOrderedIconsRow(
                             MiniGoogleMapShortcut(
                                 isConnected = hasGpsLock || connectivity.isInternetConnected,
                                 isSelected = isMiniMapOpen,
+                                surfaceColor = glassColor,
                                 scale = activeIconScale,
                                 onClick = if (isEditLayoutMode) {
                                     { onSelectSwapKey(key) }
