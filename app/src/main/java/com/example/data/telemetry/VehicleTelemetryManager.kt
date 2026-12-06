@@ -434,13 +434,11 @@ class VehicleTelemetryManager(
             Float.MAX_VALUE
         }
         val elapsed = now - lastRoadLookupMillis
-        val minRefreshMeters = if (speedKmh >= 50) 80f else 32f
-        val minRefreshMs = if (speedKmh >= 50) 4_500L else 7_000L
+        val minRefreshMeters = if (speedKmh >= 50) 75f else 32f
+        val minRefreshMs = if (speedKmh >= 50) 4_000L else 6_500L
         if (prevLat != null && distMeters < minRefreshMeters && elapsed < minRefreshMs) return
-        if (roadLookupJob?.isActive == true && distMeters < 350f) return
+        if (roadLookupJob?.isActive == true && distMeters < 300f) return
 
-        lastRoadLookupLat = lat
-        lastRoadLookupLon = lon
         lastRoadLookupMillis = now
 
         roadLookupJob?.cancel()
@@ -452,11 +450,16 @@ class VehicleTelemetryManager(
                 speedKmh = speedKmh
             ) ?: return@launch
 
+            lastRoadLookupLat = lat
+            lastRoadLookupLon = lon
+
             val candidateStreet = info.streetName?.trim()?.takeIf { it.isNotEmpty() }
             val newLimit = info.speedLimitKmh
             val oldStreet = _state.value.currentStreetName?.trim()
+            val oldLimit = _state.value.gpsRoadSpeedLimitKmh
+            val isDowngradingSpeedLimit = newLimit != null && oldLimit != null && newLimit < oldLimit
 
-            // Intersection anti-flicker: require 2 consistent samples before switching to a different side street
+            // Intersection anti-flicker: require 2 consistent samples before switching onto a slower side/service road
             val confirmedNewStreet: String? = when {
                 candidateStreet == null -> null
                 oldStreet == null -> {
@@ -469,7 +472,7 @@ class VehicleTelemetryManager(
                     pendingStreetHits = 0
                     candidateStreet
                 }
-                distMeters >= 65f -> {
+                (!isDowngradingSpeedLimit && distMeters >= 65f) || distMeters >= 240f -> {
                     pendingStreetName = null
                     pendingStreetHits = 0
                     candidateStreet

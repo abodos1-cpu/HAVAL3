@@ -118,6 +118,8 @@ import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.ThemeDecoratedIcon
+import com.example.ui.theme.themeSurfaceDecorator
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -516,10 +518,16 @@ fun LiveCompassIndicator(
             )
         ) {
             Row(
-                modifier = Modifier.padding(
-                    horizontal = if (compactTopBar) (6f * iconScale).dp else (8f * activeScale.coerceIn(0.85f, 1.25f)).dp,
-                    vertical = 4.dp
-                ),
+                modifier = Modifier
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = if (hasGpsLock) StatusOptimal else accentColor,
+                        isActive = hasGpsLock
+                    )
+                    .padding(
+                        horizontal = if (compactTopBar) (6f * iconScale).dp else (8f * activeScale.coerceIn(0.85f, 1.25f)).dp,
+                        vertical = 4.dp
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 7.dp)
             ) {
@@ -879,8 +887,9 @@ private fun LiveConnectivityStatusCluster(
         }
 
         if (showConnectivity) {
+            val topIconSet = LocalCockpitUiStyle.current.iconSet
             ConnectivityStatusChip(
-                icon = Icons.Rounded.DirectionsCar,
+                icon = topIconSet.obd,
                 label = "OBD",
                 isConnected = isObdConnected,
                 surfaceColor = surfaceColor,
@@ -891,7 +900,7 @@ private fun LiveConnectivityStatusCluster(
             )
 
             ConnectivityStatusChip(
-                icon = Icons.Rounded.GpsFixed,
+                icon = topIconSet.gps,
                 label = "GPS",
                 isConnected = hasGpsLock,
                 surfaceColor = surfaceColor,
@@ -902,7 +911,7 @@ private fun LiveConnectivityStatusCluster(
             )
 
             ConnectivityStatusChip(
-                icon = Icons.Rounded.Language,
+                icon = topIconSet.internet,
                 label = "نت",
                 isConnected = connectivity.isInternetConnected,
                 surfaceColor = surfaceColor,
@@ -913,7 +922,7 @@ private fun LiveConnectivityStatusCluster(
             )
 
             ConnectivityStatusChip(
-                icon = Icons.Rounded.Bluetooth,
+                icon = topIconSet.bluetooth,
                 label = "بلوتوث",
                 isConnected = connectivity.isBluetoothConnected,
                 surfaceColor = surfaceColor,
@@ -968,15 +977,23 @@ private fun ConnectivityStatusChip(
         border = BorderStroke(uiStyle.borderWidthDp.dp, statusColor.copy(alpha = 0.65f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = (5f * scale).dp, vertical = 4.dp),
+            modifier = Modifier
+                .themeSurfaceDecorator(
+                    mode = uiStyle.surfaceDecoratorMode,
+                    highlightColor = statusColor,
+                    isActive = isConnected
+                )
+                .padding(horizontal = (5f * scale).dp, vertical = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
+            ThemeDecoratedIcon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = statusColor,
-                modifier = Modifier.size((15f * scale).dp)
+                badgeMode = uiStyle.iconBadgeMode,
+                iconSize = (15f * scale).dp,
+                containerSize = (21f * scale).dp
             )
             Text(
                 text = label,
@@ -1018,7 +1035,13 @@ private fun MiniGoogleMapShortcut(
         )
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = (6f * scale).dp, vertical = 3.dp),
+            modifier = Modifier
+                .themeSurfaceDecorator(
+                    mode = uiStyle.surfaceDecoratorMode,
+                    highlightColor = if (isSelected) accent.primary else statusColor,
+                    isActive = isSelected
+                )
+                .padding(horizontal = (6f * scale).dp, vertical = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -1049,7 +1072,8 @@ fun ProfessionalWeatherPill(
     modifier: Modifier = Modifier
 ) {
     val textColors = LocalCockpitTextColors.current
-    val weatherShape = LocalCockpitUiStyle.current.cardShape(compact = true)
+    val uiStyle = LocalCockpitUiStyle.current
+    val weatherShape = uiStyle.cardShape(compact = true)
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -1059,11 +1083,17 @@ fun ProfessionalWeatherPill(
             .testTag("weather_pill"),
         color = surfaceColor,
         shape = weatherShape,
-        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
+        border = BorderStroke(uiStyle.borderWidthDp.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
-                modifier = Modifier.padding(horizontal = (6f * scale).dp, vertical = 4.dp),
+                modifier = Modifier
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = Color(0xFF38BDF8),
+                        isActive = false
+                    )
+                    .padding(horizontal = (6f * scale).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
@@ -1481,15 +1511,23 @@ private fun TopLayoutEditorButton(
             border = BorderStroke(if (isEditLayoutMode) 1.5.dp else uiStyle.borderWidthDp.dp, accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),
+                modifier = Modifier
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = accentColor,
+                        isActive = isEditLayoutMode
+                    )
+                    .padding(horizontal = (7f * scale).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
+                ThemeDecoratedIcon(
                     imageVector = uiStyle.iconSet.layoutEditor,
                     contentDescription = "تعديل الواجهة والأيقونات",
                     tint = accentColor,
-                    modifier = Modifier.size((15f * scale).dp)
+                    badgeMode = uiStyle.iconBadgeMode,
+                    iconSize = (15f * scale).dp,
+                    containerSize = (21f * scale).dp
                 )
                 Text(
                     text = if (isEditLayoutMode) "إنهاء" else "الواجهة",
@@ -1527,15 +1565,23 @@ private fun ScreenDimensionsButton(
             border = BorderStroke(uiStyle.borderWidthDp.dp, accentColor.copy(alpha = 0.45f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),
+                modifier = Modifier
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = accentColor,
+                        isActive = false
+                    )
+                    .padding(horizontal = (7f * scale).dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AspectRatio,
+                ThemeDecoratedIcon(
+                    imageVector = uiStyle.iconSet.dimensions,
                     contentDescription = "تعديل أبعاد الشاشة",
                     tint = accentColor,
-                    modifier = Modifier.size((15f * scale).dp)
+                    badgeMode = uiStyle.iconBadgeMode,
+                    iconSize = (15f * scale).dp,
+                    containerSize = (21f * scale).dp
                 )
                 Text(
                     text = "الأبعاد",

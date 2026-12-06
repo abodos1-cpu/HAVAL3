@@ -63,6 +63,7 @@ import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.ThemeDecoratedIcon
 import com.example.ui.theme.themeSurfaceDecorator
 import java.util.Locale
 import kotlin.math.abs
@@ -163,11 +164,13 @@ fun HomeTripMeterWidget(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Route,
+                        ThemeDecoratedIcon(
+                            imageVector = uiStyle.iconSet.tripMeter,
                             contentDescription = "عداد الرحلة",
                             tint = accentColor,
-                            modifier = Modifier.size(14.dp)
+                            badgeMode = uiStyle.iconBadgeMode,
+                            iconSize = 13.dp,
+                            containerSize = 20.dp
                         )
                         Text(
                             text = "الرحلة",
@@ -190,17 +193,18 @@ fun HomeTripMeterWidget(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val actionShape = uiStyle.cardShape(compact = true)
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.16f))
+                                .clip(actionShape)
+                                .background(accentColor.copy(alpha = 0.14f))
                                 .clickable { showTuneDialog = true }
                                 .testTag("trip_tune_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Tune,
+                                imageVector = uiStyle.iconSet.tripTune,
                                 contentDescription = "تعديل وتصفير عداد الرحلة",
                                 tint = accentColor,
                                 modifier = Modifier.size(13.dp)
@@ -210,8 +214,8 @@ fun HomeTripMeterWidget(
                         Box(
                             modifier = Modifier
                                 .size(24.dp)
-                                .clip(CircleShape)
-                                .background(secondaryAccentColor.copy(alpha = 0.16f))
+                                .clip(actionShape)
+                                .background(secondaryAccentColor.copy(alpha = 0.14f))
                                 .clickable {
                                     onResetAllTrips()
                                     Toast.makeText(context, "تم تصفير مسافة ووقت الرحلة", Toast.LENGTH_SHORT).show()
@@ -220,7 +224,7 @@ fun HomeTripMeterWidget(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.RestartAlt,
+                                imageVector = uiStyle.iconSet.tripReset,
                                 contentDescription = "تصفير سريع للرحلة",
                                 tint = accentColor,
                                 modifier = Modifier.size(13.dp)

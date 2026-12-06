@@ -774,6 +774,8 @@ private fun VehicleHeroPanel(
                 }
 
                 // Visual Left in RTL: Themes 4K + compact Haval H9 pill tucked underneath
+                val heroUiStyle = LocalCockpitUiStyle.current
+                val heroBtnShape = heroUiStyle.cardShape(compact = true)
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -781,23 +783,31 @@ private fun VehicleHeroPanel(
                     Surface(
                         modifier = Modifier
                             .heightIn(min = 40.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(heroBtnShape)
                             .clickable(onClick = onOpenThemes)
                             .testTag("open_themes_shortcut"),
                         color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
+                        shape = heroBtnShape,
+                        border = BorderStroke(heroUiStyle.borderWidthDp.dp, accent.primary.copy(alpha = 0.50f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .themeSurfaceDecorator(
+                                    mode = heroUiStyle.surfaceDecoratorMode,
+                                    highlightColor = accent.primary,
+                                    isActive = false
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
+                            ThemeDecoratedIcon(
                                 imageVector = Icons.Rounded.Wallpaper,
                                 contentDescription = "فتح الثيمات",
                                 tint = accent.primary,
-                                modifier = Modifier.size(16.dp)
+                                badgeMode = heroUiStyle.iconBadgeMode,
+                                iconSize = 15.dp,
+                                containerSize = 21.dp
                             )
                             Text(
                                 text = "الثيمات 4K",
@@ -811,14 +821,14 @@ private fun VehicleHeroPanel(
                     Surface(
                         modifier = Modifier
                             .heightIn(min = 30.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(heroBtnShape)
                             .clickable {
                                 draftVehicleName = state.settings.vehicleName
                                 showEditNameDialog = true
                             }
                             .testTag("edit_vehicle_name_button"),
                         color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = heroBtnShape,
                         border = BorderStroke(0.8.dp, accent.primary.copy(alpha = 0.28f))
                     ) {
                         Row(

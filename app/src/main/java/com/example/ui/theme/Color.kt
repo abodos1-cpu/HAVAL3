@@ -388,7 +388,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "golden_sands",
             titleAr = "1. الفخامة الذهبية الكلاسيكية",
-            subtitleAr = "أيقونات دائرية ناعمة • عداد عقرب كلاسيكي وزجاج دافئ",
+            subtitleAr = "أيقونات كلاسيكية ناعمة وهالة دائرية • عداد عقرب فاخر",
             uiStylePreset = CockpitUiStylePreset.CLASSIC_GOLD_PILL,
             accent = CockpitAccentTheme.LUXURY_GOLD,
             tabColors = listOf(Color(0xFFE5B84B), Color(0xFFF59E0B), Color(0xFFFB923C), Color(0xFFE5B84B), Color(0xFFCBD5E1)),
@@ -402,7 +402,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "desert_safari",
             titleAr = "2. المدرّع 4x4 السفاري",
-            subtitleAr = "تبويبات مشطوفة وأيقونات سداسية • عداد 4x4 نحاسي",
+            subtitleAr = "أيقونات كلاسيكية واضحة وشارة مشطوفة متوازنة • عداد 4x4",
             uiStylePreset = CockpitUiStylePreset.SAFARI_ARMOR_4X4,
             accent = CockpitAccentTheme.COPPER_DESERT,
             tabColors = listOf(Color(0xFFF59E0B), Color(0xFFFB923C), Color(0xFFFB7185), Color(0xFFE5B84B), Color(0xFF94A3B8)),
@@ -416,7 +416,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "velvet_dunes_pro",
             titleAr = "3. الكبسولة الملكية الشامبانيا",
-            subtitleAr = "أيقونات مفرغة بحلقة • كبسولة بيضاوية وعداد كرونو",
+            subtitleAr = "أيقونات مفرغة نقية بحلقة هادئة • كبسولة بيضاوية وكرونو",
             uiStylePreset = CockpitUiStylePreset.ROYAL_CAPSULE_SILK,
             accent = CockpitAccentTheme.CHAMPAGNE_SILK,
             tabColors = listOf(Color(0xFFF3D58D), Color(0xFFE5B84B), Color(0xFFCBD5E1), Color(0xFFF3D58D), Color(0xFF94A3B8)),
@@ -430,7 +430,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "emerald_valley_pro",
             titleAr = "4. الانسيابي الزمردي الهادئ",
-            subtitleAr = "تبويب ورقة قطرية وأيقونات مصمتة • زجاج زمردي شفاف",
+            subtitleAr = "أيقونات ناعمة داخل كبسولة زجاجية مريحة • زجاج زمردي",
             uiStylePreset = CockpitUiStylePreset.EMERALD_LEAF_FLOW,
             accent = CockpitAccentTheme.SAGE_FOREST,
             tabColors = listOf(Color(0xFF6EE7B7), Color(0xFF2DD4BF), Color(0xFF34D399), Color(0xFF6EE7B7), Color(0xFFCBD5E1)),
@@ -443,8 +443,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "obsidian_sky_pro",
-            titleAr = "5. مقصورة الطيران HUD الحادة",
-            subtitleAr = "قص مائل وأيقونات حادة Sharp • عداد طيران ليلي سماوي",
+            titleAr = "5. مقصورة الطيران HUD الصافية",
+            subtitleAr = "أيقونات كلاسيكية صافية بدون إطار • سطوع ليلي متزن",
             uiStylePreset = CockpitUiStylePreset.AVIATION_STEALTH_HUD,
             accent = CockpitAccentTheme.SAPPHIRE_MIST,
             tabColors = listOf(Color(0xFF60A5FA), Color(0xFF38BDF8), Color(0xFF93C5FD), Color(0xFF60A5FA), Color(0xFFCBD5E1)),
@@ -457,8 +457,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "cedar_mist_pro",
-            titleAr = "6. ثنائي اللون الرياضي",
-            subtitleAr = "أيقونات TwoTone داخل مربعات • عداد رقمي رياضي",
+            titleAr = "6. الزمردي الكلاسيكي المتناغم",
+            subtitleAr = "أيقونات واضحة داخل مربعات زجاجية هادئة • عداد رقمي",
             uiStylePreset = CockpitUiStylePreset.SPORT_DUOTONE_GRID,
             accent = CockpitAccentTheme.EMERALD_COMFORT,
             tabColors = listOf(Color(0xFF34D399), Color(0xFF2DD4BF), Color(0xFF6EE7B7), Color(0xFF34D399), Color(0xFF94A3B8)),
@@ -471,8 +471,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "sapphire_fjord_pro",
-            titleAr = "7. الكوبالت التوربيني المضيء",
-            subtitleAr = "كرة نيون خلف الأيقونات • شاصي رياضي مدمج وتوربين",
+            titleAr = "7. الكوبالت التوربيني الهادئ",
+            subtitleAr = "أيقونات كلاسيكية بتوهج دائري ناعم • إطار عصري متناظر",
             uiStylePreset = CockpitUiStylePreset.TURBINE_COBALT_ORB,
             accent = CockpitAccentTheme.ELECTRIC_COBALT,
             tabColors = listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFFE2E8F0)),
@@ -485,8 +485,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "moonlit_oasis_pro",
-            titleAr = "8. الكريستال السداسي الشفاف",
-            subtitleAr = "تبويبات ثمانية وأيقونات Outlined • شفاف صافي جليدي",
+            titleAr = "8. الكريستال الهندسي الصافي",
+            subtitleAr = "أيقونات Outlined كلاسيكية • إطار مشطوف ناعم مريح للعين",
             uiStylePreset = CockpitUiStylePreset.VECTOR_HEX_CRYSTAL,
             accent = CockpitAccentTheme.ARCTIC_FROST,
             tabColors = listOf(Color(0xFF7DD3FC), Color(0xFF93C5FD), Color(0xFFCBD5E1), Color(0xFF7DD3FC), Color(0xFFA78BFA)),
@@ -499,8 +499,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "crimson_canyon_pro",
-            titleAr = "9. نصل سباق GT الياقوتي",
-            subtitleAr = "قص سباق مزدوج وأيقونات بارزة • عداد GT مزدوج",
+            titleAr = "9. الياقوت الرياضي المتوازن",
+            subtitleAr = "أيقونات قيادة كلاسيكية بهالة دائرية • عداد GT مزدوج",
             uiStylePreset = CockpitUiStylePreset.GT_RACING_BLADE,
             accent = CockpitAccentTheme.WARM_RUBY,
             tabColors = listOf(Color(0xFFF87171), Color(0xFFFB923C), Color(0xFFFBBF24), Color(0xFFF87171), Color(0xFFCBD5E1)),
@@ -513,8 +513,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "alpine_twilight_pro",
-            titleAr = "10. التيتانيوم النقي المينيمال",
-            subtitleAr = "حواف دقيقة وأيقونات TwoTone • عداد أفقي فضي صافي",
+            titleAr = "10. التيتانيوم النقي الكلاسيكي",
+            subtitleAr = "أيقونات Outlined رشيقة بدون إطارات • عداد فضي هادئ",
             uiStylePreset = CockpitUiStylePreset.TITANIUM_MINIMAL_PRO,
             accent = CockpitAccentTheme.TITANIUM_SILVER,
             tabColors = listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8), Color(0xFF7DD3FC), Color(0xFFCBD5E1), Color(0xFFE2E8F0)),
@@ -527,8 +527,8 @@ object ReadyThemePresets {
         ),
         ReadyThemePreset(
             id = "ocean_horizon_pro",
-            titleAr = "11. النيون الفيروزي المنحني",
-            subtitleAr = "قوس سفلي وحلقات مضيئة للأيقونات • عداد نيون ثلاثي",
+            titleAr = "11. النيون الفيروزي الكلاسيكي",
+            subtitleAr = "أيقونات واضحة داخل حلقة رفيعة مريحة • قوس سفلي ناعم",
             uiStylePreset = CockpitUiStylePreset.OCEAN_BOAT_GLOW,
             accent = CockpitAccentTheme.OCEAN_TEAL,
             tabColors = listOf(Color(0xFF2DD4BF), Color(0xFF67E8F9), Color(0xFF60A5FA), Color(0xFF2DD4BF), Color(0xFFCBD5E1)),
@@ -542,7 +542,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "amber_ridge_pro",
             titleAr = "12. القوس البرونزي ريترو",
-            subtitleAr = "قوس علوي وشريط جانبي مع أيقونات Sharp • عنبر كلاسيكي",
+            subtitleAr = "أيقونات كلاسيكية متكاملة داخل بطاقة مستديرة • عنبر هادئ",
             uiStylePreset = CockpitUiStylePreset.RETRO_ARCH_BRASS,
             accent = CockpitAccentTheme.SUNSET_BRONZE,
             tabColors = listOf(Color(0xFFFBBF24), Color(0xFFFB923C), Color(0xFFE5B84B), Color(0xFFFBBF24), Color(0xFF94A3B8)),
@@ -556,7 +556,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "royal_night_highway",
             titleAr = "13. المنشور الأرجواني الكوني",
-            subtitleAr = "شطف مزدوج وبريق مائل + أيقونات ثنائية • عداد RPM",
+            subtitleAr = "أيقونات مصممة بدقة مع هالة ليلية ناعمة • عداد RPM",
             uiStylePreset = CockpitUiStylePreset.COSMIC_BEVEL_PRISM,
             accent = CockpitAccentTheme.AMETHYST_DUSK,
             tabColors = listOf(Color(0xFFC084FC), Color(0xFF818CF8), Color(0xFF38BDF8), Color(0xFFC084FC), Color(0xFFE2E8F0)),
@@ -570,7 +570,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "misty_highlands_sport",
             titleAr = "14. الفقاعة النعناعية الزجاجية",
-            subtitleAr = "زوايا مستديرة جداً وأيقونات رفيعة • زجاج صافي مضيء",
+            subtitleAr = "أيقونات Outlined خفيفة وكبسولة ناعمة • زجاج صافي مريح",
             uiStylePreset = CockpitUiStylePreset.AURORA_BUBBLE_FRESH,
             accent = CockpitAccentTheme.AURORA_MINT,
             tabColors = listOf(Color(0xFF34E8B6), Color(0xFF22D3EE), Color(0xFF6EE7B7), Color(0xFF34E8B6), Color(0xFFCBD5E1)),
@@ -584,7 +584,7 @@ object ReadyThemePresets {
         ReadyThemePreset(
             id = "golden_horizon_executive",
             titleAr = "15. التنفيذي الفاخر كربون",
-            subtitleAr = "بطاقة تنفيذية بإطار مزدوج وشعار مخصص • كربون وذهبي",
+            subtitleAr = "أيقونات تنفيذية كلاسيكية وشارة زجاجية فاخرة • كربون وذهبي",
             uiStylePreset = CockpitUiStylePreset.EXECUTIVE_TICKET_ELITE,
             accent = CockpitAccentTheme.CYAN_CARBON,
             tabColors = listOf(Color(0xFF22D3EE), Color(0xFFE5B84B), Color(0xFF38BDF8), Color(0xFFE5B84B), Color(0xFFCBD5E1)),

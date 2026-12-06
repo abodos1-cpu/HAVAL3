@@ -29,6 +29,7 @@ import com.example.data.telemetry.parseGearboxTempC
 import com.example.data.telemetry.parseOsmMaxSpeedKmh
 import com.example.data.telemetry.parseTpmsQuadFrame
 import com.example.data.telemetry.parseVehicleSpeedKmh
+import com.example.data.telemetry.resolveEffectiveOsmSpeedLimit
 import com.example.data.update.AppUpdateChecker
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
@@ -132,6 +133,60 @@ class ExampleUnitTest {
         assertEquals(80, inferSpeedLimitFromHighwayOrName("طريق العروبة"))
         assertEquals(60, inferSpeedLimitFromHighwayOrName("شارع العليا"))
         assertEquals(40, inferSpeedLimitFromHighwayOrName("ممر داخلي بالحي"))
+
+        // Verify stale OSM maxspeed=60 tags cannot downgrade known 100/120 highways or divided 80 km/h arterials
+        assertEquals(
+            100,
+            resolveEffectiveOsmSpeedLimit(
+                explicitSpeed = 60,
+                isExplicitTag = true,
+                highwayType = "primary",
+                roadNameLimit = inferSpeedLimitFromHighwayOrName("طريق الخرج"),
+                lanes = 3,
+                isDivided = true,
+                hasMajorRef = true,
+                speedKmh = 95
+            )
+        )
+        assertEquals(
+            100,
+            resolveEffectiveOsmSpeedLimit(
+                explicitSpeed = 60,
+                isExplicitTag = true,
+                highwayType = "trunk",
+                roadNameLimit = inferSpeedLimitFromHighwayOrName("طريق الأحمر"),
+                lanes = 2,
+                isDivided = true,
+                hasMajorRef = false,
+                speedKmh = 92
+            )
+        )
+        assertEquals(
+            80,
+            resolveEffectiveOsmSpeedLimit(
+                explicitSpeed = 60,
+                isExplicitTag = true,
+                highwayType = "primary",
+                roadNameLimit = inferSpeedLimitFromHighwayOrName("طريق العروبة"),
+                lanes = 3,
+                isDivided = true,
+                hasMajorRef = false,
+                speedKmh = 75
+            )
+        )
+        assertEquals(
+            120,
+            resolveEffectiveOsmSpeedLimit(
+                explicitSpeed = null,
+                isExplicitTag = false,
+                highwayType = "motorway",
+                roadNameLimit = null,
+                lanes = 4,
+                isDivided = true,
+                hasMajorRef = true,
+                speedKmh = 115
+            )
+        )
     }
 
     @Test
