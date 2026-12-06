@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.havalh9.dashkx"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "2.9"
+    versionCode = 12
+    versionName = "3.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

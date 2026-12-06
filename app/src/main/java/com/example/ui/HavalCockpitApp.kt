@@ -214,6 +214,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         HavalCockpitTheme(
             accentTheme = state.settings.accentTheme,
+            uiStylePreset = state.settings.uiStylePreset,
             fontFamilyPreset = state.settings.fontFamilyPreset,
             fontScaleMultiplier = state.settings.fontScaleMultiplier,
             boldTextEnabled = state.settings.boldTextEnabled,

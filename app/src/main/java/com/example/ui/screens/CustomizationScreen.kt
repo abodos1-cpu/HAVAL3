@@ -105,6 +105,7 @@ import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.ReadyThemePreset
 import com.example.ui.theme.ReadyThemePresets
@@ -112,7 +113,9 @@ import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TabColorSwatches
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.ThemeDecoratedIcon
 import com.example.ui.theme.fontFamilyForPreset
+import com.example.ui.theme.themeSurfaceDecorator
 import kotlin.math.roundToInt
 
 enum class CustomizationSection {
@@ -606,7 +609,51 @@ fun CustomizationScreen(
         }
         } // end ALL pre-themes settings
 
-        // 1. Unified 4K Ready-Made Themes
+        var themesSubFilter by remember { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
+
+        if (selectedSection == CustomizationSection.THEMES) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    0 to "الكل (ثيمات + صور)",
+                    1 to "الثيمات والأيقونات (${ReadyThemePresets.presets.size})",
+                    2 to "صور الخلفية فقط (${CockpitBackgroundScene.entries.size})"
+                ).forEach { (idx, label) ->
+                    val chosen = themesSubFilter == idx
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(LocalCockpitUiStyle.current.cardShape(compact = true))
+                            .clickable { themesSubFilter = idx }
+                            .testTag("themes_subfilter_$idx"),
+                        color = if (chosen) accent.primarySoft else cardGlassColor,
+                        shape = LocalCockpitUiStyle.current.cardShape(compact = true),
+                        border = BorderStroke(
+                            if (chosen) 1.5.dp else 1.dp,
+                            if (chosen) accent.primary else CockpitOutline
+                        )
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (chosen) accent.primary else textColors.heading,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1. 15 Full UI + Icon + Shape Themes (completely independent from background wallpaper photos)
+        if (selectedSection == CustomizationSection.ALL || themesSubFilter != 2) {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -621,30 +668,45 @@ fun CustomizationScreen(
             ) {
                 SectionHeaderWithSave(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "ثيمات متنوعة جاهزة (${ReadyThemePresets.presets.size} ثيماً بشكل ولون وخط مختلف)",
+                    title = "ثيمات كاملة بأشكال وتبويبات وأيقونات مختلفة (${ReadyThemePresets.presets.size} ثيماً)",
                     saveTag = "save_themes_button",
-                    toastText = "تم حفظ الثيم ✓"
+                    toastText = "تم حفظ الثيم المختار ✓"
+                )
+                Text(
+                    text = "يغيّر شكل التبويبات وحزمة الأيقونات والعداد والألوان والخط بالكامل — دون تغيير صورة الخلفية:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColors.secondary
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ReadyThemePresets.presets.forEach { preset ->
-                        val active = preset.scene == settings.backgroundScene &&
+                        val active = preset.uiStylePreset == settings.uiStylePreset &&
                             preset.accent == settings.accentTheme &&
                             preset.speedometerStyle == settings.speedometerStyle &&
                             preset.hudBackgroundStyle == settings.hudBackgroundStyle
+                        val presetCardShape = preset.uiStylePreset.cardShape(compact = false)
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 72.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .heightIn(min = 76.dp)
+                                .clip(presetCardShape)
                                 .clickable { onApplyReadyThemePreset(preset) }
                                 .testTag("preset_${preset.id}"),
                             color = if (active) preset.accent.primarySoft else CockpitCardElevated,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) preset.accent.primary else CockpitOutline)
+                            shape = presetCardShape,
+                            border = BorderStroke(
+                                if (active) 1.8.dp else preset.uiStylePreset.borderWidthDp.dp,
+                                if (active) preset.accent.primary else preset.accent.primary.copy(alpha = 0.28f)
+                            )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .themeSurfaceDecorator(
+                                        mode = preset.uiStylePreset.surfaceDecoratorMode,
+                                        highlightColor = preset.accent.primary,
+                                        isActive = active
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -653,25 +715,18 @@ fun CustomizationScreen(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(width = 86.dp, height = 54.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                    ) {
-                                        ScenicBackgroundCanvas(
-                                            scene = preset.scene,
-                                            subtleScrimAlpha = 0.06f,
-                                            isThumbnail = true
-                                        )
-                                    }
+                                    ThemeUiStyleMiniPreview(preset = preset)
                                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = preset.titleAr,
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFamily = fontFamilyForPreset(preset.fontFamilyPreset)
+                                            ),
                                             color = textColors.heading
                                         )
                                         Text(
-                                            text = "${preset.subtitleAr} • عداد ${preset.speedometerStyle.shortLabelAr} • ${preset.hudBackgroundStyle.labelAr}",
+                                            text = "${preset.subtitleAr} • ${preset.uiStylePreset.shapeMode.labelAr}",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = textColors.secondary
                                         )
@@ -700,8 +755,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
-        // 1.2 Independent 15 Background Images Switcher
+        // 1.2 Independent 15 Background Photos Switcher (changes background image only!)
+        if (selectedSection == CustomizationSection.ALL || themesSubFilter != 1) {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -716,12 +773,12 @@ fun CustomizationScreen(
             ) {
                 SectionHeaderWithSave(
                     icon = Icons.Rounded.Wallpaper,
-                    title = "صور الخلفية (${CockpitBackgroundScene.entries.size} صورة متنوعة)",
+                    title = "صور الخلفية فقط (${CockpitBackgroundScene.entries.size} صورة متنوعة)",
                     saveTag = "save_background_scene_button",
                     toastText = "تم حفظ صورة الخلفية ✓"
                 )
                 Text(
-                    text = "بدّل صورة الخلفية وحدها في أي وقت دون تغيير ألوانك أو شكل العداد:",
+                    text = "تغيّر صورة الخلفية فقط دون تغيير شكل التبويبات أو الأيقونات أو الألوان أو العداد:",
                     style = MaterialTheme.typography.bodySmall,
                     color = textColors.secondary
                 )
@@ -791,6 +848,7 @@ fun CustomizationScreen(
                     }
                 }
             }
+        }
         }
 
         if (selectedSection == CustomizationSection.THEMES) {
@@ -1915,3 +1973,77 @@ private fun SectionHeaderWithSave(
         }
     }
 }
+
+@Composable
+private fun ThemeUiStyleMiniPreview(preset: ReadyThemePreset) {
+    val style = preset.uiStylePreset
+    val glassBg = resolveHudGlassColor(
+        style = preset.hudBackgroundStyle,
+        accent = preset.accent,
+        alpha = (preset.hudBackgroundAlpha + 0.36f).coerceIn(0.45f, 0.90f)
+    )
+    val outerShape = style.cardShape(compact = true)
+    val miniTabShape = style.cardShape(compact = true)
+    val sampleIcons = listOf(
+        style.iconSet.apps to preset.tabColors.getOrElse(0) { preset.accent.primary },
+        style.iconSet.navigation to preset.tabColors.getOrElse(1) { preset.accent.secondary },
+        style.iconSet.phone to preset.tabColors.getOrElse(2) { preset.accent.primary }
+    )
+
+    Surface(
+        modifier = Modifier.size(width = 104.dp, height = 56.dp),
+        color = glassBg,
+        shape = outerShape,
+        border = BorderStroke(style.borderWidthDp.dp, preset.accent.primary.copy(alpha = 0.68f))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .themeSurfaceDecorator(
+                    mode = style.surfaceDecoratorMode,
+                    highlightColor = preset.accent.primary,
+                    isActive = true
+                )
+                .padding(horizontal = 5.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                sampleIcons.forEach { (iconVector, color) ->
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp),
+                        color = color.copy(alpha = 0.14f),
+                        shape = miniTabShape,
+                        border = BorderStroke(0.8.dp, color.copy(alpha = 0.55f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .themeSurfaceDecorator(
+                                    mode = style.surfaceDecoratorMode,
+                                    highlightColor = color,
+                                    isActive = true
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ThemeDecoratedIcon(
+                                imageVector = iconVector,
+                                contentDescription = null,
+                                tint = color,
+                                badgeMode = style.iconBadgeMode,
+                                iconSize = 14.dp,
+                                containerSize = 22.dp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

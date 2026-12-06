@@ -24,13 +24,7 @@ data class CockpitTextColors(
 
 val LocalCockpitAccent = staticCompositionLocalOf { CockpitAccentTheme.LUXURY_GOLD }
 val LocalCockpitTextColors = staticCompositionLocalOf { CockpitTextColors() }
-
-private val CockpitShapes = Shapes(
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(28.dp)
-)
+val LocalCockpitUiStyle = staticCompositionLocalOf { CockpitUiStylePreset.CLASSIC_GOLD_PILL }
 
 fun resolveCockpitTextColors(
     preset: CockpitTextColorPreset,
@@ -73,6 +67,7 @@ fun resolveCockpitTextColors(
 @Composable
 fun HavalCockpitTheme(
     accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
+    uiStylePreset: CockpitUiStylePreset = CockpitUiStylePreset.CLASSIC_GOLD_PILL,
     fontFamilyPreset: CockpitFontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
     fontScaleMultiplier: Float = 1.12f,
     boldTextEnabled: Boolean = true,
@@ -87,6 +82,14 @@ fun HavalCockpitTheme(
             preset = fontFamilyPreset,
             scaleMultiplier = fontScaleMultiplier,
             boldEnabled = boldTextEnabled
+        )
+    }
+    val shapes = remember(uiStylePreset) {
+        Shapes(
+            small = uiStylePreset.cardShape(compact = true),
+            medium = uiStylePreset.cardShape(compact = false),
+            large = RoundedCornerShape(24.dp),
+            extraLarge = RoundedCornerShape(28.dp)
         )
     }
 
@@ -113,12 +116,13 @@ fun HavalCockpitTheme(
 
     CompositionLocalProvider(
         LocalCockpitAccent provides accentTheme,
-        LocalCockpitTextColors provides textColors
+        LocalCockpitTextColors provides textColors,
+        LocalCockpitUiStyle provides uiStylePreset
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
             typography = typography,
-            shapes = CockpitShapes,
+            shapes = shapes,
             content = content
         )
     }

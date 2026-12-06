@@ -276,6 +276,8 @@ class ExampleUnitTest {
         assertTrue(SpeedometerStyle.entries.size >= 13)
         assertEquals(15, ReadyThemePresets.presets.size)
         assertEquals(15, CockpitBackgroundScene.entries.size)
+        assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset }.distinct().size)
+        assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset.shapeMode }.distinct().size)
         assertTrue(ReadyThemePresets.presets.map { it.speedometerStyle }.distinct().size >= 10)
         assertTrue(ReadyThemePresets.presets.map { it.hudBackgroundStyle }.distinct().size >= 5)
         assertTrue(CockpitAccentTheme.entries.size >= 18)

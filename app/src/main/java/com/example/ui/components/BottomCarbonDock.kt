@@ -26,14 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,8 +61,11 @@ import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
+import com.example.ui.theme.ThemeDecoratedIcon
+import com.example.ui.theme.themeSurfaceDecorator
 
 private data class BottomDockTab(
     val destination: CockpitDestination,
@@ -95,6 +91,8 @@ fun BottomCarbonDock(
 ) {
     val context = LocalContext.current
     val accent = LocalCockpitAccent.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val iconSet = uiStyle.iconSet
     val tabColors = state.settings.tabColors
     val tabAlpha = state.settings.tabBackgroundAlpha.coerceIn(0.05f, 0.88f)
     val glassBase = resolveHudGlassColor(
@@ -139,49 +137,49 @@ fun BottomCarbonDock(
         CockpitDestination.APPS.route to BottomDockTab(
             destination = CockpitDestination.APPS,
             titleAr = "التطبيقات",
-            icon = Icons.Rounded.Apps,
+            icon = iconSet.apps,
             badgeText = "${state.deviceApps.size} تطبيق",
             tabColor = tabColors.apps
         ),
         CockpitDestination.NAVIGATION.route to BottomDockTab(
             destination = CockpitDestination.NAVIGATION,
             titleAr = "الخرائط",
-            icon = Icons.Rounded.Map,
+            icon = iconSet.navigation,
             badgeText = "قوقل ماب",
             tabColor = tabColors.navigation
         ),
         CockpitDestination.MEDIA.route to BottomDockTab(
             destination = CockpitDestination.MEDIA,
             titleAr = "القرآن",
-            icon = Icons.Rounded.MenuBook,
+            icon = iconSet.media,
             badgeText = state.music.currentTrack.title,
             tabColor = tabColors.media
         ),
         CockpitDestination.MAINTENANCE.route to BottomDockTab(
             destination = CockpitDestination.MAINTENANCE,
             titleAr = "الصيانة",
-            icon = Icons.Rounded.Build,
+            icon = iconSet.maintenance,
             badgeText = "الزيت $oilRemaining%",
             tabColor = tabColors.maintenance
         ),
         CockpitDestination.VEHICLE.route to BottomDockTab(
             destination = CockpitDestination.VEHICLE,
             titleAr = "السيارة",
-            icon = Icons.Rounded.DirectionsCar,
+            icon = iconSet.vehicle,
             badgeText = "${state.telemetry.engineTempC}°C • ${state.telemetry.frontLeftTire.pressurePsi} PSI",
             tabColor = tabColors.vehicle
         ),
         CockpitDestination.CUSTOMIZE.route to BottomDockTab(
             destination = CockpitDestination.CUSTOMIZE,
             titleAr = "الإعدادات",
-            icon = Icons.Rounded.Settings,
+            icon = iconSet.customize,
             badgeText = "الثيمات والشفافية",
             tabColor = tabColors.customize
         ),
         CockpitDestination.PHONE.route to BottomDockTab(
             destination = CockpitDestination.PHONE,
             titleAr = "الاتصال",
-            icon = Icons.Rounded.Call,
+            icon = iconSet.phone,
             badgeText = if (state.connectivity.isBluetoothConnected) "جوال متصل" else "ربط الجوال",
             tabColor = tabColors.phone
         )
@@ -322,6 +320,8 @@ private fun DockTabItem(
     val tabColor = tab.tabColor
     val swapHighlightColor = Color(0xFFFBBF24)
     val accent = LocalCockpitAccent.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val tabShape = uiStyle.cardShape(compact = false)
     var dragAccumulatedPx by remember(tab.destination.route, isEditLayoutMode) { mutableFloatStateOf(0f) }
 
     val borderBrush = Brush.verticalGradient(
@@ -341,7 +341,7 @@ private fun DockTabItem(
                 .graphicsLayer {
                     translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
                 }
-                .clip(RoundedCornerShape(15.dp))
+                .clip(tabShape)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
@@ -373,8 +373,8 @@ private fun DockTabItem(
                 )
                 .testTag("bottom_dock_${tab.destination.route}"),
             color = Color.Transparent,
-            shape = RoundedCornerShape(15.dp),
-            border = BorderStroke(if (isSwapSource) 2.dp else 1.dp, borderBrush)
+            shape = tabShape,
+            border = BorderStroke(if (isSwapSource) 2.dp else uiStyle.borderWidthDp.dp, borderBrush)
         ) {
             Box(
                 modifier = Modifier
@@ -396,32 +396,25 @@ private fun DockTabItem(
                             }
                         )
                     )
-                    .drawBehind {
-                        drawLine(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    (if (isSwapSource) swapHighlightColor else tabColor).copy(alpha = if (isSelected || isSwapSource) 0.95f else 0.50f),
-                                    Color.Transparent
-                                )
-                            ),
-                            start = Offset(0f, 1.dp.toPx()),
-                            end = Offset(size.width, 1.dp.toPx()),
-                            strokeWidth = 2.dp.toPx()
-                        )
-                    }
-                    .padding(horizontal = 5.dp, vertical = if (isShortScreen) 6.dp else 8.dp),
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = if (isSwapSource) swapHighlightColor else tabColor,
+                        isActive = isSelected || isSwapSource
+                    )
+                    .padding(horizontal = 5.dp, vertical = if (isShortScreen) 5.dp else 7.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
+                    ThemeDecoratedIcon(
                         imageVector = tab.icon,
                         contentDescription = tab.titleAr,
-                        tint = if (isSelected || isSwapSource) tabColor else tabColor.copy(alpha = 0.90f),
-                        modifier = Modifier.size(20.dp)
+                        tint = if (isSelected || isSwapSource) tabColor else tabColor.copy(alpha = 0.92f),
+                        badgeMode = uiStyle.iconBadgeMode,
+                        iconSize = if (isShortScreen) 17.dp else 19.dp,
+                        containerSize = if (isShortScreen) 23.dp else 27.dp
                     )
                     Text(
                         text = tab.titleAr,

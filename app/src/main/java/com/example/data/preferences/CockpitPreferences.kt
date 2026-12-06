@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.lerp
 import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
+import com.example.ui.theme.CockpitUiStylePreset
 import com.example.ui.theme.ReadyThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -220,6 +221,7 @@ data class CockpitSettings(
     val tripElapsedSeconds: Long = 0L,
     val tripCustomScale: Float = 1.0f,
     val backgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.SANDS,
+    val uiStylePreset: CockpitUiStylePreset = CockpitUiStylePreset.CLASSIC_GOLD_PILL,
     val accentTheme: CockpitAccentTheme = CockpitAccentTheme.LUXURY_GOLD,
     val tabColors: TabColorConfig = TabColorConfig(),
     val speedometerStyle: SpeedometerStyle = SpeedometerStyle.CLASSIC_ANALOG,
@@ -292,6 +294,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ODOMETER_KM = doublePreferencesKey("odometer_km")
         val TRIP_KM = doublePreferencesKey("trip_km")
         val BACKGROUND_SCENE = stringPreferencesKey("background_scene")
+        val UI_STYLE_PRESET = stringPreferencesKey("ui_style_preset")
         val ACCENT_THEME = stringPreferencesKey("accent_theme")
         val TAB_COLOR_APPS = longPreferencesKey("tab_color_apps")
         val TAB_COLOR_MAINT = longPreferencesKey("tab_color_maint")
@@ -415,6 +418,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             tripCustomScale = (prefs[Keys.TRIP_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.75f, 1.55f),
             backgroundScene = CockpitBackgroundScene.fromId(
                 prefs[Keys.BACKGROUND_SCENE] ?: CockpitBackgroundScene.SANDS.id
+            ),
+            uiStylePreset = CockpitUiStylePreset.fromId(
+                prefs[Keys.UI_STYLE_PRESET] ?: CockpitUiStylePreset.CLASSIC_GOLD_PILL.id
             ),
             accentTheme = accent,
             tabColors = tabColors,
@@ -741,7 +747,7 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun applyReadyThemePreset(preset: ReadyThemePreset) {
         updatePrefs { prefs ->
-            prefs[Keys.BACKGROUND_SCENE] = preset.scene.id
+            prefs[Keys.UI_STYLE_PRESET] = preset.uiStylePreset.id
             prefs[Keys.ACCENT_THEME] = preset.accent.id
             prefs[Keys.SPEEDOMETER_STYLE] = preset.speedometerStyle.id
             prefs[Keys.HUD_BG_STYLE] = preset.hudBackgroundStyle.id

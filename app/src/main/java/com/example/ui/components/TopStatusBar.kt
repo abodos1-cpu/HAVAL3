@@ -80,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -109,6 +110,7 @@ import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
@@ -475,12 +477,14 @@ fun LiveCompassIndicator(
     val degInt = normalizedTarget.roundToInt() % 360
     val coordsText = formatCoordinatesCompact(latitude, longitude)
 
+    val uiStyle = LocalCockpitUiStyle.current
+    val compassShape = uiStyle.cardShape(compact = true)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
                 .heightIn(min = 48.dp)
                 .then(if (compactTopBar) Modifier.widthIn(min = 124.dp, max = 188.dp) else Modifier.widthIn(min = 160.dp))
-                .clip(RoundedCornerShape(if (compactTopBar) 10.dp else 14.dp))
+                .clip(compassShape)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var zoomed = false
@@ -503,9 +507,9 @@ fun LiveCompassIndicator(
                 .clickable { showCompassSizeDialog = true }
                 .testTag("live_compass_indicator"),
             color = if (compactTopBar) surfaceColor else surfaceColor.copy(alpha = (surfaceColor.alpha + 0.16f).coerceAtMost(0.86f)),
-            shape = RoundedCornerShape(if (compactTopBar) 10.dp else 14.dp),
+            shape = compassShape,
             border = BorderStroke(
-                1.dp,
+                uiStyle.borderWidthDp.dp,
                 if (hasGpsLock) StatusOptimal.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.45f)
             )
         ) {
@@ -942,6 +946,8 @@ private fun ConnectivityStatusChip(
     onClick: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val chipShape = uiStyle.cardShape(compact = true)
     val statusColor = when {
         isConnected -> StatusOptimal
         neutralWhenDisconnected -> accent.primary
@@ -951,12 +957,12 @@ private fun ConnectivityStatusChip(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .widthIn(min = (34f * scale).dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(chipShape)
             .clickable(onClick = onClick)
             .testTag(testTag),
         color = surfaceColor,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f))
+        shape = chipShape,
+        border = BorderStroke(uiStyle.borderWidthDp.dp, statusColor.copy(alpha = 0.65f))
     ) {
         Column(
             modifier = Modifier.padding(horizontal = (5f * scale).dp, vertical = 4.dp),
@@ -990,77 +996,164 @@ private fun MiniGoogleMapShortcut(
     onClick: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val tileShape = uiStyle.cardShape(compact = true)
     val statusColor = if (isConnected) StatusOptimal else StatusCritical
     Surface(
         modifier = Modifier
-            .size(width = (46f * scale).dp.coerceAtLeast(42.dp), height = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .size(width = (48f * scale).dp.coerceAtLeast(46.dp), height = 48.dp)
+            .clip(tileShape)
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
-        color = Color(0x990A1624),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(if (isSelected) 2.dp else 1.5.dp, if (isSelected) accent.primary else statusColor.copy(alpha = 0.85f))
+        color = Color(0xFFF1F5F9),
+        shape = tileShape,
+        border = BorderStroke(
+            width = if (isSelected) 2.dp else 1.3.dp,
+            color = if (isSelected) accent.primary else statusColor.copy(alpha = 0.85f)
+        )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            // Classic recognizable Google Maps 4-color road tile + iconic multicolored teardrop pin
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(color = Color(0x880C1A2A))
+                val w = size.width
+                val h = size.height
+
+                // Clean map tile base (cream/pale road grey + green park + blue water)
+                drawRect(color = Color(0xFFECEFF1))
+
+                // Green park quadrant (top-left)
+                val parkPath = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(w * 0.56f, 0f)
+                    lineTo(w * 0.28f, h * 0.58f)
+                    lineTo(0f, h * 0.48f)
+                    close()
+                }
+                drawPath(parkPath, color = Color(0xFF66BB6A))
+
+                // Blue water / river region (right-bottom)
+                val waterPath = Path().apply {
+                    moveTo(w * 0.62f, h * 0.36f)
+                    lineTo(w, h * 0.16f)
+                    lineTo(w, h)
+                    lineTo(w * 0.34f, h)
+                    close()
+                }
+                drawPath(waterPath, color = Color(0xFF64B5F6))
+
+                // Diagonal crisp white avenue
                 drawLine(
-                    color = Color(0xFF28425E),
-                    start = Offset(0f, size.height * 0.34f),
-                    end = Offset(size.width, size.height * 0.28f),
-                    strokeWidth = 2.dp.toPx()
+                    color = Color.White,
+                    start = Offset(0f, h * 0.66f),
+                    end = Offset(w, h * 0.18f),
+                    strokeWidth = 3.8.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
+                // Cross road
                 drawLine(
-                    color = Color(0xFF28425E),
-                    start = Offset(size.width * 0.30f, 0f),
-                    end = Offset(size.width * 0.42f, size.height),
-                    strokeWidth = 2.dp.toPx()
+                    color = Color.White,
+                    start = Offset(w * 0.24f, 0f),
+                    end = Offset(w * 0.72f, h),
+                    strokeWidth = 3.2.dp.toPx(),
+                    cap = StrokeCap.Round
                 )
-                val route = Path().apply {
-                    moveTo(size.width * 0.14f, size.height * 0.82f)
+                // Golden-yellow highway stripe
+                drawLine(
+                    color = Color(0xFFFBBC05),
+                    start = Offset(0f, h * 0.30f),
+                    end = Offset(w * 0.92f, h * 0.88f),
+                    strokeWidth = 2.6.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                // Iconic Google Maps multicolored drop pin in center
+                val cx = w * 0.50f
+                val headY = h * 0.36f
+                val pinR = (minOf(w, h) * 0.25f)
+                val tipY = headY + pinR * 1.95f
+
+                // Drop shadow under pin
+                drawCircle(
+                    color = Color(0x44000000),
+                    radius = pinR * 0.55f,
+                    center = Offset(cx, tipY + 1.dp.toPx())
+                )
+
+                val pinPath = Path().apply {
+                    moveTo(cx, tipY)
                     cubicTo(
-                        size.width * 0.36f,
-                        size.height * 0.60f,
-                        size.width * 0.56f,
-                        size.height * 0.42f,
-                        size.width * 0.82f,
-                        size.height * 0.20f
+                        cx - pinR * 0.55f, headY + pinR * 0.95f,
+                        cx - pinR, headY + pinR * 0.40f,
+                        cx - pinR, headY
+                    )
+                    cubicTo(
+                        cx - pinR, headY - pinR * 0.62f,
+                        cx - pinR * 0.55f, headY - pinR,
+                        cx, headY - pinR
+                    )
+                    cubicTo(
+                        cx + pinR * 0.55f, headY - pinR,
+                        cx + pinR, headY - pinR * 0.62f,
+                        cx + pinR, headY
+                    )
+                    cubicTo(
+                        cx + pinR, headY + pinR * 0.40f,
+                        cx + pinR * 0.55f, headY + pinR * 0.95f,
+                        cx, tipY
+                    )
+                    close()
+                }
+
+                // Clip inside teardrop and paint classic 4 Google Maps colors (Red, Yellow, Green, Blue)
+                clipPath(pinPath) {
+                    // Red top arch
+                    drawRect(
+                        color = Color(0xFFEA4335),
+                        topLeft = Offset(cx - pinR, headY - pinR),
+                        size = androidx.compose.ui.geometry.Size(pinR * 2f, pinR * 0.86f)
+                    )
+                    // Yellow left shoulder
+                    drawRect(
+                        color = Color(0xFFFBBC05),
+                        topLeft = Offset(cx - pinR, headY - pinR * 0.14f),
+                        size = androidx.compose.ui.geometry.Size(pinR, pinR * 1.05f)
+                    )
+                    // Blue right wing
+                    drawRect(
+                        color = Color(0xFF4285F4),
+                        topLeft = Offset(cx, headY - pinR * 0.28f),
+                        size = androidx.compose.ui.geometry.Size(pinR, pinR * 1.35f)
+                    )
+                    // Green lower tip
+                    drawRect(
+                        color = Color(0xFF34A853),
+                        topLeft = Offset(cx - pinR, headY + pinR * 0.72f),
+                        size = androidx.compose.ui.geometry.Size(pinR * 2f, pinR * 1.4f)
                     )
                 }
+
+                // Crisp white border around pin & center white hole
                 drawPath(
-                    path = route,
-                    color = statusColor,
-                    style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
+                    path = pinPath,
+                    color = Color.White,
+                    style = Stroke(width = 1.2.dp.toPx())
                 )
                 drawCircle(
                     color = Color.White,
-                    radius = 3.5.dp.toPx(),
-                    center = Offset(size.width * 0.52f, size.height * 0.48f)
-                )
-                drawCircle(
-                    color = statusColor,
-                    radius = 2.2.dp.toPx(),
-                    center = Offset(size.width * 0.52f, size.height * 0.48f)
+                    radius = pinR * 0.42f,
+                    center = Offset(cx, headY)
                 )
             }
+
+            // Tiny live connectivity status dot in top-start corner
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Color(0x99060A10))
-                    .padding(vertical = 1.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "خريطة",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = if (isSelected) accent.primary else statusColor,
-                    maxLines = 1
-                )
-            }
+                    .align(Alignment.TopStart)
+                    .padding(3.dp)
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(statusColor)
+            )
         }
     }
 }
@@ -1074,15 +1167,16 @@ fun ProfessionalWeatherPill(
     modifier: Modifier = Modifier
 ) {
     val textColors = LocalCockpitTextColors.current
+    val weatherShape = LocalCockpitUiStyle.current.cardShape(compact = true)
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
             .widthIn(max = (138f * scale).dp)
-            .clip(RoundedCornerShape(11.dp))
+            .clip(weatherShape)
             .clickable(onClick = onClick)
             .testTag("weather_pill"),
         color = surfaceColor,
-        shape = RoundedCornerShape(11.dp),
+        shape = weatherShape,
         border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1487,19 +1581,21 @@ private fun TopLayoutEditorButton(
     onLongClick: () -> Unit
 ) {
     val textColors = LocalCockpitTextColors.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val editorShape = uiStyle.cardShape(compact = true)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(editorShape)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
                 .testTag("edit_layout_button"),
             color = if (isEditLayoutMode) accentColor.copy(alpha = 0.24f) else surfaceColor,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(if (isEditLayoutMode) 1.5.dp else 1.dp, accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f))
+            shape = editorShape,
+            border = BorderStroke(if (isEditLayoutMode) 1.5.dp else uiStyle.borderWidthDp.dp, accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),
@@ -1507,7 +1603,7 @@ private fun TopLayoutEditorButton(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DashboardCustomize,
+                    imageVector = uiStyle.iconSet.layoutEditor,
                     contentDescription = "تعديل الواجهة والأيقونات",
                     tint = accentColor,
                     modifier = Modifier.size((15f * scale).dp)
@@ -1534,16 +1630,18 @@ private fun ScreenDimensionsButton(
     onClick: () -> Unit
 ) {
     val textColors = LocalCockpitTextColors.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val dimShape = uiStyle.cardShape(compact = true)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = Modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(dimShape)
                 .clickable(onClick = onClick)
                 .testTag("screen_dimensions_button"),
             color = surfaceColor,
-            shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+            shape = dimShape,
+            border = BorderStroke(uiStyle.borderWidthDp.dp, accentColor.copy(alpha = 0.45f))
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),

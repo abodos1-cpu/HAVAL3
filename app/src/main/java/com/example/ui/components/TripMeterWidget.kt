@@ -57,11 +57,13 @@ import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
+import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.themeSurfaceDecorator
 import java.util.Locale
 import kotlin.math.abs
 
@@ -103,12 +105,14 @@ fun HomeTripMeterWidget(
     val valueSp = if (compactStrip) (12f * activeScale.coerceIn(0.85f, 1.15f)).sp else (15f * activeScale).sp
     val labelSp = if (compactStrip) 9.sp else 10.5.sp
     val elapsedFormatted = remember(tripElapsedSeconds) { formatTripElapsedDuration(tripElapsedSeconds) }
+    val uiStyle = LocalCockpitUiStyle.current
+    val tripShape = uiStyle.cardShape(compact = false)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
                 .heightIn(min = if (compactStrip) 54.dp else 64.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(tripShape)
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var pinched = false
@@ -133,14 +137,20 @@ fun HomeTripMeterWidget(
                 .clickable { showTuneDialog = true }
                 .testTag("home_trip_meter_widget"),
             color = glassColor.copy(alpha = (hudBackgroundAlpha + 0.10f).coerceAtMost(0.86f)),
-            shape = RoundedCornerShape(14.dp),
+            shape = tripShape,
             border = BorderStroke(
-                width = if (isResizing) 1.6.dp else 1.dp,
+                width = if (isResizing) 1.6.dp else uiStyle.borderWidthDp.dp,
                 color = accentColor.copy(alpha = if (isResizing) 0.95f else 0.48f)
             )
         ) {
             Column(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .themeSurfaceDecorator(
+                        mode = uiStyle.surfaceDecoratorMode,
+                        highlightColor = accentColor,
+                        isActive = isResizing
+                    )
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(

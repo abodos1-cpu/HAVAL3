@@ -127,9 +127,12 @@ import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
+import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
+import com.example.ui.theme.ThemeDecoratedIcon
+import com.example.ui.theme.themeSurfaceDecorator
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
@@ -2328,6 +2331,8 @@ private fun HomeBottomTelemetryStrip(
     val settings = state.settings
     val oilRemaining = state.maintenanceCards.firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
     val accent = LocalCockpitAccent.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val iconSet = uiStyle.iconSet
     var selectedSwapTileKey by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     val engineColor = when {
@@ -2338,7 +2343,7 @@ private fun HomeBottomTelemetryStrip(
     val engineTile = if (settings.showTileEngineTemp) {
         QuickTileData(
             key = "tile_engine_temp",
-            icon = Icons.Rounded.DeviceThermostat,
+            icon = iconSet.engineTemp,
             title = "حرارة المحرك",
             value = "${state.telemetry.engineTempC}°C",
             color = engineColor,
@@ -2354,7 +2359,7 @@ private fun HomeBottomTelemetryStrip(
     val gearboxTile = if (settings.showTileGearboxTemp) {
         QuickTileData(
             key = "tile_gearbox_temp",
-            icon = Icons.Rounded.Settings,
+            icon = iconSet.gearboxTemp,
             title = "حرارة القير",
             value = "${state.telemetry.gearboxTempC}°C",
             color = gearboxColor,
@@ -2376,7 +2381,7 @@ private fun HomeBottomTelemetryStrip(
     val tireTile = if (settings.showTileTirePressure) {
         QuickTileData(
             key = "tile_tire_pressure",
-            icon = Icons.Rounded.TireRepair,
+            icon = iconSet.tirePressure,
             title = "الإطارات",
             value = if (minTirePsi <= settings.tirePressureAlertPsi) "$minTirePsi PSI !" else "$minTirePsi PSI",
             color = tireColor,
@@ -2387,7 +2392,7 @@ private fun HomeBottomTelemetryStrip(
     val maintTile = if (settings.showTileMaintenance) {
         QuickTileData(
             key = "tile_maintenance",
-            icon = Icons.Rounded.Build,
+            icon = iconSet.maintenance,
             title = "تذكير الصيانة",
             value = "الزيت $oilRemaining% متبقي",
             color = tabColors.maintenance,
@@ -2553,24 +2558,39 @@ private fun QuickStatTile(
     modifier: Modifier = Modifier
 ) {
     val textColors = LocalCockpitTextColors.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val tileShape = uiStyle.cardShape(compact = false)
     Surface(
         modifier = modifier
             .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(tileShape)
             .clickable(onClick = onClick),
         color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.86f)),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.45f))
+        shape = tileShape,
+        border = BorderStroke(uiStyle.borderWidthDp.dp, color.copy(alpha = 0.48f))
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = if (compactTile) 7.dp else 9.dp, vertical = 7.dp),
+            modifier = Modifier
+                .themeSurfaceDecorator(
+                    mode = uiStyle.surfaceDecoratorMode,
+                    highlightColor = color,
+                    isActive = false
+                )
+                .padding(horizontal = if (compactTile) 7.dp else 9.dp, vertical = 7.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(icon, contentDescription = title, tint = color, modifier = Modifier.size(if (compactTile) 13.dp else 14.dp))
+                ThemeDecoratedIcon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = color,
+                    badgeMode = uiStyle.iconBadgeMode,
+                    iconSize = if (compactTile) 13.dp else 14.dp,
+                    containerSize = if (compactTile) 20.dp else 22.dp
+                )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelSmall.copy(
