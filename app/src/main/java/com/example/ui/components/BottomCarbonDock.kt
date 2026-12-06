@@ -109,6 +109,7 @@ fun BottomCarbonDock(
         alpha = tabAlpha
     )
     val oilRemaining = state.maintenanceCards.firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
+    val bottomScale = state.settings.bottomBarIconsScale.coerceIn(0.75f, 1.45f)
     var selectedSwapRoute by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     fun launchGoogleMapsOrFallback() {
@@ -253,6 +254,7 @@ fun BottomCarbonDock(
                     uiStyle = uiStyle,
                     currentDestination = currentDestination,
                     isShortScreen = isShortScreen,
+                    bottomScale = bottomScale,
                     fitAllTabs = fitAllTabs,
                     glassBaseColor = glassBase,
                     tabAlpha = tabAlpha,
@@ -276,6 +278,7 @@ fun BottomCarbonDock(
                             tab = tab,
                             isSelected = currentDestination == tab.destination,
                             isShortScreen = isShortScreen,
+                            bottomScale = bottomScale,
                             glassBaseColor = glassBase,
                             tabAlpha = tabAlpha,
                             isEditLayoutMode = isEditLayoutMode,
@@ -304,6 +307,7 @@ fun BottomCarbonDock(
                             tab = tab,
                             isSelected = currentDestination == tab.destination,
                             isShortScreen = isShortScreen,
+                            bottomScale = bottomScale,
                             glassBaseColor = glassBase,
                             tabAlpha = tabAlpha,
                             isEditLayoutMode = isEditLayoutMode,
@@ -315,7 +319,9 @@ fun BottomCarbonDock(
                             onMoveEarlier = { onMoveDockTab(tab.destination.route, -1) },
                             onMoveLater = { onMoveDockTab(tab.destination.route, 1) },
                             onHideTab = { onSetDockTabVisible(tab.destination.route, false) },
-                            modifier = Modifier.width(if (isEditLayoutMode) 104.dp else 88.dp)
+                            modifier = Modifier.width(
+                                ((if (isEditLayoutMode) 108f else 94f) * bottomScale.coerceIn(0.88f, 1.28f)).dp
+                            )
                         )
                     }
                 }
@@ -330,6 +336,7 @@ private fun ConnectedAndroidBottomBar(
     uiStyle: CockpitUiStylePreset,
     currentDestination: CockpitDestination,
     isShortScreen: Boolean,
+    bottomScale: Float,
     fitAllTabs: Boolean,
     glassBaseColor: Color,
     tabAlpha: Float,
@@ -350,7 +357,8 @@ private fun ConnectedAndroidBottomBar(
         RoundedCornerShape(18.dp)
     }
     val barAlpha = (tabAlpha + 0.16f).coerceIn(0.24f, 0.88f)
-    val barHeightMin = if (isShortScreen) 52.dp else 62.dp
+    val scale = bottomScale.coerceIn(0.75f, 1.45f)
+    val barHeightMin = ((if (isShortScreen) 58f else 68f) * scale).dp.coerceAtLeast(48.dp)
 
     Surface(
         modifier = Modifier
@@ -397,13 +405,14 @@ private fun ConnectedAndroidBottomBar(
                     val slotModifier = if (fitAllTabs) {
                         Modifier.weight(1f)
                     } else {
-                        Modifier.width(if (isEditLayoutMode) 100.dp else 86.dp)
+                        Modifier.width(((if (isEditLayoutMode) 104f else 90f) * scale.coerceIn(0.88f, 1.28f)).dp)
                     }
                     ConnectedAndroidTabSlot(
                         tab = tab,
                         uiStyle = uiStyle,
                         isSelected = currentDestination == tab.destination,
                         isShortScreen = isShortScreen,
+                        bottomScale = scale,
                         hasCustomBottomColor = hasCustomBottomColor,
                         isEditLayoutMode = isEditLayoutMode,
                         isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.destination.route,
@@ -420,7 +429,7 @@ private fun ConnectedAndroidBottomBar(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(if (isShortScreen) 28.dp else 36.dp)
+                                .height(((if (isShortScreen) 32f else 40f) * scale).dp)
                                 .background(
                                     if (hasCustomBottomColor) barHighlightColor.copy(alpha = 0.34f)
                                     else Color.White.copy(alpha = 0.16f)
@@ -440,6 +449,7 @@ private fun ConnectedAndroidTabSlot(
     uiStyle: CockpitUiStylePreset,
     isSelected: Boolean,
     isShortScreen: Boolean,
+    bottomScale: Float,
     hasCustomBottomColor: Boolean = false,
     isEditLayoutMode: Boolean,
     isSwapSource: Boolean,
@@ -460,10 +470,12 @@ private fun ConnectedAndroidTabSlot(
 
     val activeTint = tab.tabColor
     val drawableRes = uiStyle.androidDockTileDrawableOrNull(tab.destination.route)
+    val scale = bottomScale.coerceIn(0.75f, 1.45f)
+    val textScale = scale.coerceIn(0.84f, 1.28f)
 
     Box(
         modifier = modifier
-            .heightIn(min = if (isShortScreen) 48.dp else 56.dp)
+            .heightIn(min = ((if (isShortScreen) 54f else 64f) * scale).dp.coerceAtLeast(48.dp))
             .graphicsLayer {
                 translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
             }
@@ -529,8 +541,8 @@ private fun ConnectedAndroidTabSlot(
             if (drawableRes != null) {
                 Box(
                     modifier = Modifier
-                        .size(if (isShortScreen) 28.dp else 32.dp)
-                        .clip(RoundedCornerShape(9.dp))
+                        .size(((if (isShortScreen) 34f else 40f) * scale).dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .then(
                             if (hasCustomBottomColor || isSelected) {
                                 Modifier.background(activeTint.copy(alpha = if (isSelected) 0.24f else 0.14f))
@@ -543,7 +555,7 @@ private fun ConnectedAndroidTabSlot(
                     Image(
                         painter = painterResource(id = drawableRes),
                         contentDescription = tab.titleAr,
-                        modifier = Modifier.size(if (isShortScreen) 25.dp else 29.dp)
+                        modifier = Modifier.size(((if (isShortScreen) 30f else 36f) * scale).dp)
                     )
                 }
             } else {
@@ -551,14 +563,14 @@ private fun ConnectedAndroidTabSlot(
                     imageVector = tab.icon,
                     contentDescription = tab.titleAr,
                     tint = if (isSelected || isSwapSource || hasCustomBottomColor) activeTint else Color.White.copy(alpha = 0.94f),
-                    modifier = Modifier.size(if (isShortScreen) 22.dp else 25.dp)
+                    modifier = Modifier.size(((if (isShortScreen) 26f else 31f) * scale).dp)
                 )
             }
             Text(
                 text = if (isEditLayoutMode) (if (isSwapSource) "اختر بديل" else "اسحب/بدّل") else tab.titleAr,
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontWeight = FontWeight.Bold,
-                    fontSize = if (isShortScreen) 10.5.sp else 11.5.sp
+                    fontSize = ((if (isShortScreen) 11f else 12.2f) * textScale).sp
                 ),
                 color = when {
                     isSwapSource -> swapHighlightColor
@@ -643,6 +655,7 @@ private fun DockTabItem(
     tab: BottomDockTab,
     isSelected: Boolean,
     isShortScreen: Boolean,
+    bottomScale: Float,
     glassBaseColor: Color,
     tabAlpha: Float,
     isEditLayoutMode: Boolean,
@@ -661,6 +674,8 @@ private fun DockTabItem(
     val accent = LocalCockpitAccent.current
     val uiStyle = LocalCockpitUiStyle.current
     val tabShape = uiStyle.cardShape(compact = false)
+    val scale = bottomScale.coerceIn(0.75f, 1.45f)
+    val textScale = scale.coerceIn(0.84f, 1.25f)
     var dragAccumulatedPx by remember(tab.destination.route, isEditLayoutMode) { mutableFloatStateOf(0f) }
 
     val borderBrush = Brush.verticalGradient(
@@ -676,7 +691,7 @@ private fun DockTabItem(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (isShortScreen) 52.dp else 62.dp)
+                .heightIn(min = ((if (isShortScreen) 58f else 68f) * scale).dp.coerceAtLeast(48.dp))
                 .graphicsLayer {
                     translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
                 }
@@ -752,13 +767,14 @@ private fun DockTabItem(
                         contentDescription = tab.titleAr,
                         tint = if (isSelected || isSwapSource) tabColor else tabColor.copy(alpha = 0.92f),
                         badgeMode = uiStyle.iconBadgeMode,
-                        iconSize = if (isShortScreen) 17.dp else 19.dp,
-                        containerSize = if (isShortScreen) 23.dp else 27.dp
+                        iconSize = ((if (isShortScreen) 22f else 25f) * scale).dp,
+                        containerSize = ((if (isShortScreen) 30f else 34f) * scale).dp
                     )
                     Text(
                         text = tab.titleAr,
                         style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = ((if (isShortScreen) 12.5f else 13.5f) * textScale).sp
                         ),
                         color = if (isSelected) tabColor else LocalCockpitTextColors.current.heading,
                         maxLines = 1,
@@ -768,7 +784,7 @@ private fun DockTabItem(
                         Text(
                             text = if (isSwapSource) "اختر بديل" else "اسحب/بدّل",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 9.sp,
+                                fontSize = (9.5f * scale.coerceIn(0.85f, 1.18f)).sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             color = if (isSwapSource) swapHighlightColor else accent.primary,
@@ -777,7 +793,9 @@ private fun DockTabItem(
                     } else if (!isShortScreen) {
                         Text(
                             text = tab.badgeText,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = (10.5f * scale.coerceIn(0.84f, 1.20f)).sp
+                            ),
                             color = LocalCockpitTextColors.current.secondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

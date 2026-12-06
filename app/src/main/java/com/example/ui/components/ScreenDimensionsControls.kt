@@ -277,9 +277,9 @@ fun ScreenDimensionsControlsBody(
                     color = textColors.secondary
                 )
                 Slider(
-                    value = settings.topBarIconsScale.coerceIn(0.75f, 1.30f),
+                    value = settings.topBarIconsScale.coerceIn(0.75f, 1.45f),
                     onValueChange = onTopBarScaleChange,
-                    valueRange = 0.75f..1.30f,
+                    valueRange = 0.75f..1.45f,
                     colors = SliderDefaults.colors(
                         thumbColor = accent.primary,
                         activeTrackColor = accent.primary,

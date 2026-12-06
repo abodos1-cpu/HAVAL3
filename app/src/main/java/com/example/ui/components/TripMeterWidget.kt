@@ -94,6 +94,7 @@ fun HomeTripMeterWidget(
     onResetAllTrips: () -> Unit,
     onResetAllIncludingOdometer: () -> Unit,
     compactStrip: Boolean = true,
+    middleBarScale: Float = 1.10f,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -102,9 +103,11 @@ fun HomeTripMeterWidget(
     var showTuneDialog by remember { mutableStateOf(false) }
     var confirmOdoReset by remember { mutableStateOf(false) }
 
+    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val textScale = mScale.coerceIn(0.84f, 1.26f)
     val activeScale = dragScale.coerceIn(0.75f, 1.40f)
-    val valueSp = if (compactStrip) (12f * activeScale.coerceIn(0.85f, 1.15f)).sp else (15f * activeScale).sp
-    val labelSp = if (compactStrip) 9.sp else 10.5.sp
+    val valueSp = if (compactStrip) (12.8f * activeScale.coerceIn(0.85f, 1.15f) * textScale).sp else (15f * activeScale * textScale).sp
+    val labelSp = ((if (compactStrip) 9.8f else 11f) * textScale).sp
     val elapsedFormatted = remember(tripElapsedSeconds) { formatTripElapsedDuration(tripElapsedSeconds) }
     val uiStyle = LocalCockpitUiStyle.current
     val tripShape = uiStyle.cardShape(compact = false)
@@ -112,7 +115,7 @@ fun HomeTripMeterWidget(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
-                .heightIn(min = if (compactStrip) 54.dp else 64.dp)
+                .heightIn(min = ((if (compactStrip) 58f else 66f) * mScale).dp.coerceAtLeast(48.dp))
                 .clip(tripShape)
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -169,12 +172,15 @@ fun HomeTripMeterWidget(
                             contentDescription = "عداد الرحلة",
                             tint = accentColor,
                             badgeMode = uiStyle.iconBadgeMode,
-                            iconSize = 13.dp,
-                            containerSize = 20.dp
+                            iconSize = (18f * mScale).dp,
+                            containerSize = (25f * mScale).dp
                         )
                         Text(
                             text = "الرحلة",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = (11f * textScale).sp
+                            ),
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -196,7 +202,7 @@ fun HomeTripMeterWidget(
                         val actionShape = uiStyle.cardShape(compact = true)
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size((26f * mScale).dp)
                                 .clip(actionShape)
                                 .background(accentColor.copy(alpha = 0.14f))
                                 .clickable { showTuneDialog = true }
@@ -207,13 +213,13 @@ fun HomeTripMeterWidget(
                                 imageVector = uiStyle.iconSet.tripTune,
                                 contentDescription = "تعديل وتصفير عداد الرحلة",
                                 tint = accentColor,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size((15f * mScale).dp)
                             )
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size((26f * mScale).dp)
                                 .clip(actionShape)
                                 .background(secondaryAccentColor.copy(alpha = 0.14f))
                                 .clickable {
@@ -227,7 +233,7 @@ fun HomeTripMeterWidget(
                                 imageVector = uiStyle.iconSet.tripReset,
                                 contentDescription = "تصفير سريع للرحلة",
                                 tint = accentColor,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size((15f * mScale).dp)
                             )
                         }
                     }

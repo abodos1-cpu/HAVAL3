@@ -177,6 +177,10 @@ fun CustomizationScreen(
     onToggleTopBarAutoMode: (Boolean) -> Unit,
     onSelectTopBarAlignment: (TopIconsAlignment) -> Unit,
     onTopBarScaleChange: (Float) -> Unit,
+    onMiddleBarScaleChange: (Float) -> Unit = {},
+    onBottomBarScaleChange: (Float) -> Unit = {},
+    onAllBarsScaleChange: (Float) -> Unit = {},
+    onResetBarsScaleToDefault: () -> Unit = {},
     onResetScreenDimensionsAuto: () -> Unit,
     onSelectFontFamily: (CockpitFontFamilyPreset) -> Unit,
     onFontScaleChange: (Float) -> Unit,
@@ -779,6 +783,17 @@ fun CustomizationScreen(
             onSetBottomBarUnifiedColor = onSetBottomBarUnifiedColor,
             onSetUnifiedAllColors = onSetUnifiedAllColors,
             onResetCustomColorsToDefault = onResetCustomColorsToDefault
+        )
+
+        // 1.15 Unified Icon & Tab Size Controls for ALL 15 Themes (Top / Middle / Bottom Bars + All Together)
+        UnifiedBarsIconAndTabSizeCard(
+            settings = settings,
+            cardGlassColor = cardGlassColor,
+            onTopBarScaleChange = onTopBarScaleChange,
+            onMiddleBarScaleChange = onMiddleBarScaleChange,
+            onBottomBarScaleChange = onBottomBarScaleChange,
+            onAllBarsScaleChange = onAllBarsScaleChange,
+            onResetBarsScaleToDefault = onResetBarsScaleToDefault
         )
         }
 
@@ -2055,14 +2070,14 @@ private fun ThemeUiStyleMiniPreview(preset: ReadyThemePreset) {
                                     androidx.compose.foundation.Image(
                                         painter = androidx.compose.ui.res.painterResource(id = tileRes),
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 } else {
                                     Icon(
                                         imageVector = iconVector,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -2135,8 +2150,8 @@ private fun ThemeUiStyleMiniPreview(preset: ReadyThemePreset) {
                                 contentDescription = null,
                                 tint = color,
                                 badgeMode = style.iconBadgeMode,
-                                iconSize = 14.dp,
-                                containerSize = 22.dp
+                                iconSize = 17.dp,
+                                containerSize = 25.dp
                             )
                         }
                     }
@@ -2478,4 +2493,201 @@ private fun UnifiedThemeAndBarsColorCard(
     }
 }
 
+@Composable
+private fun UnifiedBarsIconAndTabSizeCard(
+    settings: CockpitSettings,
+    cardGlassColor: Color,
+    onTopBarScaleChange: (Float) -> Unit,
+    onMiddleBarScaleChange: (Float) -> Unit,
+    onBottomBarScaleChange: (Float) -> Unit,
+    onAllBarsScaleChange: (Float) -> Unit,
+    onResetBarsScaleToDefault: () -> Unit
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
 
+    val topScale = settings.topBarIconsScale.coerceIn(0.75f, 1.45f)
+    val middleScale = settings.middleBarIconsScale.coerceIn(0.75f, 1.45f)
+    val bottomScale = settings.bottomBarIconsScale.coerceIn(0.75f, 1.45f)
+    val avgScale = ((topScale + middleScale + bottomScale) / 3f).coerceIn(0.75f, 1.45f)
+
+    val sizePresets = listOf(
+        "صغير (85%)" to 0.85f,
+        "متوسط (105%)" to 1.05f,
+        "كبير (120%)" to 1.20f,
+        "ضخم (135%)" to 1.35f
+    )
+
+    Surface(
+        color = cardGlassColor,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.2.dp, accent.primary.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bars_icon_size_editor_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            SectionHeaderWithSave(
+                icon = Icons.Rounded.FormatSize,
+                title = "حجم الأيقونات والتبويبات لجميع الثيمات الـ 15",
+                saveTag = "save_bars_size_button",
+                toastText = "تم حفظ أحجام الأيقونات والتبويبات ✓"
+            )
+
+            Text(
+                text = "تحكّم في تكبير أو تصغير أيقونات وتبويبات الشريط العلوي والوسطي والسفلي معاً أو كل شريط على حدة:",
+                style = MaterialTheme.typography.bodySmall,
+                color = textColors.secondary
+            )
+
+            // Quick global size presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                sizePresets.forEachIndexed { idx, (label, presetValue) ->
+                    val chosen = kotlin.math.abs(topScale - presetValue) < 0.04f &&
+                        kotlin.math.abs(middleScale - presetValue) < 0.04f &&
+                        kotlin.math.abs(bottomScale - presetValue) < 0.04f
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onAllBarsScaleChange(presetValue)
+                                Toast.makeText(context, "تم تطبيق حجم: $label ✓", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("bars_size_preset_$idx"),
+                        color = if (chosen) accent.primary else CockpitCardElevated,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (chosen) accent.primary else CockpitOutline)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = if (chosen) ObsidianBlack else textColors.heading
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Master All-Bars Slider
+            Text(
+                text = "التحكم العام لجميع الأشرطة معاً: ${(avgScale * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = accent.primary
+            )
+            Slider(
+                value = avgScale,
+                onValueChange = onAllBarsScaleChange,
+                valueRange = 0.75f..1.45f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.primary,
+                    activeTrackColor = accent.primary,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("all_bars_scale_slider")
+            )
+
+            // Top Bar Icons Slider
+            Text(
+                text = "الشريط العلوي (الساعة / GPS / الخريطة / الاتصال): ${(topScale * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = textColors.secondary
+            )
+            Slider(
+                value = topScale,
+                onValueChange = onTopBarScaleChange,
+                valueRange = 0.75f..1.45f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.topIconColor,
+                    activeTrackColor = accent.topIconColor,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("top_bar_scale_direct_slider")
+            )
+
+            // Middle Bar Icons & Tiles Slider
+            Text(
+                text = "الشريط الوسطي (الرحلة / الحرارة / الإطارات / الثيمات): ${(middleScale * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = textColors.secondary
+            )
+            Slider(
+                value = middleScale,
+                onValueChange = onMiddleBarScaleChange,
+                valueRange = 0.75f..1.45f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.middleIconColor,
+                    activeTrackColor = accent.middleIconColor,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("middle_bar_scale_slider")
+            )
+
+            // Bottom Bar Icons & Tabs Slider
+            Text(
+                text = "الشريط السفلي (التطبيقات / الخرائط / القرآن / الاتصال): ${(bottomScale * 100).roundToInt()}%",
+                style = MaterialTheme.typography.labelSmall,
+                color = textColors.secondary
+            )
+            Slider(
+                value = bottomScale,
+                onValueChange = onBottomBarScaleChange,
+                valueRange = 0.75f..1.45f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.primary,
+                    activeTrackColor = accent.primary,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("bottom_bar_scale_slider")
+            )
+
+            // Reset to recommended enlarged defaults
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        onResetBarsScaleToDefault()
+                        Toast.makeText(context, "تمت استعادة الحجم الافتراضي المكبّر ✓", Toast.LENGTH_SHORT).show()
+                    }
+                    .testTag("reset_bars_size_button"),
+                color = CockpitCardElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RestartAlt,
+                        contentDescription = "استعادة الأحجام الافتراضية",
+                        tint = accent.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "استعادة الحجم الافتراضي المكبّر",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = textColors.heading
+                    )
+                }
+            }
+        }
+    }
+}

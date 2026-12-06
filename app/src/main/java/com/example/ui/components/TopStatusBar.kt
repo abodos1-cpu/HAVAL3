@@ -154,7 +154,7 @@ fun TopStatusBar(
     isEditLayoutMode: Boolean = false,
     topBarAutoMode: Boolean = true,
     topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
-    topBarIconsScale: Float = 0.94f,
+    topBarIconsScale: Float = 1.08f,
     onBackToHome: () -> Unit,
     onOpenLayoutEditor: () -> Unit = {},
     onToggleDirectEditMode: () -> Unit = {},
@@ -174,9 +174,9 @@ fun TopStatusBar(
     var selectedSwapTopKey by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     val activeIconScale = if (topBarAutoMode) {
-        if (isCompact) 0.90f else 0.94f
+        if (isCompact) 1.00f else 1.08f
     } else {
-        topBarIconsScale.coerceIn(0.75f, 1.30f)
+        topBarIconsScale.coerceIn(0.75f, 1.45f)
     }
     val horizontalAlign = when {
         topBarAutoMode || topBarIconsAlignment == TopIconsAlignment.AUTO -> {
@@ -457,7 +457,7 @@ fun LiveCompassIndicator(
     var showCompassSizeDialog by remember { mutableStateOf(false) }
 
     val activeScale = pinchScale.coerceIn(0.78f, 1.45f)
-    val baseDialDp = if (compactTopBar) (24f * iconScale.coerceIn(0.82f, 1.15f)) else (30f * activeScale)
+    val baseDialDp = if (compactTopBar) (27f * iconScale.coerceIn(0.75f, 1.45f)) else (32f * activeScale)
     val dialSize by animateDpAsState(
         targetValue = baseDialDp.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
@@ -968,8 +968,8 @@ private fun ConnectivityStatusChip(
     }
     Surface(
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .widthIn(min = (34f * scale).dp)
+            .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
+            .widthIn(min = (38f * scale).dp)
             .clip(chipShape)
             .clickable(onClick = onClick)
             .testTag(testTag),
@@ -984,7 +984,7 @@ private fun ConnectivityStatusChip(
                     highlightColor = statusColor,
                     isActive = isConnected
                 )
-                .padding(horizontal = (5f * scale).dp, vertical = 4.dp),
+                .padding(horizontal = (6f * scale).dp, vertical = (4f * scale.coerceIn(0.85f, 1.25f)).dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -993,13 +993,13 @@ private fun ConnectivityStatusChip(
                 contentDescription = contentDescription,
                 tint = statusColor,
                 badgeMode = uiStyle.iconBadgeMode,
-                iconSize = (15f * scale).dp,
-                containerSize = (21f * scale).dp
+                iconSize = (18f * scale).dp,
+                containerSize = (25f * scale).dp
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = (8.8f * scale).sp,
+                    fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = statusColor,
@@ -1027,8 +1027,8 @@ private fun MiniGoogleMapShortcut(
     }
     Surface(
         modifier = Modifier
-            .heightIn(min = 48.dp)
-            .widthIn(min = (44f * scale).dp)
+            .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
+            .widthIn(min = (48f * scale).dp)
             .clip(tileShape)
             .clickable(onClick = onClick)
             .testTag("mini_map_google_shortcut"),
@@ -1046,19 +1046,19 @@ private fun MiniGoogleMapShortcut(
                     highlightColor = if (isSelected) accent.topIconColor else statusColor,
                     isActive = isSelected
                 )
-                .padding(horizontal = (6f * scale).dp, vertical = 3.dp),
+                .padding(horizontal = (7f * scale).dp, vertical = (3.5f * scale.coerceIn(0.85f, 1.25f)).dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Image(
                 painter = painterResource(id = R.drawable.ic_google_maps_classic),
                 contentDescription = "الخريطة المصغرة",
-                modifier = Modifier.size((21f * scale).dp.coerceIn(18.dp, 26.dp))
+                modifier = Modifier.size((24f * scale).dp.coerceIn(19.dp, 36.dp))
             )
             Text(
                 text = "خريطة",
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = (8.8f * scale).sp,
+                    fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
                     fontWeight = FontWeight.Bold
                 ),
                 color = if (isSelected) accent.topIconColor else statusColor,
@@ -1504,7 +1504,7 @@ private fun TopLayoutEditorButton(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
                 .clip(editorShape)
                 .combinedClickable(
                     onClick = onClick,
@@ -1522,23 +1522,23 @@ private fun TopLayoutEditorButton(
                         highlightColor = accentColor,
                         isActive = isEditLayoutMode
                     )
-                    .padding(horizontal = (7f * scale).dp, vertical = 4.dp),
+                    .padding(horizontal = (8f * scale).dp, vertical = (5f * scale.coerceIn(0.85f, 1.25f)).dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
             ) {
                 ThemeDecoratedIcon(
                     imageVector = uiStyle.iconSet.layoutEditor,
                     contentDescription = "تعديل الواجهة والأيقونات",
                     tint = accentColor,
                     badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = (15f * scale).dp,
-                    containerSize = (21f * scale).dp
+                    iconSize = (18f * scale).dp,
+                    containerSize = (25f * scale).dp
                 )
                 Text(
                     text = if (isEditLayoutMode) "إنهاء" else "الواجهة",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.ExtraBold,
-                        fontSize = (10f * scale).sp
+                        fontSize = (11f * scale.coerceIn(0.82f, 1.30f)).sp
                     ),
                     color = if (isEditLayoutMode) accentColor else textColors.primary,
                     maxLines = 1
@@ -1561,7 +1561,7 @@ private fun ScreenDimensionsButton(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = Modifier
-                .heightIn(min = 48.dp)
+                .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
                 .clip(dimShape)
                 .clickable(onClick = onClick)
                 .testTag("screen_dimensions_button"),
@@ -1576,23 +1576,23 @@ private fun ScreenDimensionsButton(
                         highlightColor = accentColor,
                         isActive = false
                     )
-                    .padding(horizontal = (7f * scale).dp, vertical = 4.dp),
+                    .padding(horizontal = (8f * scale).dp, vertical = (5f * scale.coerceIn(0.85f, 1.25f)).dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
             ) {
                 ThemeDecoratedIcon(
                     imageVector = uiStyle.iconSet.dimensions,
                     contentDescription = "تعديل أبعاد الشاشة",
                     tint = accentColor,
                     badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = (15f * scale).dp,
-                    containerSize = (21f * scale).dp
+                    iconSize = (18f * scale).dp,
+                    containerSize = (25f * scale).dp
                 )
                 Text(
                     text = "الأبعاد",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = (10f * scale).sp
+                        fontSize = (11f * scale.coerceIn(0.82f, 1.30f)).sp
                     ),
                     color = textColors.primary,
                     maxLines = 1

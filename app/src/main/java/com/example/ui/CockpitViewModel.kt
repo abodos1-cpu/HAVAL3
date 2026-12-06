@@ -1095,6 +1095,22 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setTopBarIconsScale(scale) }
     }
 
+    fun setMiddleBarIconsScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setMiddleBarIconsScale(scale) }
+    }
+
+    fun setBottomBarIconsScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setBottomBarIconsScale(scale) }
+    }
+
+    fun setAllBarsIconsScale(scale: Float) {
+        viewModelScope.launch { prefsRepo.setAllBarsIconsScale(scale) }
+    }
+
+    fun resetBarsIconsScaleToDefault() {
+        viewModelScope.launch { prefsRepo.resetBarsIconsScaleToDefault() }
+    }
+
     fun setFontFamilyPreset(preset: CockpitFontFamilyPreset) {
         viewModelScope.launch { prefsRepo.setFontFamilyPreset(preset) }
     }

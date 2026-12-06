@@ -228,6 +228,7 @@ val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
 
 fun clampMiniMapWidthFraction(value: Float): Float = value.coerceIn(0.32f, 0.96f)
 fun clampMiniMapHeightFraction(value: Float): Float = value.coerceIn(0.40f, 0.92f)
+fun clampBarIconScale(value: Float): Float = value.coerceIn(0.75f, 1.45f)
 
 data class CockpitSettings(
     val odometerKm: Double = 42_500.0,
@@ -279,7 +280,9 @@ data class CockpitSettings(
     val speedAlertSoundEnabled: Boolean = true,
     val topBarAutoMode: Boolean = true,
     val topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
-    val topBarIconsScale: Float = 0.94f,
+    val topBarIconsScale: Float = 1.08f,
+    val middleBarIconsScale: Float = 1.10f,
+    val bottomBarIconsScale: Float = 1.12f,
     val fontFamilyPreset: CockpitFontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
     val fontScaleMultiplier: Float = 1.12f,
     val boldTextEnabled: Boolean = true,
@@ -369,6 +372,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TOP_BAR_AUTO_MODE = booleanPreferencesKey("top_bar_auto_mode")
         val TOP_BAR_ICONS_ALIGNMENT = stringPreferencesKey("top_bar_icons_alignment")
         val TOP_BAR_ICONS_SCALE = floatPreferencesKey("top_bar_icons_scale")
+        val MIDDLE_BAR_ICONS_SCALE = floatPreferencesKey("middle_bar_icons_scale")
+        val BOTTOM_BAR_ICONS_SCALE = floatPreferencesKey("bottom_bar_icons_scale")
         val FONT_FAMILY_PRESET = stringPreferencesKey("font_family_preset")
         val FONT_SCALE_MULTIPLIER = floatPreferencesKey("font_scale_multiplier")
         val BOLD_TEXT_ENABLED = booleanPreferencesKey("bold_text_enabled")
@@ -511,7 +516,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             topBarIconsAlignment = TopIconsAlignment.fromId(
                 prefs[Keys.TOP_BAR_ICONS_ALIGNMENT] ?: TopIconsAlignment.LEFT.id
             ),
-            topBarIconsScale = (prefs[Keys.TOP_BAR_ICONS_SCALE] ?: 0.94f).coerceIn(0.75f, 1.30f),
+            topBarIconsScale = clampBarIconScale(prefs[Keys.TOP_BAR_ICONS_SCALE] ?: 1.08f),
+            middleBarIconsScale = clampBarIconScale(prefs[Keys.MIDDLE_BAR_ICONS_SCALE] ?: 1.10f),
+            bottomBarIconsScale = clampBarIconScale(prefs[Keys.BOTTOM_BAR_ICONS_SCALE] ?: 1.12f),
             fontFamilyPreset = CockpitFontFamilyPreset.fromId(
                 prefs[Keys.FONT_FAMILY_PRESET] ?: CockpitFontFamilyPreset.CAIRO.id
             ),
@@ -1083,7 +1090,38 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setTopBarIconsScale(scale: Float) {
         updatePrefs {
             it[Keys.TOP_BAR_AUTO_MODE] = false
-            it[Keys.TOP_BAR_ICONS_SCALE] = scale.coerceIn(0.75f, 1.30f)
+            it[Keys.TOP_BAR_ICONS_SCALE] = clampBarIconScale(scale)
+        }
+    }
+
+    suspend fun setMiddleBarIconsScale(scale: Float) {
+        updatePrefs {
+            it[Keys.MIDDLE_BAR_ICONS_SCALE] = clampBarIconScale(scale)
+        }
+    }
+
+    suspend fun setBottomBarIconsScale(scale: Float) {
+        updatePrefs {
+            it[Keys.BOTTOM_BAR_ICONS_SCALE] = clampBarIconScale(scale)
+        }
+    }
+
+    suspend fun setAllBarsIconsScale(scale: Float) {
+        val clamped = clampBarIconScale(scale)
+        updatePrefs {
+            it[Keys.TOP_BAR_AUTO_MODE] = false
+            it[Keys.TOP_BAR_ICONS_SCALE] = clamped
+            it[Keys.MIDDLE_BAR_ICONS_SCALE] = clamped
+            it[Keys.BOTTOM_BAR_ICONS_SCALE] = clamped
+        }
+    }
+
+    suspend fun resetBarsIconsScaleToDefault() {
+        updatePrefs {
+            it[Keys.TOP_BAR_AUTO_MODE] = true
+            it[Keys.TOP_BAR_ICONS_SCALE] = 1.08f
+            it[Keys.MIDDLE_BAR_ICONS_SCALE] = 1.10f
+            it[Keys.BOTTOM_BAR_ICONS_SCALE] = 1.12f
         }
     }
 
@@ -1135,7 +1173,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.LEFT_DOCK_SAFE_PADDING_DP] = 0
             it[Keys.TOP_BAR_AUTO_MODE] = true
             it[Keys.TOP_BAR_ICONS_ALIGNMENT] = TopIconsAlignment.LEFT.id
-            it[Keys.TOP_BAR_ICONS_SCALE] = 0.94f
+            it[Keys.TOP_BAR_ICONS_SCALE] = 1.08f
+            it[Keys.MIDDLE_BAR_ICONS_SCALE] = 1.10f
+            it[Keys.BOTTOM_BAR_ICONS_SCALE] = 1.12f
         }
     }
 

@@ -11,6 +11,7 @@ import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.clampBarIconScale
 import com.example.data.preferences.clampMiniMapHeightFraction
 import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.ObdAdapterType
@@ -358,6 +359,12 @@ class ExampleUnitTest {
         assertEquals(105, defaults.engineTempWarningC)
         assertEquals(105, defaults.gearboxTempWarningC)
         assertEquals(25, defaults.tirePressureAlertPsi)
+        assertEquals(1.08f, defaults.topBarIconsScale, 0.001f)
+        assertEquals(1.10f, defaults.middleBarIconsScale, 0.001f)
+        assertEquals(1.12f, defaults.bottomBarIconsScale, 0.001f)
+        assertEquals(0.75f, clampBarIconScale(0.40f), 0.001f)
+        assertEquals(1.45f, clampBarIconScale(1.80f), 0.001f)
+        assertEquals(1.20f, clampBarIconScale(1.20f), 0.001f)
 
         val criticalTire = TireInfo(id = "RR", labelAr = "خلفي يمين", pressurePsi = 25, tempC = 32)
         val safeTire = TireInfo(id = "FL", labelAr = "أمامي يسار", pressurePsi = 30, tempC = 32)

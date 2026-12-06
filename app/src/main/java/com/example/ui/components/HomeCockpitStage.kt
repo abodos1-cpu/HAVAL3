@@ -230,6 +230,7 @@ fun HomeCockpitStage(
         }
         val fittedTripScale = (settings.tripCustomScale * fitFactor).coerceIn(0.75f, 1.35f)
         val fittedSpeedScale = (settings.speedometerCustomScale * fitFactor).coerceIn(0.80f, 1.55f)
+        val middleScale = settings.middleBarIconsScale.coerceIn(0.75f, 1.45f)
 
         Column(modifier = Modifier.fillMaxSize()) {
             AnimatedVisibility(visible = isEditLayoutMode) {
@@ -278,6 +279,7 @@ fun HomeCockpitStage(
                                             state = state,
                                             glassColor = glassColor,
                                             isCompactHero = false,
+                                            middleBarScale = middleScale,
                                             onOpenThemes = onOpenThemes,
                                             onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                             onSelectWeatherCity = onSelectWeatherCity,
@@ -358,6 +360,7 @@ fun HomeCockpitStage(
                                             state = state,
                                             glassColor = glassColor,
                                             isCompactHero = true,
+                                            middleBarScale = middleScale,
                                             onOpenThemes = onOpenThemes,
                                             onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                             onSelectWeatherCity = onSelectWeatherCity,
@@ -422,6 +425,7 @@ fun HomeCockpitStage(
                             state = state,
                             isWide = isWide,
                             fittedTripScale = fittedTripScale,
+                            middleBarScale = middleScale,
                             hudAlpha = hudAlpha,
                             glassColor = glassColor,
                             isEditLayoutMode = isEditLayoutMode,
@@ -744,6 +748,7 @@ private fun VehicleHeroPanel(
     state: CockpitUiState,
     glassColor: Color,
     isCompactHero: Boolean,
+    middleBarScale: Float = 1.10f,
     onOpenThemes: () -> Unit,
     onOpenCar3D: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
@@ -754,6 +759,7 @@ private fun VehicleHeroPanel(
 ) {
     val accent = LocalCockpitAccent.current
     val middleAccent = accent.middleIconColor
+    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showWeatherCityDialog by remember { mutableStateOf(false) }
     var draftVehicleName by remember(state.settings.vehicleName) {
@@ -795,7 +801,7 @@ private fun VehicleHeroPanel(
                 ) {
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 40.dp)
+                            .heightIn(min = (44f * mScale).dp.coerceAtLeast(48.dp))
                             .clip(heroBtnShape)
                             .clickable(onClick = onOpenThemes)
                             .testTag("open_themes_shortcut"),
@@ -819,12 +825,14 @@ private fun VehicleHeroPanel(
                                 contentDescription = "فتح الثيمات",
                                 tint = middleAccent,
                                 badgeMode = heroUiStyle.iconBadgeMode,
-                                iconSize = 15.dp,
-                                containerSize = 21.dp
+                                iconSize = (19f * mScale).dp,
+                                containerSize = (26f * mScale).dp
                             )
                             Text(
                                 text = "الثيمات 4K",
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = (13f * mScale.coerceIn(0.86f, 1.25f)).sp
+                                ),
                                 color = TextPrimary
                             )
                         }
@@ -2313,6 +2321,7 @@ private fun HomeBottomTelemetryStrip(
     state: CockpitUiState,
     isWide: Boolean,
     fittedTripScale: Float,
+    middleBarScale: Float = 1.10f,
     hudAlpha: Float,
     glassColor: Color,
     isEditLayoutMode: Boolean,
@@ -2464,19 +2473,20 @@ private fun HomeBottomTelemetryStrip(
                     onResetAllTrips = onResetAllTrips,
                     onResetAllIncludingOdometer = onResetAllIncludingOdometer,
                     compactStrip = true,
+                    middleBarScale = middleBarScale,
                     modifier = Modifier.fillMaxWidth()
                 )
                 "tile_engine_temp" -> engineTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
                 }
                 "tile_gearbox_temp" -> gearboxTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
                 }
                 "tile_tire_pressure" -> tireTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
                 }
                 "tile_maintenance" -> maintTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = false, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = false, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -2559,15 +2569,18 @@ private fun QuickStatTile(
     color: Color,
     glassColor: Color,
     compactTile: Boolean = false,
+    middleBarScale: Float = 1.10f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val textColors = LocalCockpitTextColors.current
     val uiStyle = LocalCockpitUiStyle.current
     val tileShape = uiStyle.cardShape(compact = false)
+    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val textScale = mScale.coerceIn(0.84f, 1.28f)
     Surface(
         modifier = modifier
-            .heightIn(min = 54.dp)
+            .heightIn(min = (58f * mScale).dp.coerceAtLeast(48.dp))
             .clip(tileShape)
             .clickable(onClick = onClick),
         color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.86f)),
@@ -2593,14 +2606,14 @@ private fun QuickStatTile(
                     contentDescription = title,
                     tint = color,
                     badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = if (compactTile) 13.dp else 14.dp,
-                    containerSize = if (compactTile) 20.dp else 22.dp
+                    iconSize = ((if (compactTile) 18f else 20f) * mScale).dp,
+                    containerSize = ((if (compactTile) 25f else 28f) * mScale).dp
                 )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = if (compactTile) 10.sp else 11.sp
+                        fontSize = ((if (compactTile) 11.5f else 12.5f) * textScale).sp
                     ),
                     color = textColors.heading,
                     maxLines = 1,
@@ -2612,7 +2625,7 @@ private fun QuickStatTile(
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = ChakraPetchFontFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = if (compactTile) 13.sp else 14.sp,
+                    fontSize = ((if (compactTile) 14f else 15.5f) * textScale).sp,
                     fontFeatureSettings = "tnum"
                 ),
                 color = textColors.primary,

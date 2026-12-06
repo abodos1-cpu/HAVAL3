@@ -848,14 +848,14 @@ fun ThemeDecoratedIcon(
                 modifier = modifier
                     .size(containerSize)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = 0.13f)),
+                    .background(tint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = imageVector,
                     contentDescription = contentDescription,
                     tint = tint,
-                    modifier = Modifier.size((iconSize.value * 0.88f).dp)
+                    modifier = Modifier.size((iconSize.value * 0.94f).dp)
                 )
             }
         }
@@ -863,15 +863,15 @@ fun ThemeDecoratedIcon(
             Surface(
                 modifier = modifier.size(width = containerSize + 6.dp, height = containerSize - 2.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = tint.copy(alpha = 0.12f),
-                border = BorderStroke(0.65.dp, tint.copy(alpha = 0.34f))
+                color = tint.copy(alpha = 0.13f),
+                border = BorderStroke(0.7.dp, tint.copy(alpha = 0.36f))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = imageVector,
                         contentDescription = contentDescription,
                         tint = tint,
-                        modifier = Modifier.size((iconSize.value * 0.86f).dp)
+                        modifier = Modifier.size((iconSize.value * 0.92f).dp)
                     )
                 }
             }
@@ -880,15 +880,15 @@ fun ThemeDecoratedIcon(
             Surface(
                 modifier = modifier.size(containerSize),
                 shape = CutCornerShape(5.dp),
-                color = tint.copy(alpha = 0.12f),
-                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.42f))
+                color = tint.copy(alpha = 0.13f),
+                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.44f))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = imageVector,
                         contentDescription = contentDescription,
                         tint = tint,
-                        modifier = Modifier.size((iconSize.value * 0.85f).dp)
+                        modifier = Modifier.size((iconSize.value * 0.92f).dp)
                     )
                 }
             }
@@ -898,14 +898,14 @@ fun ThemeDecoratedIcon(
                 modifier = modifier.size(containerSize),
                 shape = CircleShape,
                 color = Color.Transparent,
-                border = BorderStroke(0.9.dp, tint.copy(alpha = 0.48f))
+                border = BorderStroke(0.95.dp, tint.copy(alpha = 0.50f))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = imageVector,
                         contentDescription = contentDescription,
                         tint = tint,
-                        modifier = Modifier.size((iconSize.value * 0.85f).dp)
+                        modifier = Modifier.size((iconSize.value * 0.92f).dp)
                     )
                 }
             }
@@ -917,7 +917,7 @@ fun ThemeDecoratedIcon(
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(
-                            colors = listOf(tint.copy(alpha = 0.24f), tint.copy(alpha = 0.03f))
+                            colors = listOf(tint.copy(alpha = 0.25f), tint.copy(alpha = 0.04f))
                         )
                     ),
                 contentAlignment = Alignment.Center
@@ -926,7 +926,7 @@ fun ThemeDecoratedIcon(
                     imageVector = imageVector,
                     contentDescription = contentDescription,
                     tint = tint,
-                    modifier = Modifier.size((iconSize.value * 0.88f).dp)
+                    modifier = Modifier.size((iconSize.value * 0.94f).dp)
                 )
             }
         }
@@ -934,15 +934,15 @@ fun ThemeDecoratedIcon(
             Surface(
                 modifier = modifier.size(containerSize),
                 shape = RoundedCornerShape(7.dp),
-                color = tint.copy(alpha = 0.11f),
-                border = BorderStroke(0.7.dp, tint.copy(alpha = 0.36f))
+                color = tint.copy(alpha = 0.12f),
+                border = BorderStroke(0.75.dp, tint.copy(alpha = 0.38f))
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = imageVector,
                         contentDescription = contentDescription,
                         tint = tint,
-                        modifier = Modifier.size((iconSize.value * 0.86f).dp)
+                        modifier = Modifier.size((iconSize.value * 0.92f).dp)
                     )
                 }
             }
