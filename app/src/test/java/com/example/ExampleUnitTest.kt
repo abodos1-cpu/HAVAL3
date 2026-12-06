@@ -333,6 +333,15 @@ class ExampleUnitTest {
         assertEquals(15, CockpitBackgroundScene.entries.size)
         assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset }.distinct().size)
         assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset.shapeMode }.distinct().size)
+        val androidBarPresets = ReadyThemePresets.presets.filter { it.uiStylePreset.isConnectedAndroidBar }
+        assertEquals(5, androidBarPresets.size)
+        androidBarPresets
+            .filter { it.uiStylePreset.dockBarMode == com.example.ui.theme.DockBarMode.CONNECTED_ANDROID_COLOR }
+            .forEach { preset ->
+                DEFAULT_DOCK_TABS_ORDER.forEach { route ->
+                    assertNotNull(preset.uiStylePreset.androidDockTileDrawableOrNull(route))
+                }
+            }
         assertTrue(ReadyThemePresets.presets.map { it.speedometerStyle }.distinct().size >= 10)
         assertTrue(ReadyThemePresets.presets.map { it.hudBackgroundStyle }.distinct().size >= 5)
         assertTrue(CockpitAccentTheme.entries.size >= 18)

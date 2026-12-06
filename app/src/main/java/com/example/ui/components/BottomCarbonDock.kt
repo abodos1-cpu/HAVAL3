@@ -56,9 +56,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.res.painterResource
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
+import com.example.ui.theme.CockpitUiStylePreset
+import com.example.ui.theme.DockBarMode
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.LocalCockpitUiStyle
@@ -239,6 +245,22 @@ fun BottomCarbonDock(
                         )
                     }
                 }
+            } else if (uiStyle.isConnectedAndroidBar) {
+                ConnectedAndroidBottomBar(
+                    tabs = tabs,
+                    uiStyle = uiStyle,
+                    currentDestination = currentDestination,
+                    isShortScreen = isShortScreen,
+                    fitAllTabs = fitAllTabs,
+                    glassBaseColor = glassBase,
+                    tabAlpha = tabAlpha,
+                    isEditLayoutMode = isEditLayoutMode,
+                    selectedSwapRoute = selectedSwapRoute,
+                    onClickTab = ::handleTabTap,
+                    onLongClickTab = { onToggleEditLayoutMode(!isEditLayoutMode) },
+                    onMoveDockTab = onMoveDockTab,
+                    onSetDockTabVisible = onSetDockTabVisible
+                )
             } else if (fitAllTabs) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -292,6 +314,296 @@ fun BottomCarbonDock(
                             modifier = Modifier.width(if (isEditLayoutMode) 104.dp else 88.dp)
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedAndroidBottomBar(
+    tabs: List<BottomDockTab>,
+    uiStyle: CockpitUiStylePreset,
+    currentDestination: CockpitDestination,
+    isShortScreen: Boolean,
+    fitAllTabs: Boolean,
+    glassBaseColor: Color,
+    tabAlpha: Float,
+    isEditLayoutMode: Boolean,
+    selectedSwapRoute: String?,
+    onClickTab: (BottomDockTab) -> Unit,
+    onLongClickTab: () -> Unit,
+    onMoveDockTab: (String, Int) -> Unit,
+    onSetDockTabVisible: (String, Boolean) -> Unit
+) {
+    val accent = LocalCockpitAccent.current
+    val barShape = if (uiStyle.dockBarMode == DockBarMode.CONNECTED_ANDROID_LINE) {
+        RoundedCornerShape(26.dp)
+    } else {
+        RoundedCornerShape(18.dp)
+    }
+    val barAlpha = (tabAlpha + 0.16f).coerceIn(0.24f, 0.88f)
+    val barHeightMin = if (isShortScreen) 52.dp else 62.dp
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = barHeightMin)
+            .clip(barShape),
+        color = Color.Transparent,
+        shape = barShape,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    accent.primary.copy(alpha = 0.42f),
+                    Color.White.copy(alpha = 0.20f),
+                    accent.primary.copy(alpha = 0.42f)
+                )
+            )
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            glassBaseColor.copy(alpha = barAlpha),
+                            glassBaseColor.copy(alpha = (barAlpha * 0.85f).coerceAtLeast(0.16f))
+                        )
+                    )
+                )
+        ) {
+            val rowModifier = if (fitAllTabs) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            }
+            Row(
+                modifier = rowModifier.padding(horizontal = 4.dp, vertical = if (isShortScreen) 3.dp else 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val slotModifier = if (fitAllTabs) {
+                        Modifier.weight(1f)
+                    } else {
+                        Modifier.width(if (isEditLayoutMode) 100.dp else 86.dp)
+                    }
+                    ConnectedAndroidTabSlot(
+                        tab = tab,
+                        uiStyle = uiStyle,
+                        isSelected = currentDestination == tab.destination,
+                        isShortScreen = isShortScreen,
+                        isEditLayoutMode = isEditLayoutMode,
+                        isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.destination.route,
+                        canMoveEarlier = idx > 0,
+                        canMoveLater = idx < tabs.lastIndex,
+                        onClick = { onClickTab(tab) },
+                        onLongClick = onLongClickTab,
+                        onMoveEarlier = { onMoveDockTab(tab.destination.route, -1) },
+                        onMoveLater = { onMoveDockTab(tab.destination.route, 1) },
+                        onHideTab = { onSetDockTabVisible(tab.destination.route, false) },
+                        modifier = slotModifier
+                    )
+                    if (idx < tabs.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(if (isShortScreen) 28.dp else 36.dp)
+                                .background(Color.White.copy(alpha = 0.16f))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConnectedAndroidTabSlot(
+    tab: BottomDockTab,
+    uiStyle: CockpitUiStylePreset,
+    isSelected: Boolean,
+    isShortScreen: Boolean,
+    isEditLayoutMode: Boolean,
+    isSwapSource: Boolean,
+    canMoveEarlier: Boolean,
+    canMoveLater: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onMoveEarlier: () -> Unit,
+    onMoveLater: () -> Unit,
+    onHideTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val swapHighlightColor = Color(0xFFFBBF24)
+    val slotShape = RoundedCornerShape(14.dp)
+    var dragAccumulatedPx by remember(tab.destination.route, isEditLayoutMode) { mutableFloatStateOf(0f) }
+
+    val activeTint = tab.tabColor
+    val drawableRes = uiStyle.androidDockTileDrawableOrNull(tab.destination.route)
+
+    Box(
+        modifier = modifier
+            .heightIn(min = if (isShortScreen) 48.dp else 56.dp)
+            .graphicsLayer {
+                translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
+            }
+            .clip(slotShape)
+            .background(
+                when {
+                    isSwapSource -> swapHighlightColor.copy(alpha = 0.24f)
+                    isEditLayoutMode -> accent.primary.copy(alpha = 0.08f)
+                    isSelected -> activeTint.copy(alpha = 0.16f)
+                    else -> Color.Transparent
+                }
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .then(
+                if (isEditLayoutMode) {
+                    Modifier.pointerInput(tab.destination.route) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { dragAccumulatedPx = 0f },
+                            onDragCancel = { dragAccumulatedPx = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragAccumulatedPx += dragAmount
+                                val stepThreshold = 46f
+                                if (dragAccumulatedPx <= -stepThreshold) {
+                                    onMoveLater()
+                                    dragAccumulatedPx = 0f
+                                } else if (dragAccumulatedPx >= stepThreshold) {
+                                    onMoveEarlier()
+                                    dragAccumulatedPx = 0f
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .drawBehind {
+                if (isSelected && !isEditLayoutMode) {
+                    val lineW = size.width * 0.42f
+                    val startX = (size.width - lineW) / 2f
+                    val y = size.height - 2.dp.toPx()
+                    drawLine(
+                        color = activeTint,
+                        start = Offset(startX, y),
+                        end = Offset(startX + lineW, y),
+                        strokeWidth = 2.4.dp.toPx()
+                    )
+                }
+            }
+            .testTag("bottom_dock_${tab.destination.route}"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = if (isShortScreen) 4.dp else 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isShortScreen) 2.dp else 3.dp)
+        ) {
+            if (drawableRes != null) {
+                Image(
+                    painter = painterResource(id = drawableRes),
+                    contentDescription = tab.titleAr,
+                    modifier = Modifier.size(if (isShortScreen) 26.dp else 30.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = tab.icon,
+                    contentDescription = tab.titleAr,
+                    tint = if (isSelected || isSwapSource) activeTint else Color.White.copy(alpha = 0.94f),
+                    modifier = Modifier.size(if (isShortScreen) 22.dp else 25.dp)
+                )
+            }
+            Text(
+                text = if (isEditLayoutMode) (if (isSwapSource) "اختر بديل" else "اسحب/بدّل") else tab.titleAr,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (isShortScreen) 10.5.sp else 11.5.sp
+                ),
+                color = when {
+                    isSwapSource -> swapHighlightColor
+                    isEditLayoutMode -> accent.primary
+                    isSelected -> activeTint
+                    else -> textColors.heading
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        if (isEditLayoutMode) {
+            if (canMoveEarlier) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(2.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoveEarlier),
+                    color = accent.primary,
+                    shape = CircleShape
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "تقديم التبويب",
+                            tint = ObsidianBlack,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            if (canMoveLater) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(2.dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoveLater),
+                    color = accent.primary,
+                    shape = CircleShape
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "تأخير التبويب",
+                            tint = ObsidianBlack,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(2.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onHideTab),
+                color = StatusCritical,
+                shape = CircleShape
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "إخفاء التبويب",
+                        tint = Color.White,
+                        modifier = Modifier.size(12.dp)
+                    )
                 }
             }
         }

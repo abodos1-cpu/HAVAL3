@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -103,6 +104,7 @@ import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
+import com.example.ui.theme.DockBarMode
 import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.LocalCockpitUiStyle
@@ -1982,7 +1984,81 @@ private fun ThemeUiStyleMiniPreview(preset: ReadyThemePreset) {
         accent = preset.accent,
         alpha = (preset.hudBackgroundAlpha + 0.36f).coerceIn(0.45f, 0.90f)
     )
-    val outerShape = style.cardShape(compact = true)
+    val outerShape = if (style.dockBarMode == DockBarMode.CONNECTED_ANDROID_LINE) {
+        RoundedCornerShape(22.dp)
+    } else if (style.isConnectedAndroidBar) {
+        RoundedCornerShape(14.dp)
+    } else {
+        style.cardShape(compact = true)
+    }
+
+    if (style.isConnectedAndroidBar) {
+        val sampleRoutes = listOf(
+            "navigation" to style.iconSet.navigation,
+            "phone" to style.iconSet.phone,
+            "apps" to style.iconSet.apps
+        )
+        Surface(
+            modifier = Modifier.size(width = 104.dp, height = 56.dp),
+            color = glassBg,
+            shape = outerShape,
+            border = BorderStroke(1.dp, preset.accent.primary.copy(alpha = 0.58f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp),
+                    color = Color.Black.copy(alpha = 0.32f),
+                    shape = RoundedCornerShape(if (style.dockBarMode == DockBarMode.CONNECTED_ANDROID_LINE) 17.dp else 11.dp),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        sampleRoutes.forEachIndexed { idx, (route, iconVector) ->
+                            val tileRes = style.androidDockTileDrawableOrNull(route)
+                            Box(
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (tileRes != null) {
+                                    androidx.compose.foundation.Image(
+                                        painter = androidx.compose.ui.res.painterResource(id = tileRes),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = iconVector,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                            if (idx < sampleRoutes.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .height(18.dp)
+                                        .background(Color.White.copy(alpha = 0.22f))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val miniTabShape = style.cardShape(compact = true)
     val sampleIcons = listOf(
         style.iconSet.apps to preset.tabColors.getOrElse(0) { preset.accent.primary },

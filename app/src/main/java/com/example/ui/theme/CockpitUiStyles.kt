@@ -126,8 +126,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.annotation.DrawableRes
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 
 enum class TabShapeMode(val labelAr: String) {
     LUXURY_SOFT("حواف كلاسيكية ناعمة"),
@@ -225,6 +229,12 @@ enum class IconBadgeMode {
     CAPSULE_PILL
 }
 
+enum class DockBarMode {
+    SEPARATE_CARDS,
+    CONNECTED_ANDROID_COLOR,
+    CONNECTED_ANDROID_LINE
+}
+
 enum class SurfaceDecoratorMode {
     TOP_NEON,
     BOTTOM_LASER,
@@ -264,7 +274,8 @@ enum class CockpitUiStylePreset(
     val iconBadgeMode: IconBadgeMode,
     val surfaceDecoratorMode: SurfaceDecoratorMode,
     val borderWidthDp: Float,
-    val iconSet: CockpitThemeIconSet
+    val iconSet: CockpitThemeIconSet,
+    val dockBarMode: DockBarMode = DockBarMode.SEPARATE_CARDS
 ) {
     CLASSIC_GOLD_PILL(
         id = "classic_gold_pill",
@@ -326,29 +337,30 @@ enum class CockpitUiStylePreset(
     ),
     ROYAL_CAPSULE_SILK(
         id = "royal_capsule_silk",
-        styleLabelAr = "أيقونات مفرغة نقية • حلقة دائرية هادئة",
+        styleLabelAr = "أيقونات أندرويد ملونة • بار سفلي متصل ومقسم",
         shapeMode = TabShapeMode.FULL_CAPSULE,
-        iconBadgeMode = IconBadgeMode.OUTLINE_RING,
-        surfaceDecoratorMode = SurfaceDecoratorMode.DIAGONAL_SHEEN,
+        iconBadgeMode = IconBadgeMode.PLAIN,
+        surfaceDecoratorMode = SurfaceDecoratorMode.MINIMAL_HAIRLINE,
         borderWidthDp = 1.0f,
+        dockBarMode = DockBarMode.CONNECTED_ANDROID_COLOR,
         iconSet = CockpitThemeIconSet(
-            apps = Icons.Outlined.GridView,
-            navigation = Icons.Outlined.NearMe,
+            apps = Icons.Rounded.GridView,
+            navigation = Icons.Outlined.LocationOn,
             media = Icons.Outlined.MenuBook,
-            maintenance = Icons.Outlined.BuildCircle,
+            maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
-            phone = Icons.Outlined.Call,
-            layoutEditor = Icons.Outlined.DashboardCustomize,
+            phone = Icons.Rounded.Call,
+            layoutEditor = Icons.Outlined.Settings,
             dimensions = Icons.Outlined.AspectRatio,
             obd = Icons.Outlined.DirectionsCar,
-            gps = Icons.Outlined.GpsFixed,
-            internet = Icons.Outlined.Language,
-            bluetooth = Icons.Outlined.Bluetooth,
+            gps = Icons.Outlined.LocationOn,
+            internet = Icons.Rounded.Wifi,
+            bluetooth = Icons.Rounded.Bluetooth,
             engineTemp = Icons.Outlined.DeviceThermostat,
-            gearboxTemp = Icons.Outlined.Tune,
+            gearboxTemp = Icons.Outlined.Settings,
             tirePressure = Icons.Outlined.TireRepair,
-            tripMeter = Icons.Outlined.Route,
+            tripMeter = Icons.Outlined.LocationOn,
             tripTune = Icons.Outlined.Tune,
             tripReset = Icons.Outlined.RestartAlt
         )
@@ -384,31 +396,32 @@ enum class CockpitUiStylePreset(
     ),
     AVIATION_STEALTH_HUD(
         id = "aviation_stealth_hud",
-        styleLabelAr = "أيقونات كلاسيكية صافية بدون إطار • سطوع متزن",
+        styleLabelAr = "أيقونات أندرويد صافية • كبسولة سفلية متصلة ومقسمة",
         shapeMode = TabShapeMode.STEALTH_SLASH,
         iconBadgeMode = IconBadgeMode.PLAIN,
-        surfaceDecoratorMode = SurfaceDecoratorMode.BOTTOM_LASER,
-        borderWidthDp = 1.05f,
+        surfaceDecoratorMode = SurfaceDecoratorMode.MINIMAL_HAIRLINE,
+        borderWidthDp = 1.0f,
+        dockBarMode = DockBarMode.CONNECTED_ANDROID_LINE,
         iconSet = CockpitThemeIconSet(
-            apps = Icons.Rounded.ViewModule,
-            navigation = Icons.Rounded.MyLocation,
-            media = Icons.Rounded.MenuBook,
-            maintenance = Icons.Rounded.Engineering,
-            vehicle = Icons.Rounded.DirectionsCar,
-            customize = Icons.Rounded.Settings,
-            phone = Icons.Rounded.Call,
-            layoutEditor = Icons.Rounded.DashboardCustomize,
-            dimensions = Icons.Rounded.AspectRatio,
-            obd = Icons.Rounded.Speed,
-            gps = Icons.Rounded.SatelliteAlt,
+            apps = Icons.Rounded.GridView,
+            navigation = Icons.Outlined.LocationOn,
+            media = Icons.Outlined.MenuBook,
+            maintenance = Icons.Outlined.Build,
+            vehicle = Icons.Outlined.DirectionsCar,
+            customize = Icons.Outlined.Settings,
+            phone = Icons.Outlined.Call,
+            layoutEditor = Icons.Outlined.Settings,
+            dimensions = Icons.Outlined.AspectRatio,
+            obd = Icons.Outlined.DirectionsCar,
+            gps = Icons.Outlined.LocationOn,
             internet = Icons.Rounded.Wifi,
             bluetooth = Icons.Rounded.Bluetooth,
-            engineTemp = Icons.Rounded.Thermostat,
-            gearboxTemp = Icons.Rounded.Settings,
-            tirePressure = Icons.Rounded.TireRepair,
-            tripMeter = Icons.Rounded.AltRoute,
-            tripTune = Icons.Rounded.Tune,
-            tripReset = Icons.Rounded.RestartAlt
+            engineTemp = Icons.Outlined.Thermostat,
+            gearboxTemp = Icons.Outlined.Settings,
+            tirePressure = Icons.Outlined.TireRepair,
+            tripMeter = Icons.Outlined.LocationOn,
+            tripTune = Icons.Outlined.Tune,
+            tripReset = Icons.Outlined.RestartAlt
         )
     ),
     SPORT_DUOTONE_GRID(
@@ -529,60 +542,62 @@ enum class CockpitUiStylePreset(
     ),
     TITANIUM_MINIMAL_PRO(
         id = "titanium_minimal_pro",
-        styleLabelAr = "أيقونات Outlined رشيقة • بدون إطارات مزعجة",
+        styleLabelAr = "أيقونات أندرويد مربعة ملونة • بار سفلي متصل ومقسم",
         shapeMode = TabShapeMode.ULTRA_MINIMAL,
         iconBadgeMode = IconBadgeMode.PLAIN,
         surfaceDecoratorMode = SurfaceDecoratorMode.MINIMAL_HAIRLINE,
-        borderWidthDp = 0.9f,
+        borderWidthDp = 0.95f,
+        dockBarMode = DockBarMode.CONNECTED_ANDROID_COLOR,
         iconSet = CockpitThemeIconSet(
-            apps = Icons.Outlined.ViewModule,
-            navigation = Icons.Outlined.Navigation,
-            media = Icons.Outlined.LibraryBooks,
-            maintenance = Icons.Outlined.Handyman,
+            apps = Icons.Outlined.GridView,
+            navigation = Icons.Outlined.LocationOn,
+            media = Icons.Outlined.MenuBook,
+            maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
-            phone = Icons.Outlined.Phone,
-            layoutEditor = Icons.Outlined.Dashboard,
+            phone = Icons.Outlined.Call,
+            layoutEditor = Icons.Outlined.Settings,
             dimensions = Icons.Outlined.AspectRatio,
             obd = Icons.Outlined.DirectionsCar,
-            gps = Icons.Outlined.GpsFixed,
-            internet = Icons.Outlined.Public,
-            bluetooth = Icons.Outlined.Bluetooth,
+            gps = Icons.Outlined.LocationOn,
+            internet = Icons.Rounded.Wifi,
+            bluetooth = Icons.Rounded.Bluetooth,
             engineTemp = Icons.Outlined.Thermostat,
             gearboxTemp = Icons.Outlined.Settings,
             tirePressure = Icons.Outlined.TireRepair,
-            tripMeter = Icons.Outlined.Route,
+            tripMeter = Icons.Outlined.LocationOn,
             tripTune = Icons.Outlined.Tune,
             tripReset = Icons.Outlined.RestartAlt
         )
     ),
     OCEAN_BOAT_GLOW(
         id = "ocean_boat_glow",
-        styleLabelAr = "أيقونات كلاسيكية • حلقة رفيعة مريحة للعين",
+        styleLabelAr = "أيقونات أندرويد ناعمة • بار سفلي متصل بفواصل",
         shapeMode = TabShapeMode.OCEAN_BOAT,
-        iconBadgeMode = IconBadgeMode.OUTLINE_RING,
-        surfaceDecoratorMode = SurfaceDecoratorMode.BOTTOM_LASER,
-        borderWidthDp = 1.05f,
+        iconBadgeMode = IconBadgeMode.PLAIN,
+        surfaceDecoratorMode = SurfaceDecoratorMode.MINIMAL_HAIRLINE,
+        borderWidthDp = 1.0f,
+        dockBarMode = DockBarMode.CONNECTED_ANDROID_LINE,
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
-            navigation = Icons.Rounded.SatelliteAlt,
-            media = Icons.Rounded.AutoStories,
-            maintenance = Icons.Rounded.Handyman,
-            vehicle = Icons.Rounded.TimeToLeave,
-            customize = Icons.Rounded.Settings,
-            phone = Icons.Rounded.RingVolume,
-            layoutEditor = Icons.Rounded.Widgets,
-            dimensions = Icons.Rounded.CropFree,
-            obd = Icons.Rounded.TimeToLeave,
-            gps = Icons.Rounded.SatelliteAlt,
+            navigation = Icons.Outlined.LocationOn,
+            media = Icons.Outlined.MenuBook,
+            maintenance = Icons.Outlined.Build,
+            vehicle = Icons.Outlined.DirectionsCar,
+            customize = Icons.Outlined.Settings,
+            phone = Icons.Outlined.Call,
+            layoutEditor = Icons.Outlined.Settings,
+            dimensions = Icons.Outlined.AspectRatio,
+            obd = Icons.Outlined.DirectionsCar,
+            gps = Icons.Outlined.LocationOn,
             internet = Icons.Rounded.Wifi,
-            bluetooth = Icons.Rounded.BluetoothConnected,
-            engineTemp = Icons.Rounded.Thermostat,
-            gearboxTemp = Icons.Rounded.Tune,
-            tirePressure = Icons.Rounded.TireRepair,
-            tripMeter = Icons.Rounded.AltRoute,
-            tripTune = Icons.Rounded.Tune,
-            tripReset = Icons.Rounded.RestartAlt
+            bluetooth = Icons.Rounded.Bluetooth,
+            engineTemp = Icons.Outlined.Thermostat,
+            gearboxTemp = Icons.Outlined.Tune,
+            tirePressure = Icons.Outlined.TireRepair,
+            tripMeter = Icons.Outlined.LocationOn,
+            tripTune = Icons.Outlined.Tune,
+            tripReset = Icons.Outlined.RestartAlt
         )
     ),
     RETRO_ARCH_BRASS(
@@ -645,29 +660,30 @@ enum class CockpitUiStylePreset(
     ),
     AURORA_BUBBLE_FRESH(
         id = "aurora_bubble_fresh",
-        styleLabelAr = "أيقونات Outlined خفيفة • كبسولة ناعمة مريحة",
+        styleLabelAr = "أيقونات أندرويد ملونة • بار سفلي متصل ومقسم",
         shapeMode = TabShapeMode.BUBBLE_PILL,
-        iconBadgeMode = IconBadgeMode.CAPSULE_PILL,
-        surfaceDecoratorMode = SurfaceDecoratorMode.TOP_NEON,
+        iconBadgeMode = IconBadgeMode.PLAIN,
+        surfaceDecoratorMode = SurfaceDecoratorMode.MINIMAL_HAIRLINE,
         borderWidthDp = 0.95f,
+        dockBarMode = DockBarMode.CONNECTED_ANDROID_COLOR,
         iconSet = CockpitThemeIconSet(
-            apps = Icons.Outlined.Widgets,
-            navigation = Icons.Outlined.Map,
+            apps = Icons.Rounded.GridView,
+            navigation = Icons.Outlined.LocationOn,
             media = Icons.Outlined.MenuBook,
-            maintenance = Icons.Outlined.HomeRepairService,
+            maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
-            customize = Icons.Outlined.Palette,
-            phone = Icons.Outlined.ContactPhone,
-            layoutEditor = Icons.Outlined.AutoAwesomeMosaic,
+            customize = Icons.Outlined.Settings,
+            phone = Icons.Rounded.Call,
+            layoutEditor = Icons.Outlined.Settings,
             dimensions = Icons.Outlined.AspectRatio,
             obd = Icons.Outlined.DirectionsCar,
-            gps = Icons.Outlined.GpsFixed,
-            internet = Icons.Outlined.Language,
-            bluetooth = Icons.Outlined.Bluetooth,
+            gps = Icons.Outlined.LocationOn,
+            internet = Icons.Rounded.Wifi,
+            bluetooth = Icons.Rounded.Bluetooth,
             engineTemp = Icons.Outlined.DeviceThermostat,
             gearboxTemp = Icons.Outlined.Tune,
             tirePressure = Icons.Outlined.TireRepair,
-            tripMeter = Icons.Outlined.Route,
+            tripMeter = Icons.Outlined.LocationOn,
             tripTune = Icons.Outlined.Tune,
             tripReset = Icons.Outlined.RestartAlt
         )
@@ -703,6 +719,24 @@ enum class CockpitUiStylePreset(
     );
 
     fun cardShape(compact: Boolean = false): CornerBasedShape = shapeMode.cardShape(compact)
+
+    val isConnectedAndroidBar: Boolean
+        get() = dockBarMode != DockBarMode.SEPARATE_CARDS
+
+    @DrawableRes
+    fun androidDockTileDrawableOrNull(route: String): Int? {
+        if (dockBarMode != DockBarMode.CONNECTED_ANDROID_COLOR) return null
+        return when (route) {
+            "apps" -> R.drawable.ic_android_tile_apps
+            "navigation" -> R.drawable.ic_android_tile_maps
+            "media" -> R.drawable.ic_android_tile_quran
+            "maintenance" -> R.drawable.ic_android_tile_maintenance
+            "vehicle" -> R.drawable.ic_android_tile_vehicle
+            "customize" -> R.drawable.ic_android_tile_settings
+            "phone" -> R.drawable.ic_android_tile_phone
+            else -> null
+        }
+    }
 
     companion object {
         fun fromId(id: String): CockpitUiStylePreset =
