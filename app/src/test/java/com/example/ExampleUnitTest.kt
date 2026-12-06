@@ -42,6 +42,7 @@ import com.example.ui.components.formatTripElapsedDuration
 import com.example.ui.components.normalizeCarYawDeg
 import com.example.ui.components.resolveCarDirectionLabelAr
 import com.example.ui.components.resolveCarTurntableFrames
+import com.example.ui.components.resolveNearestCarKeyframe
 import com.example.ui.formatArabicWeekday
 import com.example.ui.formatArabicWeekdayAndDate
 import com.example.ui.formatNumericDate
@@ -406,6 +407,22 @@ class ExampleUnitTest {
         assertEquals(R.drawable.img_h9_angle_front_side, wrapLower.drawableRes)
         assertEquals(R.drawable.img_h9_angle_front, wrapUpper.drawableRes)
         assertTrue(wrapUpper.blendAlpha > 0.75f)
+
+        // Single-frame opaque resolution (zero double-image ghosting at intermediate angles)
+        val midFront = resolveNearestCarKeyframe(20f)
+        assertEquals(R.drawable.img_h9_angle_front, midFront.drawableRes)
+        assertEquals(1f, midFront.blendAlpha, 0.001f)
+        val midFrontSide = resolveNearestCarKeyframe(25f)
+        assertEquals(R.drawable.img_h9_angle_front_side, midFrontSide.drawableRes)
+        assertTrue(midFrontSide.flipX)
+        assertEquals(1f, midFrontSide.blendAlpha, 0.001f)
+        val midWrap = resolveNearestCarKeyframe(350f)
+        assertEquals(R.drawable.img_h9_angle_front, midWrap.drawableRes)
+        assertEquals(1f, midWrap.blendAlpha, 0.001f)
+        val midLeftRear = resolveNearestCarKeyframe(225f)
+        assertEquals(R.drawable.img_user_haval_h9, midLeftRear.drawableRes)
+        assertTrue(midLeftRear.flipX)
+        assertEquals(1f, midLeftRear.blendAlpha, 0.001f)
 
         // Unified color overrides across any of the 15 themes
         val defaultPalette = resolveCockpitAccentPalette(CockpitAccentTheme.LUXURY_GOLD)

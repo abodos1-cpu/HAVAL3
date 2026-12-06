@@ -57,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -108,18 +109,19 @@ private data class CarKeyframeSpec(
     val yawDeg: Float,
     @DrawableRes val drawableRes: Int,
     val flipX: Boolean,
-    val labelAr: String
+    val labelAr: String,
+    val baseScale: Float
 )
 
 private val CAR_TURNTABLE_KEYFRAMES = listOf(
-    CarKeyframeSpec(0f, R.drawable.img_h9_angle_front, false, "أمامي مباشر"),
-    CarKeyframeSpec(45f, R.drawable.img_h9_angle_front_side, true, "أمامي مائل يمين"),
-    CarKeyframeSpec(90f, R.drawable.img_h9_angle_side, false, "الجانب الأيمن"),
-    CarKeyframeSpec(135f, R.drawable.img_user_haval_h9, false, "خلفي مائل يمين"),
-    CarKeyframeSpec(180f, R.drawable.img_h9_angle_rear, false, "خلفي مباشر"),
-    CarKeyframeSpec(225f, R.drawable.img_user_haval_h9, true, "خلفي مائل يسار"),
-    CarKeyframeSpec(270f, R.drawable.img_h9_angle_side, true, "الجانب الأيسر"),
-    CarKeyframeSpec(315f, R.drawable.img_h9_angle_front_side, false, "أمامي مائل يسار")
+    CarKeyframeSpec(0f, R.drawable.img_h9_angle_front, false, "أمامي مباشر", 0.90f),
+    CarKeyframeSpec(45f, R.drawable.img_h9_angle_front_side, true, "أمامي مائل يمين", 0.95f),
+    CarKeyframeSpec(90f, R.drawable.img_h9_angle_side, false, "الجانب الأيمن", 0.98f),
+    CarKeyframeSpec(135f, R.drawable.img_user_haval_h9, false, "خلفي مائل يمين", 0.96f),
+    CarKeyframeSpec(180f, R.drawable.img_h9_angle_rear, false, "خلفي مباشر", 0.90f),
+    CarKeyframeSpec(225f, R.drawable.img_user_haval_h9, true, "خلفي مائل يسار", 0.96f),
+    CarKeyframeSpec(270f, R.drawable.img_h9_angle_side, true, "الجانب الأيسر", 0.98f),
+    CarKeyframeSpec(315f, R.drawable.img_h9_angle_front_side, false, "أمامي مائل يسار", 0.95f)
 )
 
 private val CAR_UNIQUE_DRAWABLES = listOf(
@@ -217,6 +219,18 @@ fun resolveCarTurntableFrames(yawDeg: Float): Pair<CarKeyframeFrame, CarKeyframe
     )
 }
 
+fun resolveNearestCarKeyframe(yawDeg: Float): CarKeyframeFrame {
+    val norm = normalizeCarYawDeg(yawDeg)
+    val nearestIndex = (((norm + 22.5f) / 45f).toInt()) % CAR_TURNTABLE_KEYFRAMES.size
+    val spec = CAR_TURNTABLE_KEYFRAMES[nearestIndex]
+    return CarKeyframeFrame(
+        drawableRes = spec.drawableRes,
+        flipX = spec.flipX,
+        blendAlpha = 1f,
+        keyframeYawDeg = spec.yawDeg
+    )
+}
+
 fun resolveCarDirectionLabelAr(yawDeg: Float): String {
     val norm = normalizeCarYawDeg(yawDeg)
     val nearest = CAR_TURNTABLE_KEYFRAMES.minByOrNull { spec ->
@@ -252,25 +266,30 @@ fun Interactive3DHavalCarView(
 
     val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
     val pitchState = remember { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
+    val lastSyncedExternalYaw = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
     var isDragging by remember { mutableStateOf(false) }
     var flingJob by remember { mutableStateOf<Job?>(null) }
 
-    // Sync external angle updates (chips glide smoothly; slider steps snap immediately)
+    // Sync external angle updates only when yawDeg actually changed externally (chips, slider, reset)
     LaunchedEffect(yawDeg, autoSpinActive) {
-        if (!isDragging && !autoSpinActive && flingJob?.isActive != true) {
-            val target = normalizeCarYawDeg(yawDeg)
-            val start = normalizeCarYawDeg(yawState.floatValue)
-            val delta = shortestYawDelta(start, target)
-            if (abs(delta) > 12f) {
-                animate(
-                    initialValue = 0f,
-                    targetValue = delta,
-                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
-                ) { value, _ ->
-                    yawState.floatValue = normalizeCarYawDeg(start + value)
+        val target = normalizeCarYawDeg(yawDeg)
+        val externalDelta = shortestYawDelta(lastSyncedExternalYaw.floatValue, target)
+        if (abs(externalDelta) > 0.25f) {
+            lastSyncedExternalYaw.floatValue = target
+            if (!isDragging && !autoSpinActive && flingJob?.isActive != true) {
+                val start = normalizeCarYawDeg(yawState.floatValue)
+                val delta = shortestYawDelta(start, target)
+                if (abs(delta) > 14f) {
+                    animate(
+                        initialValue = 0f,
+                        targetValue = delta,
+                        animationSpec = tween(durationMillis = 165, easing = FastOutSlowInEasing)
+                    ) { value, _ ->
+                        yawState.floatValue = normalizeCarYawDeg(start + value)
+                    }
+                } else if (abs(delta) > 0.25f) {
+                    yawState.floatValue = target
                 }
-            } else if (abs(delta) > 0.25f) {
-                yawState.floatValue = target
             }
         }
     }
@@ -293,7 +312,7 @@ fun Interactive3DHavalCarView(
                 val nextYaw = withFrameNanos { frameNanos ->
                     val computed = if (lastNanos != 0L) {
                         val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                        normalizeCarYawDeg(yawState.floatValue + dtSec * 44f)
+                        normalizeCarYawDeg(yawState.floatValue + dtSec * 48f)
                     } else {
                         yawState.floatValue
                     }
@@ -306,17 +325,14 @@ fun Interactive3DHavalCarView(
         }
     }
 
-    // Only recompose Image slot assignment when crossing a 45-degree sector boundary
-    val activeSectorIndex by remember {
+    // Strictly ONE nearest crisp keyframe (zero double-exposure / ghosting across all 360°)
+    val nearestIndex by remember {
         derivedStateOf {
-            ((normalizeCarYawDeg(yawState.floatValue) / 45f).toInt()).coerceIn(0, 7)
+            (((normalizeCarYawDeg(yawState.floatValue) + 22.5f) / 45f).toInt()) % CAR_TURNTABLE_KEYFRAMES.size
         }
     }
-    val lowerSpec = CAR_TURNTABLE_KEYFRAMES[activeSectorIndex]
-    val upperSpec = CAR_TURNTABLE_KEYFRAMES[(activeSectorIndex + 1) % 8]
-
-    val painterA = CarTurntableBitmapCache.painterFor(lowerSpec.drawableRes)
-    val painterB = CarTurntableBitmapCache.painterFor(upperSpec.drawableRes)
+    val activeSpec = CAR_TURNTABLE_KEYFRAMES[nearestIndex]
+    val activePainter = CarTurntableBitmapCache.painterFor(activeSpec.drawableRes)
 
     Box(
         modifier = modifier
@@ -333,30 +349,33 @@ fun Interactive3DHavalCarView(
                             onDragCancel = {
                                 isDragging = false
                                 val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                lastSyncedExternalYaw.floatValue = finalYaw
                                 onOrientationChanged(finalYaw, pitchState.floatValue)
                             },
                             onDragEnd = {
                                 isDragging = false
                                 val vx = velocityTracker.calculateVelocity().x
-                                val degPerSec = (-vx * 0.26f).coerceIn(-520f, 520f)
-                                if (abs(degPerSec) > 28f) {
+                                val degPerSec = (vx * 0.26f).coerceIn(-560f, 560f)
+                                if (abs(degPerSec) > 30f) {
                                     flingJob = scope.launch {
                                         val startYaw = normalizeCarYawDeg(yawState.floatValue)
                                         AnimationState(
                                             initialValue = startYaw,
                                             initialVelocity = degPerSec
                                         ).animateDecay(
-                                            animationSpec = exponentialDecay(frictionMultiplier = 2.4f)
+                                            animationSpec = exponentialDecay(frictionMultiplier = 2.6f)
                                         ) {
                                             val wrapped = normalizeCarYawDeg(value)
                                             yawState.floatValue = wrapped
                                             onLiveAnglePreview?.invoke(wrapped, pitchState.floatValue)
                                         }
                                         val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                        lastSyncedExternalYaw.floatValue = finalYaw
                                         onOrientationChanged(finalYaw, pitchState.floatValue)
                                     }
                                 } else {
                                     val finalYaw = normalizeCarYawDeg(yawState.floatValue)
+                                    lastSyncedExternalYaw.floatValue = finalYaw
                                     onOrientationChanged(finalYaw, pitchState.floatValue)
                                 }
                             },
@@ -366,7 +385,8 @@ fun Interactive3DHavalCarView(
                                     change.uptimeMillis,
                                     change.position
                                 )
-                                val nextYaw = normalizeCarYawDeg(yawState.floatValue - dragAmount * 0.45f)
+                                // Swiping right rotates the front-facing car naturally toward the right
+                                val nextYaw = normalizeCarYawDeg(yawState.floatValue + dragAmount * 0.48f)
                                 yawState.floatValue = nextYaw
                                 onLiveAnglePreview?.invoke(nextYaw, pitchState.floatValue)
                             }
@@ -378,51 +398,65 @@ fun Interactive3DHavalCarView(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Draw-phase studio glow + 3D orbital turntable ring (zero recomposition per degree)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val glowCenter = Offset(size.width * 0.5f, size.height * 0.68f)
-            val glowRadius = (size.maxDimension * 0.48f).coerceAtLeast(1f)
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    center = glowCenter,
-                    radius = glowRadius
-                )
-            )
-
-            if (showTurntableRing) {
-                val ringWidth = size.width * 0.84f
-                val ringHeight = (size.height * 0.22f).coerceIn(18.dp.toPx(), 48.dp.toPx())
-                val topLeft = Offset((size.width - ringWidth) / 2f, size.height - ringHeight - 4.dp.toPx())
-
-                drawOval(
-                    brush = Brush.radialGradient(
+        // Cached static studio glow + turntable shadow oval (zero per-frame gradient allocations)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val glowCenter = Offset(size.width * 0.5f, size.height * 0.68f)
+                    val glowRadius = (size.maxDimension * 0.48f).coerceAtLeast(1f)
+                    val glowBrush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.16f),
+                            Color.Transparent
+                        ),
+                        center = glowCenter,
+                        radius = glowRadius
+                    )
+                    val ringWidth = size.width * 0.84f
+                    val ringHeight = (size.height * 0.22f).coerceIn(18.dp.toPx(), 48.dp.toPx())
+                    val ringTopLeft = Offset((size.width - ringWidth) / 2f, size.height - ringHeight - 4.dp.toPx())
+                    val ringShadowBrush = Brush.radialGradient(
                         colors = listOf(
                             Color.Black.copy(alpha = 0.72f),
                             Color.Black.copy(alpha = 0.34f),
                             Color.Transparent
                         ),
-                        center = Offset(size.width / 2f, topLeft.y + ringHeight * 0.5f),
-                        radius = ringWidth * 0.54f
-                    ),
-                    topLeft = topLeft,
-                    size = Size(ringWidth, ringHeight)
-                )
+                        center = Offset(size.width / 2f, ringTopLeft.y + ringHeight * 0.5f),
+                        radius = (ringWidth * 0.54f).coerceAtLeast(1f)
+                    )
+                    val ringColor = accentColor.copy(alpha = 0.45f)
+                    val ringStroke = Stroke(width = 1.6.dp.toPx())
 
-                drawOval(
-                    color = accentColor.copy(alpha = 0.45f),
-                    topLeft = topLeft,
-                    size = Size(ringWidth, ringHeight),
-                    style = Stroke(width = 1.6.dp.toPx())
-                )
+                    onDrawBehind {
+                        drawRect(brush = glowBrush)
+                        if (showTurntableRing) {
+                            drawOval(
+                                brush = ringShadowBrush,
+                                topLeft = ringTopLeft,
+                                size = Size(ringWidth, ringHeight)
+                            )
+                            drawOval(
+                                color = ringColor,
+                                topLeft = ringTopLeft,
+                                size = Size(ringWidth, ringHeight),
+                                style = ringStroke
+                            )
+                        }
+                    }
+                }
+        )
 
+        // Lightweight moving orbital dot only (zero Brush allocations per frame)
+        if (showTurntableRing) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val ringWidth = size.width * 0.84f
+                val ringHeight = (size.height * 0.22f).coerceIn(18.dp.toPx(), 48.dp.toPx())
+                val topY = size.height - ringHeight - 4.dp.toPx()
                 val currentYaw = normalizeCarYawDeg(yawState.floatValue)
                 val rad = (currentYaw - 90f) * (PI / 180.0)
                 val cx = size.width / 2f
-                val cy = topLeft.y + ringHeight / 2f
+                val cy = topY + ringHeight / 2f
                 val rx = ringWidth / 2f
                 val ry = ringHeight / 2f
                 val marker = Offset(
@@ -437,9 +471,9 @@ fun Interactive3DHavalCarView(
             }
         }
 
-        // Frame A (lower sector keyframe): transforms run strictly inside RenderNode graphicsLayer
+        // Single crisp opaque Haval H9 frame with continuous 3D RenderNode perspective rotation
         Image(
-            painter = painterA,
+            painter = activePainter,
             contentDescription = contentDescription,
             contentScale = ContentScale.Fit,
             alignment = Alignment.BottomCenter,
@@ -448,33 +482,16 @@ fun Interactive3DHavalCarView(
                 .padding(horizontal = 4.dp, vertical = 2.dp)
                 .graphicsLayer {
                     val norm = normalizeCarYawDeg(yawState.floatValue)
-                    val t = ((norm - lowerSpec.yawDeg) / 45f).coerceIn(0f, 1f)
-                    val delta = shortestYawDelta(lowerSpec.yawDeg, norm).coerceIn(-45f, 45f)
+                    val delta = shortestYawDelta(activeSpec.yawDeg, norm).coerceIn(-22.5f, 22.5f)
+                    val sectorFrac = (delta / 22.5f).coerceIn(-1f, 1f)
+                    val foreshorten = 1f - 0.045f * abs(sectorFrac)
+                    val sign = if (activeSpec.flipX) -1f else 1f
                     cameraDistance = 14f * density
-                    alpha = (1f - t).coerceIn(0f, 1f)
-                    scaleX = if (lowerSpec.flipX) -1f else 1f
-                    rotationY = (delta * 0.28f).coerceIn(-12f, 12f)
-                    rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
-                }
-        )
-
-        // Frame B (upper sector keyframe)
-        Image(
-            painter = painterB,
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            alignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .graphicsLayer {
-                    val norm = normalizeCarYawDeg(yawState.floatValue)
-                    val t = ((norm - lowerSpec.yawDeg) / 45f).coerceIn(0f, 1f)
-                    val delta = shortestYawDelta(upperSpec.yawDeg, norm).coerceIn(-45f, 45f)
-                    cameraDistance = 14f * density
-                    alpha = t.coerceIn(0f, 1f)
-                    scaleX = if (upperSpec.flipX) -1f else 1f
-                    rotationY = (delta * 0.28f).coerceIn(-12f, 12f)
+                    alpha = 1f
+                    scaleX = sign * activeSpec.baseScale * foreshorten
+                    scaleY = activeSpec.baseScale * (1f - 0.02f * abs(sectorFrac))
+                    translationX = sectorFrac * size.width * 0.024f
+                    rotationY = (-sectorFrac * 13.5f).coerceIn(-13.5f, 13.5f)
                     rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
                 }
         )
