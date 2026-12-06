@@ -222,6 +222,7 @@ fun TopStatusBar(
                         HavalLogoHeader(
                             canNavigateBack = canNavigateBack,
                             accentColor = accent.topIconColor,
+                            compact = true,
                             onClick = onBackToHome
                         )
                         TopClockAndDateBlock(
@@ -291,6 +292,7 @@ fun TopStatusBar(
                     HavalLogoHeader(
                         canNavigateBack = canNavigateBack,
                         accentColor = accent.topIconColor,
+                        compact = false,
                         onClick = onBackToHome
                     )
 
@@ -803,37 +805,34 @@ fun LiveCompassIndicator(
 private fun HavalLogoHeader(
     canNavigateBack: Boolean,
     accentColor: Color,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
+    val logoWidth = if (compact) 136.dp else 172.dp
+    val logoHeight = if (compact) 33.dp else 42.dp
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .padding(horizontal = 4.dp, vertical = 3.dp)
             .testTag("haval_header_logo"),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = "العودة للشاشة الرئيسية",
-            tint = if (canNavigateBack) accentColor else TextSecondary,
-            modifier = Modifier.size(22.dp)
-        )
-        Text(
-            text = "HAVAL",
-            style = TextStyle(
-                fontFamily = ChakraPetchFontFamily,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold,
-                fontStyle = FontStyle.Italic,
-                letterSpacing = 1.6.sp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFF8FAFC), accentColor, Color(0xFFE2E8F0))
-                )
-            ),
-            maxLines = 1
+        if (canNavigateBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                contentDescription = "العودة للشاشة الرئيسية",
+                tint = accentColor,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_haval_official_logo),
+            contentDescription = "شعار هافال الرسمي",
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier.size(width = logoWidth, height = logoHeight)
         )
     }
 }
