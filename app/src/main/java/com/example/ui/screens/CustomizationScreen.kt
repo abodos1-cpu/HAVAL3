@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.TextFormat
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.TireRepair
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -98,6 +99,7 @@ import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsControlsBody
 import com.example.ui.components.ScreenMetricsInfo
 import com.example.ui.theme.CockpitAccentTheme
+import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
@@ -129,13 +131,16 @@ fun CustomizationScreen(
     onSetDockTabVisible: (String, Boolean) -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetHomeWidgetVisible: (String, Boolean) -> Unit,
+    onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSetTopIconVisible: (String, Boolean) -> Unit,
+    onMoveTopIcon: (String, Int) -> Unit = { _, _ -> },
     onResetLayoutToDefault: () -> Unit,
     onNavigate: (CockpitDestination) -> Unit,
     onTripScaleChange: (Float) -> Unit,
     onToggleTripBackgroundTracking: (Boolean) -> Unit = {},
     onResetAllTrips: () -> Unit,
     onApplyReadyThemePreset: (ReadyThemePreset) -> Unit,
+    onSelectBackgroundScene: (CockpitBackgroundScene) -> Unit = {},
     onSelectAccentTheme: (CockpitAccentTheme) -> Unit,
     onSetTabColor: (String, Color) -> Unit,
     onSetAllTabsColor: (Color) -> Unit,
@@ -198,7 +203,8 @@ fun CustomizationScreen(
         CockpitDestination.MEDIA to "القرآن",
         CockpitDestination.MAINTENANCE to "الصيانة",
         CockpitDestination.VEHICLE to "السيارة",
-        CockpitDestination.CUSTOMIZE to "الإعدادات"
+        CockpitDestination.CUSTOMIZE to "الإعدادات",
+        CockpitDestination.PHONE to "الاتصال"
     )
 
     Column(
@@ -590,7 +596,9 @@ fun CustomizationScreen(
                     onSetDockTabVisible = onSetDockTabVisible,
                     onMoveDockTab = onMoveDockTab,
                     onSetHomeWidgetVisible = onSetHomeWidgetVisible,
+                    onMoveHomeBottomTile = onMoveHomeBottomTile,
                     onSetTopIconVisible = onSetTopIconVisible,
+                    onMoveTopIcon = onMoveTopIcon,
                     onNavigate = onNavigate,
                     onResetLayout = onResetLayoutToDefault
                 )
@@ -613,18 +621,21 @@ fun CustomizationScreen(
             ) {
                 SectionHeaderWithSave(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "ثيمات 4K الجاهزة (${ReadyThemePresets.presets.size} ثيماً متناسقاً)",
+                    title = "ثيمات متنوعة جاهزة (${ReadyThemePresets.presets.size} ثيماً بشكل ولون وخط مختلف)",
                     saveTag = "save_themes_button",
                     toastText = "تم حفظ الثيم ✓"
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ReadyThemePresets.presets.forEach { preset ->
-                        val active = preset.scene == settings.backgroundScene && preset.accent == settings.accentTheme
+                        val active = preset.scene == settings.backgroundScene &&
+                            preset.accent == settings.accentTheme &&
+                            preset.speedometerStyle == settings.speedometerStyle &&
+                            preset.hudBackgroundStyle == settings.hudBackgroundStyle
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 68.dp)
+                                .heightIn(min = 72.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onApplyReadyThemePreset(preset) }
                                 .testTag("preset_${preset.id}"),
@@ -644,24 +655,24 @@ fun CustomizationScreen(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 82.dp, height = 52.dp)
+                                            .size(width = 86.dp, height = 54.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                     ) {
                                         ScenicBackgroundCanvas(
                                             scene = preset.scene,
-                                            subtleScrimAlpha = 0.08f,
+                                            subtleScrimAlpha = 0.06f,
                                             isThumbnail = true
                                         )
                                     }
-                                    Column {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
                                             text = preset.titleAr,
                                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                             color = textColors.heading
                                         )
                                         Text(
-                                            text = preset.subtitleAr,
-                                            style = MaterialTheme.typography.bodyMedium,
+                                            text = "${preset.subtitleAr} • عداد ${preset.speedometerStyle.shortLabelAr} • ${preset.hudBackgroundStyle.labelAr}",
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = textColors.secondary
                                         )
                                     }
@@ -684,6 +695,98 @@ fun CustomizationScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1.2 Independent 15 Background Images Switcher
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("background_scenes_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.Wallpaper,
+                    title = "صور الخلفية (${CockpitBackgroundScene.entries.size} صورة متنوعة)",
+                    saveTag = "save_background_scene_button",
+                    toastText = "تم حفظ صورة الخلفية ✓"
+                )
+                Text(
+                    text = "بدّل صورة الخلفية وحدها في أي وقت دون تغيير ألوانك أو شكل العداد:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColors.secondary
+                )
+                CockpitBackgroundScene.entries.chunked(3).forEach { rowScenes ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowScenes.forEach { scene ->
+                            val selected = scene == settings.backgroundScene
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectBackgroundScene(scene) }
+                                    .testTag("scene_option_${scene.id}"),
+                                color = if (selected) accent.primarySoft else CockpitCardElevated,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent.primary else CockpitOutline)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(64.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    ) {
+                                        ScenicBackgroundCanvas(
+                                            scene = scene,
+                                            subtleScrimAlpha = 0.05f,
+                                            isThumbnail = true
+                                        )
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
+                                                    .size(22.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accent.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = "مختارة",
+                                                    tint = ObsidianBlack,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = scene.titleAr,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = if (selected) accent.primary else textColors.heading,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - rowScenes.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

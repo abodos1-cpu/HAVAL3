@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -69,6 +70,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.DEFAULT_DOCK_TABS_ORDER
+import com.example.data.preferences.DEFAULT_HOME_BOTTOM_TILES_ORDER
+import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.ui.CockpitDestination
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
@@ -98,7 +101,8 @@ private val layoutTabsMeta = listOf(
     LayoutTabMeta("media", CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
     LayoutTabMeta("maintenance", CockpitDestination.MAINTENANCE, "الصيانة", Icons.Rounded.Build),
     LayoutTabMeta("vehicle", CockpitDestination.VEHICLE, "السيارة", Icons.Rounded.DirectionsCar),
-    LayoutTabMeta("customize", CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings)
+    LayoutTabMeta("customize", CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings),
+    LayoutTabMeta("phone", CockpitDestination.PHONE, "الاتصال", Icons.Rounded.Call)
 )
 
 @Composable
@@ -109,7 +113,9 @@ fun CockpitLayoutEditorDialog(
     onSetDockTabVisible: (String, Boolean) -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetHomeWidgetVisible: (String, Boolean) -> Unit,
+    onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSetTopIconVisible: (String, Boolean) -> Unit,
+    onMoveTopIcon: (String, Int) -> Unit = { _, _ -> },
     onNavigate: (CockpitDestination) -> Unit,
     onResetLayout: () -> Unit,
     onDismiss: () -> Unit
@@ -149,7 +155,9 @@ fun CockpitLayoutEditorDialog(
                         onSetDockTabVisible = onSetDockTabVisible,
                         onMoveDockTab = onMoveDockTab,
                         onSetHomeWidgetVisible = onSetHomeWidgetVisible,
+                        onMoveHomeBottomTile = onMoveHomeBottomTile,
                         onSetTopIconVisible = onSetTopIconVisible,
+                        onMoveTopIcon = onMoveTopIcon,
                         onNavigate = {
                             onNavigate(it)
                             onDismiss()
@@ -188,7 +196,9 @@ fun CockpitLayoutEditorContent(
     onSetDockTabVisible: (String, Boolean) -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetHomeWidgetVisible: (String, Boolean) -> Unit,
+    onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSetTopIconVisible: (String, Boolean) -> Unit,
+    onMoveTopIcon: (String, Int) -> Unit = { _, _ -> },
     onNavigate: (CockpitDestination) -> Unit,
     onResetLayout: () -> Unit,
     modifier: Modifier = Modifier
@@ -225,8 +235,8 @@ fun CockpitLayoutEditorContent(
                 ) {
                     Icon(Icons.Rounded.Edit, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                     Column {
-                        Text("التعديل المباشر على الواجهة", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                        Text("إضافة وإزالة الأيقونات مباشرة من الشاشة الرئيسية", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Text("التعديل المباشر بالسحب والتبديل", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        Text("حرّك أو بدّل مواقع الأيقونات مباشرة على الشاشة الرئيسية والشريط السفلي والعلوي", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     }
                 }
                 Switch(
@@ -329,6 +339,7 @@ fun CockpitLayoutEditorContent(
                 Text("انتقال سريع وسلس إلى أي شاشة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val quickDestinations = listOf(
                     Triple(CockpitDestination.COCKPIT, "الشاشة الرئيسية", Icons.Rounded.Home),
+                    Triple(CockpitDestination.PHONE, "الاتصال", Icons.Rounded.Call),
                     Triple(CockpitDestination.APPS, "التطبيقات", Icons.Rounded.Apps),
                     Triple(CockpitDestination.NAVIGATION, "الخرائط", Icons.Rounded.Map),
                     Triple(CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
@@ -463,17 +474,12 @@ fun CockpitLayoutEditorContent(
             }
 
             LayoutEditorSection.HOME_WIDGETS -> {
-                Text("إضافة أو إزالة الأيقونات في الشاشة الرئيسية:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                val homeItems = listOf(
+                Text("ترتيب وإظهار أو إخفاء أيقونات الشاشة الرئيسية:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                val primaryItems = listOf(
                     Triple("vehicle_hero", "بطاقة السيارة واسمها" to Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero),
-                    Triple("speedometer", "عداد السرعة وحد الطريق" to Icons.Rounded.Speed, settings.showHomeSpeedometer),
-                    Triple("trip_meter", "عداد الرحلة والوقت (كم / ساعة)" to Icons.Rounded.Route, settings.showHomeTripMeter),
-                    Triple("tile_engine_temp", "أيقونة حرارة المحرك" to Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),
-                    Triple("tile_gearbox_temp", "أيقونة حرارة القير" to Icons.Rounded.Settings, settings.showTileGearboxTemp),
-                    Triple("tile_tire_pressure", "أيقونة ضغط الإطارات" to Icons.Rounded.TireRepair, settings.showTileTirePressure),
-                    Triple("tile_maintenance", "أيقونة تذكير الصيانة" to Icons.Rounded.Build, settings.showTileMaintenance)
+                    Triple("speedometer", "عداد السرعة وحد الطريق" to Icons.Rounded.Speed, settings.showHomeSpeedometer)
                 )
-                homeItems.forEach { (key, titleIcon, enabled) ->
+                primaryItems.forEach { (key, titleIcon, enabled) ->
                     LayoutToggleRow(
                         title = titleIcon.first,
                         icon = titleIcon.second,
@@ -483,25 +489,63 @@ fun CockpitLayoutEditorContent(
                         onCheckedChange = { onSetHomeWidgetVisible(key, it) }
                     )
                 }
+
+                val bottomMeta = mapOf(
+                    "trip_meter" to Triple("عداد الرحلة والوقت", Icons.Rounded.Route, settings.showHomeTripMeter),
+                    "tile_engine_temp" to Triple("أيقونة حرارة المحرك", Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),
+                    "tile_gearbox_temp" to Triple("أيقونة حرارة القير", Icons.Rounded.Settings, settings.showTileGearboxTemp),
+                    "tile_tire_pressure" to Triple("أيقونة ضغط الإطارات", Icons.Rounded.TireRepair, settings.showTileTirePressure),
+                    "tile_maintenance" to Triple("أيقونة تذكير الصيانة", Icons.Rounded.Build, settings.showTileMaintenance)
+                )
+                val orderedBottom = (settings.homeBottomTilesOrder + DEFAULT_HOME_BOTTOM_TILES_ORDER.filterNot { it in settings.homeBottomTilesOrder }).distinct()
+                orderedBottom.forEachIndexed { idx, key ->
+                    val meta = bottomMeta[key] ?: return@forEachIndexed
+                    LayoutToggleRow(
+                        title = meta.first,
+                        icon = meta.second,
+                        checked = meta.third,
+                        accentColor = accent.primary,
+                        testTag = "toggle_home_widget_$key",
+                        onCheckedChange = { onSetHomeWidgetVisible(key, it) },
+                        canMoveEarlier = idx > 0,
+                        canMoveLater = idx < orderedBottom.lastIndex,
+                        onMoveEarlier = { onMoveHomeBottomTile(key, -1) },
+                        onMoveLater = { onMoveHomeBottomTile(key, 1) }
+                    )
+                }
             }
 
             LayoutEditorSection.TOP_ICONS -> {
-                Text("إضافة أو إزالة أيقونات الشريط العلوي والبوصلة:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                val topItems = listOf(
-                    Triple("compass", "البوصلة المباشرة في الشريط العلوي" to Icons.Rounded.Explore, settings.showTopCompass),
-                    Triple("weather", "أيقونة الطقس ودرجة الحرارة" to Icons.Rounded.WbSunny, settings.showTopWeather),
-                    Triple("dimensions", "زر أبعاد الشاشة" to Icons.Rounded.AspectRatio, settings.showTopDimensions),
-                    Triple("connectivity", "GPS والإنترنت والبلوتوث" to Icons.Rounded.GpsFixed, settings.showTopConnectivity),
-                    Triple("mini_map", "أيقونة الخريطة المصغرة العائمة" to Icons.Rounded.Navigation, settings.showTopMiniMap)
+                Text("ترتيب وإظهار أيقونات الشريط العلوي (بما فيها زر الواجهة):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                LayoutToggleRow(
+                    title = "أيقونة الطقس ودرجة الحرارة",
+                    icon = Icons.Rounded.WbSunny,
+                    checked = settings.showTopWeather,
+                    accentColor = accent.primary,
+                    testTag = "toggle_top_icon_weather",
+                    onCheckedChange = { onSetTopIconVisible("weather", it) }
                 )
-                topItems.forEach { (key, titleIcon, enabled) ->
+                val topMeta = mapOf(
+                    "layout_editor" to Triple("زر الواجهة في الشريط العلوي", Icons.Rounded.DashboardCustomize, settings.showTopLayoutEditor),
+                    "dimensions" to Triple("زر أبعاد الشاشة", Icons.Rounded.AspectRatio, settings.showTopDimensions),
+                    "compass" to Triple("البوصلة المباشرة", Icons.Rounded.Explore, settings.showTopCompass),
+                    "connectivity" to Triple("GPS والإنترنت والبلوتوث", Icons.Rounded.GpsFixed, settings.showTopConnectivity),
+                    "mini_map" to Triple("أيقونة الخريطة المصغرة العائمة", Icons.Rounded.Navigation, settings.showTopMiniMap)
+                )
+                val orderedTop = (settings.topBarIconsOrder + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in settings.topBarIconsOrder }).distinct()
+                orderedTop.forEachIndexed { idx, key ->
+                    val meta = topMeta[key] ?: return@forEachIndexed
                     LayoutToggleRow(
-                        title = titleIcon.first,
-                        icon = titleIcon.second,
-                        checked = enabled,
+                        title = meta.first,
+                        icon = meta.second,
+                        checked = meta.third,
                         accentColor = accent.primary,
                         testTag = "toggle_top_icon_$key",
-                        onCheckedChange = { onSetTopIconVisible(key, it) }
+                        onCheckedChange = { onSetTopIconVisible(key, it) },
+                        canMoveEarlier = idx > 0,
+                        canMoveLater = idx < orderedTop.lastIndex,
+                        onMoveEarlier = { onMoveTopIcon(key, -1) },
+                        onMoveLater = { onMoveTopIcon(key, 1) }
                     )
                 }
             }
@@ -566,7 +610,11 @@ private fun LayoutToggleRow(
     checked: Boolean,
     accentColor: Color,
     testTag: String,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    canMoveEarlier: Boolean = false,
+    canMoveLater: Boolean = false,
+    onMoveEarlier: (() -> Unit)? = null,
+    onMoveLater: (() -> Unit)? = null
 ) {
     Surface(
         color = if (checked) CockpitCardElevated else CockpitCard.copy(alpha = 0.7f),
@@ -590,15 +638,56 @@ private fun LayoutToggleRow(
                 Icon(icon, contentDescription = title, tint = if (checked) accentColor else TextSecondary, modifier = Modifier.size(20.dp))
                 Text(title, style = MaterialTheme.typography.titleSmall, color = if (checked) TextPrimary else TextSecondary)
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = ObsidianBlack,
-                    checkedTrackColor = accentColor
-                ),
-                modifier = Modifier.testTag(testTag)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (onMoveEarlier != null && onMoveLater != null) {
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = canMoveEarlier, onClick = onMoveEarlier),
+                        color = CockpitCard,
+                        shape = CircleShape
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "تقديم",
+                                tint = if (canMoveEarlier) TextPrimary else TextSecondary.copy(alpha = 0.3f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = canMoveLater, onClick = onMoveLater),
+                        color = CockpitCard,
+                        shape = CircleShape
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                contentDescription = "تأخير",
+                                tint = if (canMoveLater) TextPrimary else TextSecondary.copy(alpha = 0.3f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = onCheckedChange,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = ObsidianBlack,
+                        checkedTrackColor = accentColor
+                    ),
+                    modifier = Modifier.testTag(testTag)
+                )
+            }
         }
     }
 }

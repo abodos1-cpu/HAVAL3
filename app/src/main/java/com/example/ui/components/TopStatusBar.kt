@@ -15,8 +15,10 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -90,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.resolveHudGlassColor
@@ -139,10 +143,16 @@ fun TopStatusBar(
     showTopDimensions: Boolean = true,
     showTopConnectivity: Boolean = true,
     showTopMiniMap: Boolean = true,
+    showTopLayoutEditor: Boolean = true,
+    topBarIconsOrder: List<String> = DEFAULT_TOP_BAR_ICONS_ORDER,
+    isEditLayoutMode: Boolean = false,
     topBarAutoMode: Boolean = true,
     topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
     topBarIconsScale: Float = 0.94f,
     onBackToHome: () -> Unit,
+    onOpenLayoutEditor: () -> Unit = {},
+    onToggleDirectEditMode: () -> Unit = {},
+    onSwapTopIcons: (String, String) -> Unit = { _, _ -> },
     onOpenScreenDimensions: () -> Unit,
     onCompassScaleChange: (Float) -> Unit = {},
     onRequestLocationPermission: () -> Unit,
@@ -155,6 +165,7 @@ fun TopStatusBar(
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     val glassColor = resolveHudGlassColor(hudBackgroundStyle, accent, hudBackgroundAlpha)
+    var selectedSwapTopKey by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     val activeIconScale = if (topBarAutoMode) {
         if (isCompact) 0.90f else 0.94f
@@ -215,60 +226,54 @@ fun TopStatusBar(
                         )
                     }
                 }
-                if (showTopConnectivity || showTopMiniMap || showTopDimensions || showTopCompass) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (showTopDimensions) {
-                                ScreenDimensionsButton(
-                                    accentColor = accent.primary,
-                                    surfaceColor = glassColor,
-                                    scale = activeIconScale,
-                                    onClick = onOpenScreenDimensions
-                                )
+                if (showTopLayoutEditor || showTopConnectivity || showTopMiniMap || showTopDimensions || showTopCompass) {
+                    TopStatusBarOrderedIconsRow(
+                        topBarIconsOrder = topBarIconsOrder,
+                        showTopLayoutEditor = showTopLayoutEditor,
+                        showTopDimensions = showTopDimensions,
+                        showTopCompass = showTopCompass,
+                        showTopConnectivity = showTopConnectivity,
+                        showTopMiniMap = showTopMiniMap,
+                        isEditLayoutMode = isEditLayoutMode,
+                        selectedSwapKey = selectedSwapTopKey,
+                        onSelectSwapKey = { key ->
+                            val current = selectedSwapTopKey
+                            if (current == null) {
+                                selectedSwapTopKey = key
+                            } else if (current == key) {
+                                selectedSwapTopKey = null
+                            } else {
+                                onSwapTopIcons(current, key)
+                                selectedSwapTopKey = null
                             }
-                            if (showTopCompass) {
-                                LiveCompassIndicator(
-                                    bearingDeg = compassBearingDeg,
-                                    hasLiveSensor = hasLiveCompassSensor,
-                                    hasGpsLock = hasGpsLock,
-                                    latitude = latitude,
-                                    longitude = longitude,
-                                    compassScale = compassCustomScale,
-                                    surfaceColor = glassColor,
-                                    accentColor = accent.primary,
-                                    onScaleChange = onCompassScaleChange,
-                                    onRequestLocationPermission = onRequestLocationPermission,
-                                    compactTopBar = true,
-                                    iconScale = activeIconScale
-                                )
-                            }
-                            LiveConnectivityStatusCluster(
-                                clockDate = clockDate,
-                                connectivity = connectivity,
-                                hasGpsLock = hasGpsLock,
-                                isObdConnected = isObdConnected,
-                                isMiniMapOpen = isMiniMapOpen,
-                                surfaceColor = glassColor,
-                                compact = true,
-                                scale = activeIconScale,
-                                showConnectivity = showTopConnectivity,
-                                showMiniMap = showTopMiniMap,
-                                onRequestLocationPermission = onRequestLocationPermission,
-                                onOpenObdPicker = onOpenObdPicker,
-                                onToggleMiniMap = onToggleMiniMap
-                            )
-                        }
-                    }
+                        },
+                        clockDate = clockDate,
+                        connectivity = connectivity,
+                        hasGpsLock = hasGpsLock,
+                        isObdConnected = isObdConnected,
+                        isMiniMapOpen = isMiniMapOpen,
+                        compassBearingDeg = compassBearingDeg,
+                        hasLiveCompassSensor = hasLiveCompassSensor,
+                        latitude = latitude,
+                        longitude = longitude,
+                        compassCustomScale = compassCustomScale,
+                        glassColor = glassColor,
+                        accentColor = accent.primary,
+                        activeIconScale = activeIconScale,
+                        horizontalAlign = horizontalAlign,
+                        onOpenLayoutEditor = onOpenLayoutEditor,
+                        onToggleDirectEditMode = onToggleDirectEditMode,
+                        onOpenScreenDimensions = onOpenScreenDimensions,
+                        onCompassScaleChange = onCompassScaleChange,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenObdPicker = onOpenObdPicker,
+                        onToggleMiniMap = onToggleMiniMap,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         } else {
-            // Wide Car Head Unit Header: < HAVAL on left, Dimensions + Compass + Connectivity + MiniMap, Clock + Day/Date on trailing edge
+            // Wide Car Head Unit Header: < HAVAL on left, Ordered Top Icons (incl. الواجهة), Clock + Day/Date on trailing edge
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
                     modifier = Modifier
@@ -285,53 +290,49 @@ fun TopStatusBar(
 
                     Spacer(modifier = Modifier.width(6.dp))
 
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign)
-                    ) {
-                        if (showTopDimensions) {
-                            ScreenDimensionsButton(
-                                accentColor = accent.primary,
-                                surfaceColor = glassColor,
-                                scale = activeIconScale,
-                                onClick = onOpenScreenDimensions
-                            )
-                        }
-                        if (showTopCompass) {
-                            LiveCompassIndicator(
-                                bearingDeg = compassBearingDeg,
-                                hasLiveSensor = hasLiveCompassSensor,
-                                hasGpsLock = hasGpsLock,
-                                latitude = latitude,
-                                longitude = longitude,
-                                compassScale = compassCustomScale,
-                                surfaceColor = glassColor,
-                                accentColor = accent.primary,
-                                onScaleChange = onCompassScaleChange,
-                                onRequestLocationPermission = onRequestLocationPermission,
-                                compactTopBar = true,
-                                iconScale = activeIconScale
-                            )
-                        }
-                        LiveConnectivityStatusCluster(
-                            clockDate = clockDate,
-                            connectivity = connectivity,
-                            hasGpsLock = hasGpsLock,
-                            isObdConnected = isObdConnected,
-                            isMiniMapOpen = isMiniMapOpen,
-                            surfaceColor = glassColor,
-                            compact = true,
-                            scale = activeIconScale,
-                            showConnectivity = showTopConnectivity,
-                            showMiniMap = showTopMiniMap,
-                            onRequestLocationPermission = onRequestLocationPermission,
-                            onOpenObdPicker = onOpenObdPicker,
-                            onToggleMiniMap = onToggleMiniMap
-                        )
-                    }
+                    TopStatusBarOrderedIconsRow(
+                        topBarIconsOrder = topBarIconsOrder,
+                        showTopLayoutEditor = showTopLayoutEditor,
+                        showTopDimensions = showTopDimensions,
+                        showTopCompass = showTopCompass,
+                        showTopConnectivity = showTopConnectivity,
+                        showTopMiniMap = showTopMiniMap,
+                        isEditLayoutMode = isEditLayoutMode,
+                        selectedSwapKey = selectedSwapTopKey,
+                        onSelectSwapKey = { key ->
+                            val current = selectedSwapTopKey
+                            if (current == null) {
+                                selectedSwapTopKey = key
+                            } else if (current == key) {
+                                selectedSwapTopKey = null
+                            } else {
+                                onSwapTopIcons(current, key)
+                                selectedSwapTopKey = null
+                            }
+                        },
+                        clockDate = clockDate,
+                        connectivity = connectivity,
+                        hasGpsLock = hasGpsLock,
+                        isObdConnected = isObdConnected,
+                        isMiniMapOpen = isMiniMapOpen,
+                        compassBearingDeg = compassBearingDeg,
+                        hasLiveCompassSensor = hasLiveCompassSensor,
+                        latitude = latitude,
+                        longitude = longitude,
+                        compassCustomScale = compassCustomScale,
+                        glassColor = glassColor,
+                        accentColor = accent.primary,
+                        activeIconScale = activeIconScale,
+                        horizontalAlign = horizontalAlign,
+                        onOpenLayoutEditor = onOpenLayoutEditor,
+                        onToggleDirectEditMode = onToggleDirectEditMode,
+                        onOpenScreenDimensions = onOpenScreenDimensions,
+                        onCompassScaleChange = onCompassScaleChange,
+                        onRequestLocationPermission = onRequestLocationPermission,
+                        onOpenObdPicker = onOpenObdPicker,
+                        onToggleMiniMap = onToggleMiniMap,
+                        modifier = Modifier.weight(1f)
+                    )
 
                     Spacer(modifier = Modifier.width(10.dp))
 
@@ -1293,6 +1294,233 @@ fun AnimatedWeatherGlyph(
                 drawCircle(color = Color(0xFFCBD5E1), radius = w * 0.20f, center = Offset(cloudCx - w * 0.14f, cy + h * 0.06f))
                 drawCircle(color = Color(0xFFF8FAFC), radius = w * 0.23f, center = Offset(cloudCx + w * 0.04f, cy))
                 drawCircle(color = Color(0xFFCBD5E1), radius = w * 0.17f, center = Offset(cloudCx + w * 0.20f, cy + h * 0.06f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopStatusBarOrderedIconsRow(
+    topBarIconsOrder: List<String>,
+    showTopLayoutEditor: Boolean,
+    showTopDimensions: Boolean,
+    showTopCompass: Boolean,
+    showTopConnectivity: Boolean,
+    showTopMiniMap: Boolean,
+    isEditLayoutMode: Boolean,
+    selectedSwapKey: String?,
+    onSelectSwapKey: (String) -> Unit,
+    clockDate: ClockDateState,
+    connectivity: SystemConnectivityState,
+    hasGpsLock: Boolean,
+    isObdConnected: Boolean,
+    isMiniMapOpen: Boolean,
+    compassBearingDeg: Float,
+    hasLiveCompassSensor: Boolean,
+    latitude: Double?,
+    longitude: Double?,
+    compassCustomScale: Float,
+    glassColor: Color,
+    accentColor: Color,
+    activeIconScale: Float,
+    horizontalAlign: Alignment.Horizontal,
+    onOpenLayoutEditor: () -> Unit,
+    onToggleDirectEditMode: () -> Unit,
+    onOpenScreenDimensions: () -> Unit,
+    onCompassScaleChange: (Float) -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onOpenObdPicker: () -> Unit,
+    onToggleMiniMap: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ordered = (topBarIconsOrder + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in topBarIconsOrder }).distinct()
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(
+            modifier = modifier.horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy((4f * activeIconScale).dp, horizontalAlign)
+        ) {
+            ordered.forEach { key ->
+                val isVisible = when (key) {
+                    "layout_editor" -> showTopLayoutEditor
+                    "dimensions" -> showTopDimensions
+                    "compass" -> showTopCompass
+                    "connectivity" -> showTopConnectivity
+                    "mini_map" -> showTopMiniMap
+                    else -> false
+                }
+                if (!isVisible) return@forEach
+
+                val isSelectedForSwap = isEditLayoutMode && selectedSwapKey == key
+                val slotBorderColor = when {
+                    isSelectedForSwap -> Color(0xFFFBBF24)
+                    isEditLayoutMode -> accentColor.copy(alpha = 0.72f)
+                    else -> Color.Transparent
+                }
+                Box(
+                    modifier = Modifier
+                        .then(
+                            if (isEditLayoutMode) {
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (isSelectedForSwap) Color(0x33FBBF24) else accentColor.copy(alpha = 0.08f))
+                                    .clickable { onSelectSwapKey(key) }
+                                    .padding(2.dp)
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    when (key) {
+                        "layout_editor" -> TopLayoutEditorButton(
+                            isEditLayoutMode = isEditLayoutMode,
+                            accentColor = accentColor,
+                            surfaceColor = glassColor,
+                            scale = activeIconScale,
+                            onClick = if (isEditLayoutMode) {
+                                { onSelectSwapKey(key) }
+                            } else {
+                                onOpenLayoutEditor
+                            },
+                            onLongClick = onToggleDirectEditMode
+                        )
+                        "dimensions" -> ScreenDimensionsButton(
+                            accentColor = accentColor,
+                            surfaceColor = glassColor,
+                            scale = activeIconScale,
+                            onClick = if (isEditLayoutMode) {
+                                { onSelectSwapKey(key) }
+                            } else {
+                                onOpenScreenDimensions
+                            }
+                        )
+                        "compass" -> Box {
+                            LiveCompassIndicator(
+                                bearingDeg = compassBearingDeg,
+                                hasLiveSensor = hasLiveCompassSensor,
+                                hasGpsLock = hasGpsLock,
+                                latitude = latitude,
+                                longitude = longitude,
+                                compassScale = compassCustomScale,
+                                surfaceColor = glassColor,
+                                accentColor = accentColor,
+                                onScaleChange = onCompassScaleChange,
+                                onRequestLocationPermission = onRequestLocationPermission,
+                                compactTopBar = true,
+                                iconScale = activeIconScale
+                            )
+                            if (isEditLayoutMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectSwapKey(key) }
+                                )
+                            }
+                        }
+                        "connectivity" -> Box {
+                            LiveConnectivityStatusCluster(
+                                clockDate = clockDate,
+                                connectivity = connectivity,
+                                hasGpsLock = hasGpsLock,
+                                isObdConnected = isObdConnected,
+                                isMiniMapOpen = isMiniMapOpen,
+                                surfaceColor = glassColor,
+                                compact = true,
+                                scale = activeIconScale,
+                                showConnectivity = true,
+                                showMiniMap = false,
+                                onRequestLocationPermission = onRequestLocationPermission,
+                                onOpenObdPicker = onOpenObdPicker,
+                                onToggleMiniMap = onToggleMiniMap
+                            )
+                            if (isEditLayoutMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .matchParentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectSwapKey(key) }
+                                )
+                            }
+                        }
+                        "mini_map" -> Box {
+                            MiniGoogleMapShortcut(
+                                isConnected = hasGpsLock || connectivity.isInternetConnected,
+                                isSelected = isMiniMapOpen,
+                                scale = activeIconScale,
+                                onClick = if (isEditLayoutMode) {
+                                    { onSelectSwapKey(key) }
+                                } else {
+                                    onToggleMiniMap
+                                }
+                            )
+                        }
+                    }
+                    if (isEditLayoutMode && slotBorderColor != Color.Transparent) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = slotBorderColor,
+                                        style = Stroke(width = if (isSelectedForSwap) 2.2.dp.toPx() else 1.dp.toPx()),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
+                                    )
+                                }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopLayoutEditorButton(
+    isEditLayoutMode: Boolean,
+    accentColor: Color,
+    surfaceColor: Color,
+    scale: Float = 1.0f,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val textColors = LocalCockpitTextColors.current
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Surface(
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .testTag("edit_layout_button"),
+            color = if (isEditLayoutMode) accentColor.copy(alpha = 0.24f) else surfaceColor,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(if (isEditLayoutMode) 1.5.dp else 1.dp, accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = (7f * scale).dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DashboardCustomize,
+                    contentDescription = "تعديل الواجهة والأيقونات",
+                    tint = accentColor,
+                    modifier = Modifier.size((15f * scale).dp)
+                )
+                Text(
+                    text = if (isEditLayoutMode) "إنهاء" else "الواجهة",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = (10f * scale).sp
+                    ),
+                    color = if (isEditLayoutMode) accentColor else textColors.primary,
+                    maxLines = 1
+                )
             }
         }
     }

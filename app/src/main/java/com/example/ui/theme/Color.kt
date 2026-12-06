@@ -1,6 +1,11 @@
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
+import com.example.data.preferences.CockpitFontFamilyPreset
+import com.example.data.preferences.CockpitTextColorPreset
+import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.SpeedometerBarColorPreset
+import com.example.data.preferences.SpeedometerStyle
 
 // Deep eye-comfortable obsidian & navy-carbon surfaces
 val ObsidianBlack = Color(0xFF06090F)
@@ -147,6 +152,36 @@ enum class CockpitBackgroundScene(
         horizonGlow = Color(0xFFFBBF24),
         terrainDark = Color(0xFF0D0C10),
         terrainMid = Color(0xFF2A2117)
+    ),
+    ROYAL_NIGHT_ROAD(
+        id = "royal_night_road",
+        titleAr = "الطريق الليلي الملكي",
+        subtitleAr = "طريق صحراوي ليلي هادئ تحت مجرة السماء الصافية",
+        skyTop = Color(0xFF050A18),
+        skyBottom = Color(0xFF141B2D),
+        horizonGlow = Color(0xFFA78BFA),
+        terrainDark = Color(0xFF070A12),
+        terrainMid = Color(0xFF1A2236)
+    ),
+    MISTY_HIGHLANDS(
+        id = "misty_highlands",
+        titleAr = "مرتفعات الضباب",
+        subtitleAr = "وديان خضراء هادئة مع ضباب الغسق المريح للعين",
+        skyTop = Color(0xFF060E10),
+        skyBottom = Color(0xFF132528),
+        horizonGlow = Color(0xFF34D399),
+        terrainDark = Color(0xFF071113),
+        terrainMid = Color(0xFF162C2E)
+    ),
+    GOLDEN_HORIZON(
+        id = "golden_horizon",
+        titleAr = "الأفق الذهبي",
+        subtitleAr = "طريق البازلت الأسود نحو شفق ذهبي برونزي ناعم",
+        skyTop = Color(0xFF0B090D),
+        skyBottom = Color(0xFF271A12),
+        horizonGlow = Color(0xFFF59E0B),
+        terrainDark = Color(0xFF0D0A0C),
+        terrainMid = Color(0xFF2B1D14)
     );
 
     companion object {
@@ -339,178 +374,226 @@ data class ReadyThemePreset(
     val subtitleAr: String,
     val scene: CockpitBackgroundScene,
     val accent: CockpitAccentTheme,
-    val tabColors: List<Color>
+    val tabColors: List<Color>,
+    val speedometerStyle: SpeedometerStyle = SpeedometerStyle.CLASSIC_ANALOG,
+    val hudBackgroundStyle: HudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
+    val hudBackgroundAlpha: Float = 0.28f,
+    val barColorPreset: SpeedometerBarColorPreset = SpeedometerBarColorPreset.THEME_AUTO,
+    val fontFamilyPreset: CockpitFontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+    val fontColorPreset: CockpitTextColorPreset = CockpitTextColorPreset.THEME_HARMONY
 )
 
 object ReadyThemePresets {
     val presets = listOf(
         ReadyThemePreset(
             id = "golden_sands",
-            titleAr = "الرمال الذهبية 4K (الأساسي)",
-            subtitleAr = "كثبان رملية واقعية مع إضاءة ذهبية وعنبرية",
+            titleAr = "1. الرمال الذهبية الكلاسيكي",
+            subtitleAr = "عداد عقرب كلاسيكي • زجاج دافئ ذهبي",
             scene = CockpitBackgroundScene.SANDS,
             accent = CockpitAccentTheme.LUXURY_GOLD,
-            tabColors = listOf(
-                Color(0xFFE5B84B),
-                Color(0xFFF59E0B),
-                Color(0xFFFB923C),
-                Color(0xFFE5B84B),
-                Color(0xFFCBD5E1)
-            )
+            tabColors = listOf(Color(0xFFE5B84B), Color(0xFFF59E0B), Color(0xFFFB923C), Color(0xFFE5B84B), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.CLASSIC_ANALOG,
+            hudBackgroundStyle = HudBackgroundStyle.WARM_AMBER,
+            hudBackgroundAlpha = 0.28f,
+            barColorPreset = SpeedometerBarColorPreset.ROYAL_GOLD,
+            fontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+            fontColorPreset = CockpitTextColorPreset.THEME_HARMONY
         ),
         ReadyThemePreset(
             id = "desert_safari",
-            titleAr = "سفاري الصحراء 4K",
-            subtitleAr = "صحراء نجوم واقعية مع ألوان نحاسية وبرونزية",
+            titleAr = "2. سفاري الدفع الرباعي 4x4",
+            subtitleAr = "عداد 4x4 مدرع • نحاسي صحراوي دافئ",
             scene = CockpitBackgroundScene.DESERT,
             accent = CockpitAccentTheme.COPPER_DESERT,
-            tabColors = listOf(
-                Color(0xFFF59E0B),
-                Color(0xFFFB923C),
-                Color(0xFFFB7185),
-                Color(0xFFE5B84B),
-                Color(0xFF94A3B8)
-            )
+            tabColors = listOf(Color(0xFFF59E0B), Color(0xFFFB923C), Color(0xFFFB7185), Color(0xFFE5B84B), Color(0xFF94A3B8)),
+            speedometerStyle = SpeedometerStyle.OFFROAD_4X4,
+            hudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
+            hudBackgroundAlpha = 0.30f,
+            barColorPreset = SpeedometerBarColorPreset.TURBO_ORANGE,
+            fontFamilyPreset = CockpitFontFamilyPreset.TAJAWAL,
+            fontColorPreset = CockpitTextColorPreset.WARM_GOLD
         ),
         ReadyThemePreset(
             id = "velvet_dunes_pro",
-            titleAr = "كثبان الغسق 4K",
-            subtitleAr = "رمال مخملية داكنة تحت سماء ليلية مريحة للعين",
+            titleAr = "3. كرونو الغسق الملكي",
+            subtitleAr = "عداد كرونو ميكانيكي • أوبسيديان داكن وشامبانيا",
             scene = CockpitBackgroundScene.VELVET_DUNES,
             accent = CockpitAccentTheme.CHAMPAGNE_SILK,
-            tabColors = listOf(
-                Color(0xFFF3D58D),
-                Color(0xFFE5B84B),
-                Color(0xFFCBD5E1),
-                Color(0xFFF3D58D),
-                Color(0xFF94A3B8)
-            )
+            tabColors = listOf(Color(0xFFF3D58D), Color(0xFFE5B84B), Color(0xFFCBD5E1), Color(0xFFF3D58D), Color(0xFF94A3B8)),
+            speedometerStyle = SpeedometerStyle.CHRONO_GOLD,
+            hudBackgroundStyle = HudBackgroundStyle.OBSIDIAN_GLASS,
+            hudBackgroundAlpha = 0.34f,
+            barColorPreset = SpeedometerBarColorPreset.ROYAL_GOLD,
+            fontFamilyPreset = CockpitFontFamilyPreset.ALMARAI,
+            fontColorPreset = CockpitTextColorPreset.PURE_WHITE
         ),
         ReadyThemePreset(
             id = "emerald_valley_pro",
-            titleAr = "الوادي الزمردي 4K",
-            subtitleAr = "بحيرة هادئة وضباب أخضر ناعم غير مجهد للعين",
+            titleAr = "4. الوادي الزمردي الهادئ",
+            subtitleAr = "عداد بسيط مريح للعين • زجاج زمردي شفاف",
             scene = CockpitBackgroundScene.EMERALD_VALLEY,
             accent = CockpitAccentTheme.SAGE_FOREST,
-            tabColors = listOf(
-                Color(0xFF6EE7B7),
-                Color(0xFF2DD4BF),
-                Color(0xFF34D399),
-                Color(0xFF6EE7B7),
-                Color(0xFFCBD5E1)
-            )
+            tabColors = listOf(Color(0xFF6EE7B7), Color(0xFF2DD4BF), Color(0xFF34D399), Color(0xFF6EE7B7), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.MINIMAL_HUD,
+            hudBackgroundStyle = HudBackgroundStyle.EMERALD_TINT,
+            hudBackgroundAlpha = 0.24f,
+            barColorPreset = SpeedometerBarColorPreset.EMERALD,
+            fontFamilyPreset = CockpitFontFamilyPreset.READEX,
+            fontColorPreset = CockpitTextColorPreset.MINT_LIGHT
         ),
         ReadyThemePreset(
             id = "obsidian_sky_pro",
-            titleAr = "سماء الأوبسيديان 4K",
-            subtitleAr = "مسار ليلي هادئ وتباين داكن فائق الوضوح",
+            titleAr = "5. سماء الطيران HUD",
+            subtitleAr = "عداد طيران ليلي • أزرق سماوي متوازن",
             scene = CockpitBackgroundScene.OBSIDIAN_SKY,
             accent = CockpitAccentTheme.SAPPHIRE_MIST,
-            tabColors = listOf(
-                Color(0xFF60A5FA),
-                Color(0xFF38BDF8),
-                Color(0xFF93C5FD),
-                Color(0xFF60A5FA),
-                Color(0xFFCBD5E1)
-            )
+            tabColors = listOf(Color(0xFF60A5FA), Color(0xFF38BDF8), Color(0xFF93C5FD), Color(0xFF60A5FA), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.STEALTH_HUD,
+            hudBackgroundStyle = HudBackgroundStyle.MIDNIGHT_BLUE,
+            hudBackgroundAlpha = 0.26f,
+            barColorPreset = SpeedometerBarColorPreset.NEON_CYAN,
+            fontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+            fontColorPreset = CockpitTextColorPreset.ICE_CYAN
         ),
         ReadyThemePreset(
             id = "cedar_mist_pro",
-            titleAr = "ضباب الأرز الهادئ 4K",
-            subtitleAr = "تدرجات غابات صنوبر ضبابية مريحة طوال القيادة",
+            titleAr = "6. ضباب الأرز الرياضي",
+            subtitleAr = "عداد رقمي عريض • تدرج أخضر غابات داكن",
             scene = CockpitBackgroundScene.CEDAR_MIST,
             accent = CockpitAccentTheme.EMERALD_COMFORT,
-            tabColors = listOf(
-                Color(0xFF34D399),
-                Color(0xFF2DD4BF),
-                Color(0xFF6EE7B7),
-                Color(0xFF34D399),
-                Color(0xFF94A3B8)
-            )
+            tabColors = listOf(Color(0xFF34D399), Color(0xFF2DD4BF), Color(0xFF6EE7B7), Color(0xFF34D399), Color(0xFF94A3B8)),
+            speedometerStyle = SpeedometerStyle.DIGITAL_SPORT,
+            hudBackgroundStyle = HudBackgroundStyle.EMERALD_TINT,
+            hudBackgroundAlpha = 0.30f,
+            barColorPreset = SpeedometerBarColorPreset.EMERALD,
+            fontFamilyPreset = CockpitFontFamilyPreset.TAJAWAL,
+            fontColorPreset = CockpitTextColorPreset.THEME_HARMONY
         ),
         ReadyThemePreset(
             id = "sapphire_fjord_pro",
-            titleAr = "مضيق الياقوت 4K",
-            subtitleAr = "مياه زرقاء ساكنة بإضاءة سماوية مريحة ليلاً",
+            titleAr = "7. مضيق الياقوت التوربيني",
+            subtitleAr = "عداد توربيني مزدوج • كوبالت ليلي ساطع",
             scene = CockpitBackgroundScene.SAPPHIRE_FJORD,
             accent = CockpitAccentTheme.ELECTRIC_COBALT,
-            tabColors = listOf(
-                Color(0xFF38BDF8),
-                Color(0xFF60A5FA),
-                Color(0xFFA78BFA),
-                Color(0xFF38BDF8),
-                Color(0xFFE2E8F0)
-            )
+            tabColors = listOf(Color(0xFF38BDF8), Color(0xFF60A5FA), Color(0xFFA78BFA), Color(0xFF38BDF8), Color(0xFFE2E8F0)),
+            speedometerStyle = SpeedometerStyle.CYBER_TURBINE,
+            hudBackgroundStyle = HudBackgroundStyle.MIDNIGHT_BLUE,
+            hudBackgroundAlpha = 0.32f,
+            barColorPreset = SpeedometerBarColorPreset.NEON_CYAN,
+            fontFamilyPreset = CockpitFontFamilyPreset.READEX,
+            fontColorPreset = CockpitTextColorPreset.ICE_CYAN
         ),
         ReadyThemePreset(
             id = "moonlit_oasis_pro",
-            titleAr = "واحة القمر 4K",
-            subtitleAr = "واحة صحراوية صافية وانعكاس قمري ناعم",
+            titleAr = "8. واحة القمر الهندسية",
+            subtitleAr = "عداد سداسي تكنولوجي • شفاف صافي جليدي",
             scene = CockpitBackgroundScene.MOONLIT_OASIS,
             accent = CockpitAccentTheme.ARCTIC_FROST,
-            tabColors = listOf(
-                Color(0xFF7DD3FC),
-                Color(0xFF93C5FD),
-                Color(0xFFCBD5E1),
-                Color(0xFF7DD3FC),
-                Color(0xFFA78BFA)
-            )
+            tabColors = listOf(Color(0xFF7DD3FC), Color(0xFF93C5FD), Color(0xFFCBD5E1), Color(0xFF7DD3FC), Color(0xFFA78BFA)),
+            speedometerStyle = SpeedometerStyle.VECTOR_HEX,
+            hudBackgroundStyle = HudBackgroundStyle.PURE_CLEAR,
+            hudBackgroundAlpha = 0.20f,
+            barColorPreset = SpeedometerBarColorPreset.ICE_WHITE,
+            fontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+            fontColorPreset = CockpitTextColorPreset.PURE_WHITE
         ),
         ReadyThemePreset(
             id = "crimson_canyon_pro",
-            titleAr = "أخدود الشفق 4K",
-            subtitleAr = "جبال الغسق بألوان دافئة متوازنة ومريحة للعين",
+            titleAr = "9. أخدود الشفق GT",
+            subtitleAr = "عداد سباق GT مزدوج • ياقوتي رياضي ناعم",
             scene = CockpitBackgroundScene.CRIMSON_CANYON,
             accent = CockpitAccentTheme.WARM_RUBY,
-            tabColors = listOf(
-                Color(0xFFF87171),
-                Color(0xFFFB923C),
-                Color(0xFFFBBF24),
-                Color(0xFFF87171),
-                Color(0xFFCBD5E1)
-            )
+            tabColors = listOf(Color(0xFFF87171), Color(0xFFFB923C), Color(0xFFFBBF24), Color(0xFFF87171), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.GT_TWIN_RING,
+            hudBackgroundStyle = HudBackgroundStyle.OBSIDIAN_GLASS,
+            hudBackgroundAlpha = 0.34f,
+            barColorPreset = SpeedometerBarColorPreset.SPORT_RED,
+            fontFamilyPreset = CockpitFontFamilyPreset.TAJAWAL,
+            fontColorPreset = CockpitTextColorPreset.PURE_WHITE
         ),
         ReadyThemePreset(
             id = "alpine_twilight_pro",
-            titleAr = "قمم الألب الهادئة 4K",
-            subtitleAr = "درجات فولاذية فضية عالية الدقة وبدون توهج",
+            titleAr = "10. قمم الألب الخطي",
+            subtitleAr = "عداد أفقي حديث • تيتانيوم فضي وزجاج شفاف",
             scene = CockpitBackgroundScene.ALPINE_TWILIGHT,
             accent = CockpitAccentTheme.TITANIUM_SILVER,
-            tabColors = listOf(
-                Color(0xFFCBD5E1),
-                Color(0xFF94A3B8),
-                Color(0xFF7DD3FC),
-                Color(0xFFCBD5E1),
-                Color(0xFFE2E8F0)
-            )
+            tabColors = listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8), Color(0xFF7DD3FC), Color(0xFFCBD5E1), Color(0xFFE2E8F0)),
+            speedometerStyle = SpeedometerStyle.LINEAR_HORIZON,
+            hudBackgroundStyle = HudBackgroundStyle.PURE_CLEAR,
+            hudBackgroundAlpha = 0.22f,
+            barColorPreset = SpeedometerBarColorPreset.ICE_WHITE,
+            fontFamilyPreset = CockpitFontFamilyPreset.ALMARAI,
+            fontColorPreset = CockpitTextColorPreset.PURE_WHITE
         ),
         ReadyThemePreset(
             id = "ocean_horizon_pro",
-            titleAr = "أفق المحيط 4K",
-            subtitleAr = "أمواج ليلية هادئة مع لون فيروزي مريح للنظر",
+            titleAr = "11. أفق المحيط نيون",
+            subtitleAr = "عداد نيون ثلاثي الطبقات • فيروزي بحري",
             scene = CockpitBackgroundScene.OCEAN_HORIZON,
             accent = CockpitAccentTheme.OCEAN_TEAL,
-            tabColors = listOf(
-                Color(0xFF2DD4BF),
-                Color(0xFF67E8F9),
-                Color(0xFF60A5FA),
-                Color(0xFF2DD4BF),
-                Color(0xFFCBD5E1)
-            )
+            tabColors = listOf(Color(0xFF2DD4BF), Color(0xFF67E8F9), Color(0xFF60A5FA), Color(0xFF2DD4BF), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.NEON_ARC_PRO,
+            hudBackgroundStyle = HudBackgroundStyle.MIDNIGHT_BLUE,
+            hudBackgroundAlpha = 0.28f,
+            barColorPreset = SpeedometerBarColorPreset.NEON_CYAN,
+            fontFamilyPreset = CockpitFontFamilyPreset.READEX,
+            fontColorPreset = CockpitTextColorPreset.ICE_CYAN
         ),
         ReadyThemePreset(
             id = "amber_ridge_pro",
-            titleAr = "تلال العنبر 4K",
-            subtitleAr = "سلاسل جبلية داكنة مع ضباب عنبري دافئ ليلاً",
+            titleAr = "12. تلال العنبر ريترو",
+            subtitleAr = "عداد ريترو كلاسيكي • برونزي عنبري دافئ",
             scene = CockpitBackgroundScene.AMBER_RIDGE,
             accent = CockpitAccentTheme.SUNSET_BRONZE,
-            tabColors = listOf(
-                Color(0xFFFBBF24),
-                Color(0xFFFB923C),
-                Color(0xFFE5B84B),
-                Color(0xFFFBBF24),
-                Color(0xFF94A3B8)
-            )
+            tabColors = listOf(Color(0xFFFBBF24), Color(0xFFFB923C), Color(0xFFE5B84B), Color(0xFFFBBF24), Color(0xFF94A3B8)),
+            speedometerStyle = SpeedometerStyle.RETRO_APEX,
+            hudBackgroundStyle = HudBackgroundStyle.WARM_AMBER,
+            hudBackgroundAlpha = 0.30f,
+            barColorPreset = SpeedometerBarColorPreset.TURBO_ORANGE,
+            fontFamilyPreset = CockpitFontFamilyPreset.CAIRO,
+            fontColorPreset = CockpitTextColorPreset.WARM_GOLD
+        ),
+        ReadyThemePreset(
+            id = "royal_night_highway",
+            titleAr = "13. الطريق الليلي الملكي برو",
+            subtitleAr = "عداد تبديل السرعات • أرجواني ليلي كوني",
+            scene = CockpitBackgroundScene.ROYAL_NIGHT_ROAD,
+            accent = CockpitAccentTheme.AMETHYST_DUSK,
+            tabColors = listOf(Color(0xFFC084FC), Color(0xFF818CF8), Color(0xFF38BDF8), Color(0xFFC084FC), Color(0xFFE2E8F0)),
+            speedometerStyle = SpeedometerStyle.RPM_SHIFT_PRO,
+            hudBackgroundStyle = HudBackgroundStyle.OBSIDIAN_GLASS,
+            hudBackgroundAlpha = 0.30f,
+            barColorPreset = SpeedometerBarColorPreset.ROYAL_PURPLE,
+            fontFamilyPreset = CockpitFontFamilyPreset.READEX,
+            fontColorPreset = CockpitTextColorPreset.THEME_HARMONY
+        ),
+        ReadyThemePreset(
+            id = "misty_highlands_sport",
+            titleAr = "14. مرتفعات الضباب الشفافة",
+            subtitleAr = "عداد رقمي مضيء • أخضر نعناعي وزجاج صافي",
+            scene = CockpitBackgroundScene.MISTY_HIGHLANDS,
+            accent = CockpitAccentTheme.AURORA_MINT,
+            tabColors = listOf(Color(0xFF34E8B6), Color(0xFF22D3EE), Color(0xFF6EE7B7), Color(0xFF34E8B6), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.DIGITAL_SPORT,
+            hudBackgroundStyle = HudBackgroundStyle.PURE_CLEAR,
+            hudBackgroundAlpha = 0.19f,
+            barColorPreset = SpeedometerBarColorPreset.EMERALD,
+            fontFamilyPreset = CockpitFontFamilyPreset.TAJAWAL,
+            fontColorPreset = CockpitTextColorPreset.MINT_LIGHT
+        ),
+        ReadyThemePreset(
+            id = "golden_horizon_executive",
+            titleAr = "15. الأفق الذهبي التنفيذي",
+            subtitleAr = "عداد GT مزدوج • كربون سماوي مع خط ذهبي",
+            scene = CockpitBackgroundScene.GOLDEN_HORIZON,
+            accent = CockpitAccentTheme.CYAN_CARBON,
+            tabColors = listOf(Color(0xFF22D3EE), Color(0xFFE5B84B), Color(0xFF38BDF8), Color(0xFFE5B84B), Color(0xFFCBD5E1)),
+            speedometerStyle = SpeedometerStyle.GT_TWIN_RING,
+            hudBackgroundStyle = HudBackgroundStyle.THEME_HARMONY,
+            hudBackgroundAlpha = 0.25f,
+            barColorPreset = SpeedometerBarColorPreset.ROYAL_GOLD,
+            fontFamilyPreset = CockpitFontFamilyPreset.ALMARAI,
+            fontColorPreset = CockpitTextColorPreset.PURE_WHITE
         )
     )
 }

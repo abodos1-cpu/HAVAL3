@@ -38,6 +38,9 @@ fun CockpitBackgroundScene.drawableResOrNull(): Int? = when (this) {
     CockpitBackgroundScene.ALPINE_TWILIGHT -> R.drawable.img_theme_alpine_twilight_1796527360970
     CockpitBackgroundScene.OCEAN_HORIZON -> R.drawable.img_theme_ocean_horizon_1796527361582
     CockpitBackgroundScene.AMBER_RIDGE -> R.drawable.img_theme_amber_ridge_1796527361753
+    CockpitBackgroundScene.ROYAL_NIGHT_ROAD -> R.drawable.theme_royal_night_road_1796532747470
+    CockpitBackgroundScene.MISTY_HIGHLANDS -> R.drawable.theme_misty_highlands_1796532746971
+    CockpitBackgroundScene.GOLDEN_HORIZON -> R.drawable.theme_golden_horizon_1796532747311
 }
 
 @Composable

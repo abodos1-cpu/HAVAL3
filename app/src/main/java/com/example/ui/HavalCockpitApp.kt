@@ -62,6 +62,7 @@ import com.example.ui.screens.CustomizationScreen
 import com.example.ui.screens.CustomizationSection
 import com.example.ui.screens.DeviceAppsScreen
 import com.example.ui.screens.MaintenanceDashboardScreen
+import com.example.ui.screens.PhoneDialerScreen
 import com.example.ui.screens.VehicleTelemetryScreen
 import com.example.ui.theme.HavalCockpitTheme
 import com.example.ui.theme.LocalCockpitAccent
@@ -311,6 +312,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 showTopDimensions = state.settings.showTopDimensions,
                                 showTopConnectivity = state.settings.showTopConnectivity,
                                 showTopMiniMap = state.settings.showTopMiniMap,
+                                showTopLayoutEditor = state.settings.showTopLayoutEditor,
+                                topBarIconsOrder = state.settings.topBarIconsOrder,
+                                isEditLayoutMode = isEditLayoutMode,
                                 topBarAutoMode = state.settings.topBarAutoMode,
                                 topBarIconsAlignment = state.settings.topBarIconsAlignment,
                                 topBarIconsScale = state.settings.topBarIconsScale,
@@ -319,6 +323,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     customizationSection = CustomizationSection.ALL
                                     currentDestination = CockpitDestination.COCKPIT
                                 },
+                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
+                                onToggleDirectEditMode = {
+                                    isEditLayoutMode = !isEditLayoutMode
+                                    if (isEditLayoutMode) currentDestination = CockpitDestination.COCKPIT
+                                },
+                                onSwapTopIcons = viewModel::swapTopIcons,
                                 onOpenScreenDimensions = { showScreenDimensionsDialog = true },
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onOpenObdPicker = openObdPickerWithPermission,
@@ -347,9 +357,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             carSplitRatio = state.settings.carSplitRatio,
                                             isShortScreen = isShortScreen,
                                             isEditLayoutMode = isEditLayoutMode,
+                                            onEnterEditLayoutMode = { isEditLayoutMode = true },
                                             onExitEditLayoutMode = { isEditLayoutMode = false },
                                             onOpenLayoutEditor = { showLayoutEditorDialog = true },
                                             onToggleHomeWidget = viewModel::setHomeWidgetVisible,
+                                            onMoveHomeBottomTile = viewModel::moveHomeBottomTile,
+                                            onSwapHomeBottomTiles = viewModel::swapHomeBottomTiles,
                                             onCycleSpeedometerStyle = viewModel::cycleSpeedometerStyle,
                                             onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
                                             onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
@@ -501,7 +514,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onSetDockTabVisible = viewModel::setDockTabVisible,
                                                     onMoveDockTab = viewModel::moveDockTab,
                                                     onSetHomeWidgetVisible = viewModel::setHomeWidgetVisible,
+                                                    onMoveHomeBottomTile = viewModel::moveHomeBottomTile,
                                                     onSetTopIconVisible = viewModel::setTopIconVisible,
+                                                    onMoveTopIcon = viewModel::moveTopIcon,
                                                     onResetLayoutToDefault = viewModel::resetLayoutToDefault,
                                                     onNavigate = {
                                                         isEditLayoutMode = false
@@ -512,6 +527,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onToggleTripBackgroundTracking = viewModel::setTripBackgroundTrackingEnabled,
                                                     onResetAllTrips = viewModel::resetAllTripMeters,
                                                     onApplyReadyThemePreset = viewModel::applyReadyThemePreset,
+                                                    onSelectBackgroundScene = viewModel::selectBackgroundScene,
                                                     onSelectAccentTheme = viewModel::selectAccentTheme,
                                                     onSetTabColor = viewModel::setTabColor,
                                                     onSetAllTabsColor = viewModel::setAllTabsColor,
@@ -557,6 +573,18 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 )
                                             }
                                         }
+
+                                        CockpitDestination.PHONE -> {
+                                            PhoneDialerScreen(
+                                                connectivity = state.connectivity,
+                                                hudBackgroundStyle = state.settings.hudBackgroundStyle,
+                                                hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
+                                                onRequestBluetoothPermission = {
+                                                    bluetoothPermissionLauncher.launch(bluetoothPermissions)
+                                                },
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                 }
                             }
 
@@ -571,7 +599,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     customizationSection = CustomizationSection.ALL
                                     currentDestination = it
                                 },
-                                onOpenLayoutEditor = { showLayoutEditorDialog = true }
+                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
+                                onToggleEditLayoutMode = {
+                                    isEditLayoutMode = it
+                                    if (it) currentDestination = CockpitDestination.COCKPIT
+                                },
+                                onMoveDockTab = viewModel::moveDockTab,
+                                onSwapDockTabs = viewModel::swapDockTabs,
+                                onSetDockTabVisible = viewModel::setDockTabVisible
                             )
                         }
 
@@ -642,7 +677,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onSetDockTabVisible = viewModel::setDockTabVisible,
                                 onMoveDockTab = viewModel::moveDockTab,
                                 onSetHomeWidgetVisible = viewModel::setHomeWidgetVisible,
+                                onMoveHomeBottomTile = viewModel::moveHomeBottomTile,
                                 onSetTopIconVisible = viewModel::setTopIconVisible,
+                                onMoveTopIcon = viewModel::moveTopIcon,
                                 onNavigate = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false

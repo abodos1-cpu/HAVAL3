@@ -14,11 +14,14 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +41,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Build
@@ -106,6 +111,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.data.preferences.DEFAULT_HOME_BOTTOM_TILES_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
@@ -138,9 +144,12 @@ fun HomeCockpitStage(
     carSplitRatio: Float = 0.50f,
     isShortScreen: Boolean = false,
     isEditLayoutMode: Boolean = false,
+    onEnterEditLayoutMode: () -> Unit = {},
     onExitEditLayoutMode: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit = {},
     onToggleHomeWidget: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
+    onSwapHomeBottomTiles: (String, String) -> Unit = { _, _ -> },
     onCycleSpeedometerStyle: () -> Unit,
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
@@ -394,7 +403,7 @@ fun HomeCockpitStage(
                         }
                     }
 
-                    // Bottom Strip: Engine/Gear Temp + Compact Trip Meter right beside it + Tire Pressure + Maintenance
+                    // Bottom Strip: Ordered dynamically with drag / tap-swap / arrow reordering
                     if (hasAnyBottomTile) {
                         HomeBottomTelemetryStrip(
                             state = state,
@@ -403,7 +412,10 @@ fun HomeCockpitStage(
                             hudAlpha = hudAlpha,
                             glassColor = glassColor,
                             isEditLayoutMode = isEditLayoutMode,
+                            onEnterEditLayoutMode = onEnterEditLayoutMode,
                             onRemoveWidget = { key -> onToggleHomeWidget(key, false) },
+                            onMoveTile = onMoveHomeBottomTile,
+                            onSwapTiles = onSwapHomeBottomTiles,
                             onSetTripScale = onSetTripScale,
                             onToggleTripBackgroundTracking = onToggleTripBackgroundTracking,
                             onResetTripA = onResetTripA,
@@ -449,22 +461,131 @@ fun HomeCockpitStage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EditableHomeSlot(
     isEditMode: Boolean,
     accentColor: Color,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
+    slotKey: String = "",
+    isSwapSelected: Boolean = false,
+    canMoveEarlier: Boolean = false,
+    canMoveLater: Boolean = false,
+    onEnterEditMode: (() -> Unit)? = null,
+    onTapInEditMode: (() -> Unit)? = null,
+    onMoveEarlier: (() -> Unit)? = null,
+    onMoveLater: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    Box(modifier = modifier) {
+    var dragAccumulatedPx by remember(slotKey, isEditMode) { mutableFloatStateOf(0f) }
+    val swapHighlight = Color(0xFFFBBF24)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                translationX = if (isEditMode && slotKey.isNotEmpty()) (dragAccumulatedPx * 0.24f).coerceIn(-18f, 18f) else 0f
+            }
+            .then(
+                if (isEditMode && onMoveEarlier != null && onMoveLater != null) {
+                    Modifier.pointerInput(slotKey) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = { dragAccumulatedPx = 0f },
+                            onDragCancel = { dragAccumulatedPx = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragAccumulatedPx += dragAmount
+                                // RTL row: dragging right shifts earlier (-1), dragging left shifts later (+1)
+                                val threshold = 48f
+                                if (dragAccumulatedPx <= -threshold) {
+                                    onMoveLater()
+                                    dragAccumulatedPx = 0f
+                                } else if (dragAccumulatedPx >= threshold) {
+                                    onMoveEarlier()
+                                    dragAccumulatedPx = 0f
+                                }
+                            }
+                        )
+                    }
+                } else if (!isEditMode && onEnterEditMode != null) {
+                    Modifier.combinedClickable(
+                        onClick = {},
+                        onLongClick = onEnterEditMode
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         content()
+
         if (isEditMode) {
+            if (onTapInEditMode != null) {
+                Surface(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable(onClick = onTapInEditMode),
+                    color = if (isSwapSelected) swapHighlight.copy(alpha = 0.22f) else accentColor.copy(alpha = 0.06f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(
+                        width = if (isSwapSelected) 2.2.dp else 1.2.dp,
+                        color = if (isSwapSelected) swapHighlight else accentColor.copy(alpha = 0.75f)
+                    )
+                ) {}
+            }
+
+            if (canMoveEarlier && onMoveEarlier != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(3.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoveEarlier),
+                    color = accentColor,
+                    shape = CircleShape,
+                    shadowElevation = 4.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "تقديم الموضع",
+                            tint = ObsidianBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (canMoveLater && onMoveLater != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(3.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoveLater),
+                    color = accentColor,
+                    shape = CircleShape,
+                    shadowElevation = 4.dp
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "تأخير الموضع",
+                            tint = ObsidianBlack,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(34.dp)
+                    .padding(3.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onRemove),
                 color = StatusCritical,
@@ -477,7 +598,24 @@ private fun EditableHomeSlot(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "إزالة العنصر من الشاشة",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+
+            if (isSwapSelected) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp),
+                    color = swapHighlight,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "اختر أيقونة بديلة",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.ExtraBold),
+                        color = ObsidianBlack,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -523,7 +661,7 @@ private fun HomeEditModeBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = if (hiddenWidgets.isEmpty()) "اضغط ✕ لإزالة أي عنصر" else "إضافة:",
+                    text = if (hiddenWidgets.isEmpty()) "اسحب أو اضغط أيقونتين لتبديل أماكنهما • ✕ للإخفاء" else "اسحب/بدّل أو أضف:",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                     color = accentColor
                 )
@@ -2173,7 +2311,10 @@ private fun HomeBottomTelemetryStrip(
     hudAlpha: Float,
     glassColor: Color,
     isEditLayoutMode: Boolean,
+    onEnterEditLayoutMode: () -> Unit,
     onRemoveWidget: (String) -> Unit,
+    onMoveTile: (String, Int) -> Unit,
+    onSwapTiles: (String, String) -> Unit,
     onSetTripScale: (Float) -> Unit,
     onToggleTripBackgroundTracking: (Boolean) -> Unit,
     onResetTripA: () -> Unit,
@@ -2187,6 +2328,7 @@ private fun HomeBottomTelemetryStrip(
     val settings = state.settings
     val oilRemaining = state.maintenanceCards.firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
     val accent = LocalCockpitAccent.current
+    var selectedSwapTileKey by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     val engineColor = when {
         state.telemetry.engineTempC >= settings.engineTempWarningC -> StatusCritical
@@ -2253,100 +2395,145 @@ private fun HomeBottomTelemetryStrip(
         )
     } else null
 
-    @Composable
-    fun TripSlot(slotModifier: Modifier) {
-        EditableHomeSlot(
-            isEditMode = isEditLayoutMode,
-            accentColor = accent.primary,
-            onRemove = { onRemoveWidget("trip_meter") },
-            modifier = slotModifier
-        ) {
-            HomeTripMeterWidget(
-                tripKm = settings.tripKm,
-                tripElapsedSeconds = state.liveTripElapsedSeconds,
-                odometerKm = settings.odometerKm,
-                customScale = fittedTripScale,
-                tripBackgroundTrackingEnabled = settings.tripBackgroundTrackingEnabled,
-                isBackgroundTripTrackerRunning = state.isBackgroundTripTrackerRunning,
-                accentColor = accent.primary,
-                secondaryAccentColor = accent.secondary,
-                glassColor = glassColor,
-                hudBackgroundAlpha = hudAlpha,
-                onSetTripScale = onSetTripScale,
-                onToggleBackgroundTracking = onToggleTripBackgroundTracking,
-                onResetTripA = onResetTripA,
-                onResetAllTrips = onResetAllTrips,
-                onResetAllIncludingOdometer = onResetAllIncludingOdometer,
-                compactStrip = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+    val orderedVisibleKeys = (
+        settings.homeBottomTilesOrder + DEFAULT_HOME_BOTTOM_TILES_ORDER.filterNot { it in settings.homeBottomTilesOrder }
+    ).distinct().filter { key ->
+        when (key) {
+            "tile_engine_temp" -> engineTile != null
+            "tile_gearbox_temp" -> gearboxTile != null
+            "tile_tire_pressure" -> tireTile != null
+            "trip_meter" -> settings.showHomeTripMeter
+            "tile_maintenance" -> maintTile != null
+            else -> false
+        }
+    }
+
+    fun handleSwapTap(key: String) {
+        val current = selectedSwapTileKey
+        if (current == null) {
+            selectedSwapTileKey = key
+        } else if (current == key) {
+            selectedSwapTileKey = null
+        } else {
+            onSwapTiles(current, key)
+            selectedSwapTileKey = null
         }
     }
 
     @Composable
-    fun StatSlot(tile: QuickTileData, compactTile: Boolean = false, slotModifier: Modifier) {
+    fun RenderOrderedSlot(key: String, idx: Int, totalCount: Int, slotModifier: Modifier) {
         EditableHomeSlot(
             isEditMode = isEditLayoutMode,
             accentColor = accent.primary,
-            onRemove = { onRemoveWidget(tile.key) },
+            onRemove = { onRemoveWidget(key) },
+            slotKey = key,
+            isSwapSelected = isEditLayoutMode && selectedSwapTileKey == key,
+            canMoveEarlier = idx > 0,
+            canMoveLater = idx < totalCount - 1,
+            onEnterEditMode = onEnterEditLayoutMode,
+            onTapInEditMode = { handleSwapTap(key) },
+            onMoveEarlier = { onMoveTile(key, -1) },
+            onMoveLater = { onMoveTile(key, 1) },
             modifier = slotModifier
         ) {
-            QuickStatTile(
-                icon = tile.icon,
-                title = tile.title,
-                value = tile.value,
-                color = tile.color,
-                glassColor = glassColor,
-                compactTile = compactTile,
-                onClick = tile.onClick,
-                modifier = Modifier.fillMaxWidth()
-            )
+            when (key) {
+                "trip_meter" -> HomeTripMeterWidget(
+                    tripKm = settings.tripKm,
+                    tripElapsedSeconds = state.liveTripElapsedSeconds,
+                    odometerKm = settings.odometerKm,
+                    customScale = fittedTripScale,
+                    tripBackgroundTrackingEnabled = settings.tripBackgroundTrackingEnabled,
+                    isBackgroundTripTrackerRunning = state.isBackgroundTripTrackerRunning,
+                    accentColor = accent.primary,
+                    secondaryAccentColor = accent.secondary,
+                    glassColor = glassColor,
+                    hudBackgroundAlpha = hudAlpha,
+                    onSetTripScale = onSetTripScale,
+                    onToggleBackgroundTracking = onToggleTripBackgroundTracking,
+                    onResetTripA = onResetTripA,
+                    onResetAllTrips = onResetAllTrips,
+                    onResetAllIncludingOdometer = onResetAllIncludingOdometer,
+                    compactStrip = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                "tile_engine_temp" -> engineTile?.let { tile ->
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                }
+                "tile_gearbox_temp" -> gearboxTile?.let { tile ->
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                }
+                "tile_tire_pressure" -> tireTile?.let { tile ->
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                }
+                "tile_maintenance" -> maintTile?.let { tile ->
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = false, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                }
+            }
         }
+    }
+
+    fun weightForTileKey(key: String): Float = when (key) {
+        "trip_meter" -> 1.22f
+        "tile_maintenance" -> 0.96f
+        "tile_tire_pressure" -> 0.78f
+        else -> 0.86f
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         if (isWide) {
-            // Side-by-side strip: [Engine Temp] [Gearbox Temp] [Compact Tires] [Trip Distance + Time] [Maintenance]
             Row(
                 modifier = modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                engineTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.86f)) }
-                gearboxTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.86f)) }
-                tireTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.76f)) }
-                if (settings.showHomeTripMeter) {
-                    TripSlot(Modifier.weight(1.22f))
+                orderedVisibleKeys.forEachIndexed { idx, key ->
+                    RenderOrderedSlot(
+                        key = key,
+                        idx = idx,
+                        totalCount = orderedVisibleKeys.size,
+                        slotModifier = Modifier.weight(weightForTileKey(key))
+                    )
                 }
-                maintTile?.let { StatSlot(it, compactTile = false, slotModifier = Modifier.weight(0.96f)) }
             }
         } else {
-            // Portrait: Row 1 = [Engine] [Gearbox] [Compact Tires], Row 2 = [Trip Distance + Time] [Maintenance]
+            val firstRow = orderedVisibleKeys.take(3)
+            val secondRow = orderedVisibleKeys.drop(3)
             Column(
                 modifier = modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (engineTile != null || gearboxTile != null || tireTile != null) {
+                if (firstRow.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        engineTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(1f)) }
-                        gearboxTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(1f)) }
-                        tireTile?.let { StatSlot(it, compactTile = true, slotModifier = Modifier.weight(0.9f)) }
+                        firstRow.forEach { key ->
+                            val globalIdx = orderedVisibleKeys.indexOf(key)
+                            RenderOrderedSlot(
+                                key = key,
+                                idx = globalIdx,
+                                totalCount = orderedVisibleKeys.size,
+                                slotModifier = Modifier.weight(weightForTileKey(key))
+                            )
+                        }
                     }
                 }
-                if (settings.showHomeTripMeter || maintTile != null) {
+                if (secondRow.isNotEmpty()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (settings.showHomeTripMeter) {
-                            TripSlot(Modifier.weight(1.2f))
+                        secondRow.forEach { key ->
+                            val globalIdx = orderedVisibleKeys.indexOf(key)
+                            RenderOrderedSlot(
+                                key = key,
+                                idx = globalIdx,
+                                totalCount = orderedVisibleKeys.size,
+                                slotModifier = Modifier.weight(weightForTileKey(key))
+                            )
                         }
-                        maintTile?.let { StatSlot(it, compactTile = false, slotModifier = Modifier.weight(1f)) }
                     }
                 }
             }

@@ -347,7 +347,11 @@ class VehicleTelemetryManager(
         }
 
         if (accuracy <= 42f) {
-            val activeBearing = movementBearing ?: _state.value.compassBearingDeg
+            val activeBearing: Float? = movementBearing ?: if (_state.value.hasLiveCompassSensor && stabilizedSpeedKmh >= 5) {
+                _state.value.compassBearingDeg
+            } else {
+                null
+            }
             maybeRefreshRoadSpeedInfo(
                 lat = location.latitude,
                 lon = location.longitude,
@@ -430,8 +434,8 @@ class VehicleTelemetryManager(
             Float.MAX_VALUE
         }
         val elapsed = now - lastRoadLookupMillis
-        val minRefreshMeters = if (speedKmh >= 60) 110f else 42f
-        val minRefreshMs = if (speedKmh >= 60) 5_000L else 9_000L
+        val minRefreshMeters = if (speedKmh >= 50) 80f else 32f
+        val minRefreshMs = if (speedKmh >= 50) 4_500L else 7_000L
         if (prevLat != null && distMeters < minRefreshMeters && elapsed < minRefreshMs) return
         if (roadLookupJob?.isActive == true && distMeters < 350f) return
 
@@ -465,7 +469,7 @@ class VehicleTelemetryManager(
                     pendingStreetHits = 0
                     candidateStreet
                 }
-                distMeters >= 85f -> {
+                distMeters >= 65f -> {
                     pendingStreetName = null
                     pendingStreetHits = 0
                     candidateStreet
@@ -487,14 +491,23 @@ class VehicleTelemetryManager(
                 }
             }
 
+            val acceptedSample = candidateStreet == null ||
+                confirmedNewStreet == null ||
+                confirmedNewStreet.equals(candidateStreet, ignoreCase = true) ||
+                candidateStreet.equals(oldStreet, ignoreCase = true)
+
             val enteredNewStreet = confirmedNewStreet != null &&
                 !confirmedNewStreet.equals(oldStreet, ignoreCase = true)
 
             _state.update { current ->
                 current.copy(
                     currentStreetName = confirmedNewStreet ?: current.currentStreetName,
-                    gpsRoadSpeedLimitKmh = newLimit ?: current.gpsRoadSpeedLimitKmh,
-                    roadSpeedSourceAr = info.sourceLabelAr,
+                    gpsRoadSpeedLimitKmh = if (acceptedSample && newLimit != null) {
+                        newLimit
+                    } else {
+                        current.gpsRoadSpeedLimitKmh
+                    },
+                    roadSpeedSourceAr = if (acceptedSample) info.sourceLabelAr else current.roadSpeedSourceAr,
                     showStreetEntryAlert = if (enteredNewStreet) true else current.showStreetEntryAlert,
                     streetEntryEventId = if (enteredNewStreet) current.streetEntryEventId + 1L else current.streetEntryEventId
                 )

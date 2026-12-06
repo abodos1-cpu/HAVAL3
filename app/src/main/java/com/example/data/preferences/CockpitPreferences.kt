@@ -169,7 +169,8 @@ data class TabColorConfig(
     val media: Color = Color(0xFFFB923C),
     val maintenance: Color = Color(0xFFE5B84B),
     val vehicle: Color = Color(0xFFE5B84B),
-    val customize: Color = Color(0xFFCBD5E1)
+    val customize: Color = Color(0xFFCBD5E1),
+    val phone: Color = Color(0xFF34D399)
 ) {
     fun colorForRoute(route: String): Color = when (route) {
         "apps" -> apps
@@ -178,6 +179,7 @@ data class TabColorConfig(
         "maintenance" -> maintenance
         "vehicle" -> vehicle
         "customize" -> customize
+        "phone" -> phone
         else -> apps
     }
 }
@@ -188,7 +190,24 @@ val DEFAULT_DOCK_TABS_ORDER = listOf(
     "media",
     "maintenance",
     "vehicle",
-    "customize"
+    "customize",
+    "phone"
+)
+
+val DEFAULT_HOME_BOTTOM_TILES_ORDER = listOf(
+    "tile_engine_temp",
+    "tile_gearbox_temp",
+    "tile_tire_pressure",
+    "trip_meter",
+    "tile_maintenance"
+)
+
+val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
+    "layout_editor",
+    "dimensions",
+    "compass",
+    "connectivity",
+    "mini_map"
 )
 
 fun clampMiniMapWidthFraction(value: Float): Float = value.coerceIn(0.32f, 0.96f)
@@ -223,6 +242,8 @@ data class CockpitSettings(
     val tabBackgroundAlpha: Float = 0.34f,
     val compassCustomScale: Float = 1.0f,
     val visibleDockTabs: List<String> = DEFAULT_DOCK_TABS_ORDER,
+    val homeBottomTilesOrder: List<String> = DEFAULT_HOME_BOTTOM_TILES_ORDER,
+    val topBarIconsOrder: List<String> = DEFAULT_TOP_BAR_ICONS_ORDER,
     val showHomeVehicleHero: Boolean = true,
     val showHomeSpeedometer: Boolean = true,
     val showHomeTripMeter: Boolean = true,
@@ -231,6 +252,7 @@ data class CockpitSettings(
     val showTileTirePressure: Boolean = true,
     val showTileMaintenance: Boolean = true,
     val showTileNavigation: Boolean = false,
+    val showTopLayoutEditor: Boolean = true,
     val showTopCompass: Boolean = true,
     val showTopWeather: Boolean = true,
     val showTopDimensions: Boolean = true,
@@ -277,6 +299,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TAB_COLOR_MEDIA = longPreferencesKey("tab_color_media")
         val TAB_COLOR_VEHICLE = longPreferencesKey("tab_color_vehicle")
         val TAB_COLOR_CUSTOM = longPreferencesKey("tab_color_custom")
+        val TAB_COLOR_PHONE = longPreferencesKey("tab_color_phone")
+        val PHONE_TAB_MIGRATED = booleanPreferencesKey("phone_tab_migrated")
         val SPEEDOMETER_STYLE = stringPreferencesKey("speedometer_style")
         val SPEEDOMETER_SIZE = stringPreferencesKey("speedometer_size")
         val EYE_COMFORT_LEVEL = floatPreferencesKey("eye_comfort_level")
@@ -300,6 +324,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TRIP_CUSTOM_SCALE = floatPreferencesKey("trip_custom_scale")
         val SPEEDOMETER_BAR_COLOR = stringPreferencesKey("speedometer_bar_color")
         val VISIBLE_DOCK_TABS = stringPreferencesKey("visible_dock_tabs")
+        val HOME_BOTTOM_TILES_ORDER = stringPreferencesKey("home_bottom_tiles_order")
+        val TOP_BAR_ICONS_ORDER = stringPreferencesKey("top_bar_icons_order")
         val SHOW_HOME_VEHICLE_HERO = booleanPreferencesKey("show_home_vehicle_hero")
         val SHOW_HOME_SPEEDOMETER = booleanPreferencesKey("show_home_speedometer")
         val SHOW_HOME_TRIP_METER = booleanPreferencesKey("show_home_trip_meter")
@@ -308,6 +334,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_TILE_TIRE_PRESSURE = booleanPreferencesKey("show_tile_tire_pressure")
         val SHOW_TILE_MAINTENANCE = booleanPreferencesKey("show_tile_maintenance")
         val SHOW_TILE_NAVIGATION = booleanPreferencesKey("show_tile_navigation")
+        val SHOW_TOP_LAYOUT_EDITOR = booleanPreferencesKey("show_top_layout_editor")
         val SHOW_TOP_COMPASS = booleanPreferencesKey("show_top_compass")
         val SHOW_TOP_WEATHER = booleanPreferencesKey("show_top_weather")
         val SHOW_TOP_DIMENSIONS = booleanPreferencesKey("show_top_dimensions")
@@ -347,7 +374,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             media = Color(0xFFFB923C),
             maintenance = accent.primary,
             vehicle = accent.primary,
-            customize = Color(0xFFCBD5E1)
+            customize = Color(0xFFCBD5E1),
+            phone = Color(0xFF34D399)
         )
         val tabColors = TabColorConfig(
             apps = prefs[Keys.TAB_COLOR_APPS]?.let { Color(it.toInt()) } ?: defaultTab.apps,
@@ -355,12 +383,29 @@ class CockpitPreferencesRepository(private val context: Context) {
             media = prefs[Keys.TAB_COLOR_MEDIA]?.let { Color(it.toInt()) } ?: defaultTab.media,
             maintenance = prefs[Keys.TAB_COLOR_MAINT]?.let { Color(it.toInt()) } ?: defaultTab.maintenance,
             vehicle = prefs[Keys.TAB_COLOR_VEHICLE]?.let { Color(it.toInt()) } ?: defaultTab.vehicle,
-            customize = prefs[Keys.TAB_COLOR_CUSTOM]?.let { Color(it.toInt()) } ?: defaultTab.customize
+            customize = prefs[Keys.TAB_COLOR_CUSTOM]?.let { Color(it.toInt()) } ?: defaultTab.customize,
+            phone = prefs[Keys.TAB_COLOR_PHONE]?.let { Color(it.toInt()) } ?: defaultTab.phone
         )
-        val visibleTabs = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
+        val phoneMigrated = prefs[Keys.PHONE_TAB_MIGRATED] ?: false
+        val parsedTabs = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
             if (raw.isEmpty()) emptyList()
             else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
         } ?: DEFAULT_DOCK_TABS_ORDER
+        val visibleTabs = if (!phoneMigrated && "phone" !in parsedTabs) {
+            parsedTabs + "phone"
+        } else {
+            parsedTabs
+        }
+
+        val homeTilesOrder = prefs[Keys.HOME_BOTTOM_TILES_ORDER]?.let { raw ->
+            val parsed = raw.split(",").filter { it in DEFAULT_HOME_BOTTOM_TILES_ORDER }.distinct()
+            parsed + DEFAULT_HOME_BOTTOM_TILES_ORDER.filterNot { it in parsed }
+        } ?: DEFAULT_HOME_BOTTOM_TILES_ORDER
+
+        val topIconsOrder = prefs[Keys.TOP_BAR_ICONS_ORDER]?.let { raw ->
+            val parsed = raw.split(",").filter { it in DEFAULT_TOP_BAR_ICONS_ORDER }.distinct()
+            parsed + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in parsed }
+        } ?: DEFAULT_TOP_BAR_ICONS_ORDER
 
         CockpitSettings(
             odometerKm = prefs[Keys.ODOMETER_KM] ?: 42_500.0,
@@ -405,6 +450,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             tabBackgroundAlpha = (prefs[Keys.TAB_BG_ALPHA] ?: 0.34f).coerceIn(0.05f, 0.88f),
             compassCustomScale = (prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.78f, 1.45f),
             visibleDockTabs = visibleTabs,
+            homeBottomTilesOrder = homeTilesOrder,
+            topBarIconsOrder = topIconsOrder,
             showHomeVehicleHero = prefs[Keys.SHOW_HOME_VEHICLE_HERO] ?: true,
             showHomeSpeedometer = prefs[Keys.SHOW_HOME_SPEEDOMETER] ?: true,
             showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
@@ -413,6 +460,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
             showTileMaintenance = prefs[Keys.SHOW_TILE_MAINTENANCE] ?: true,
             showTileNavigation = prefs[Keys.SHOW_TILE_NAVIGATION] ?: false,
+            showTopLayoutEditor = prefs[Keys.SHOW_TOP_LAYOUT_EDITOR] ?: true,
             showTopCompass = prefs[Keys.SHOW_TOP_COMPASS] ?: true,
             showTopWeather = prefs[Keys.SHOW_TOP_WEATHER] ?: true,
             showTopDimensions = prefs[Keys.SHOW_TOP_DIMENSIONS] ?: true,
@@ -507,12 +555,20 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { it[Keys.TRIP_CUSTOM_SCALE] = scale.coerceIn(0.75f, 1.55f) }
     }
 
+    private fun resolveCurrentDockTabs(prefs: MutablePreferences): MutableList<String> {
+        val migrated = prefs[Keys.PHONE_TAB_MIGRATED] ?: false
+        val current = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
+            if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+        } ?: DEFAULT_DOCK_TABS_ORDER
+        val resolved = if (!migrated && "phone" !in current) current + "phone" else current
+        return resolved.toMutableList()
+    }
+
     suspend fun setDockTabVisible(route: String, visible: Boolean) {
         if (route !in DEFAULT_DOCK_TABS_ORDER) return
         updatePrefs { prefs ->
-            val current = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
-                if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
-            } ?: DEFAULT_DOCK_TABS_ORDER
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val current = resolveCurrentDockTabs(prefs)
             val updated = if (visible) {
                 if (route in current) current else current + route
             } else {
@@ -524,9 +580,8 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun moveDockTab(route: String, delta: Int) {
         updatePrefs { prefs ->
-            val current = (prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
-                if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
-            } ?: DEFAULT_DOCK_TABS_ORDER).toMutableList()
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val current = resolveCurrentDockTabs(prefs)
             val idx = current.indexOf(route)
             if (idx == -1) return@updatePrefs
             val targetIdx = (idx + delta).coerceIn(0, current.lastIndex)
@@ -534,6 +589,93 @@ class CockpitPreferencesRepository(private val context: Context) {
                 val item = current.removeAt(idx)
                 current.add(targetIdx, item)
                 prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun swapDockTabs(routeA: String, routeB: String) {
+        if (routeA == routeB) return
+        updatePrefs { prefs ->
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val current = resolveCurrentDockTabs(prefs)
+            val idxA = current.indexOf(routeA)
+            val idxB = current.indexOf(routeB)
+            if (idxA != -1 && idxB != -1) {
+                current[idxA] = routeB
+                current[idxB] = routeA
+                prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun moveHomeBottomTile(tileKey: String, delta: Int) {
+        updatePrefs { prefs ->
+            val parsed = prefs[Keys.HOME_BOTTOM_TILES_ORDER]?.let { raw ->
+                val list = raw.split(",").filter { it in DEFAULT_HOME_BOTTOM_TILES_ORDER }.distinct()
+                list + DEFAULT_HOME_BOTTOM_TILES_ORDER.filterNot { it in list }
+            } ?: DEFAULT_HOME_BOTTOM_TILES_ORDER
+            val current = parsed.toMutableList()
+            val idx = current.indexOf(tileKey)
+            if (idx == -1) return@updatePrefs
+            val targetIdx = (idx + delta).coerceIn(0, current.lastIndex)
+            if (idx != targetIdx) {
+                val item = current.removeAt(idx)
+                current.add(targetIdx, item)
+                prefs[Keys.HOME_BOTTOM_TILES_ORDER] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun swapHomeBottomTiles(keyA: String, keyB: String) {
+        if (keyA == keyB) return
+        updatePrefs { prefs ->
+            val parsed = prefs[Keys.HOME_BOTTOM_TILES_ORDER]?.let { raw ->
+                val list = raw.split(",").filter { it in DEFAULT_HOME_BOTTOM_TILES_ORDER }.distinct()
+                list + DEFAULT_HOME_BOTTOM_TILES_ORDER.filterNot { it in list }
+            } ?: DEFAULT_HOME_BOTTOM_TILES_ORDER
+            val current = parsed.toMutableList()
+            val idxA = current.indexOf(keyA)
+            val idxB = current.indexOf(keyB)
+            if (idxA != -1 && idxB != -1) {
+                current[idxA] = keyB
+                current[idxB] = keyA
+                prefs[Keys.HOME_BOTTOM_TILES_ORDER] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun moveTopIcon(iconKey: String, delta: Int) {
+        updatePrefs { prefs ->
+            val parsed = prefs[Keys.TOP_BAR_ICONS_ORDER]?.let { raw ->
+                val list = raw.split(",").filter { it in DEFAULT_TOP_BAR_ICONS_ORDER }.distinct()
+                list + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in list }
+            } ?: DEFAULT_TOP_BAR_ICONS_ORDER
+            val current = parsed.toMutableList()
+            val idx = current.indexOf(iconKey)
+            if (idx == -1) return@updatePrefs
+            val targetIdx = (idx + delta).coerceIn(0, current.lastIndex)
+            if (idx != targetIdx) {
+                val item = current.removeAt(idx)
+                current.add(targetIdx, item)
+                prefs[Keys.TOP_BAR_ICONS_ORDER] = current.joinToString(",")
+            }
+        }
+    }
+
+    suspend fun swapTopIcons(keyA: String, keyB: String) {
+        if (keyA == keyB) return
+        updatePrefs { prefs ->
+            val parsed = prefs[Keys.TOP_BAR_ICONS_ORDER]?.let { raw ->
+                val list = raw.split(",").filter { it in DEFAULT_TOP_BAR_ICONS_ORDER }.distinct()
+                list + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in list }
+            } ?: DEFAULT_TOP_BAR_ICONS_ORDER
+            val current = parsed.toMutableList()
+            val idxA = current.indexOf(keyA)
+            val idxB = current.indexOf(keyB)
+            if (idxA != -1 && idxB != -1) {
+                current[idxA] = keyB
+                current[idxB] = keyA
+                prefs[Keys.TOP_BAR_ICONS_ORDER] = current.joinToString(",")
             }
         }
     }
@@ -556,6 +698,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setTopIconVisible(iconKey: String, visible: Boolean) {
         updatePrefs { prefs ->
             when (iconKey) {
+                "layout_editor" -> prefs[Keys.SHOW_TOP_LAYOUT_EDITOR] = visible
                 "compass" -> prefs[Keys.SHOW_TOP_COMPASS] = visible
                 "weather" -> prefs[Keys.SHOW_TOP_WEATHER] = visible
                 "dimensions" -> prefs[Keys.SHOW_TOP_DIMENSIONS] = visible
@@ -567,7 +710,10 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun resetLayoutToDefault() {
         updatePrefs { prefs ->
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
             prefs[Keys.VISIBLE_DOCK_TABS] = DEFAULT_DOCK_TABS_ORDER.joinToString(",")
+            prefs[Keys.HOME_BOTTOM_TILES_ORDER] = DEFAULT_HOME_BOTTOM_TILES_ORDER.joinToString(",")
+            prefs[Keys.TOP_BAR_ICONS_ORDER] = DEFAULT_TOP_BAR_ICONS_ORDER.joinToString(",")
             prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
             prefs[Keys.SHOW_HOME_TRIP_METER] = true
@@ -576,6 +722,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_TILE_TIRE_PRESSURE] = true
             prefs[Keys.SHOW_TILE_MAINTENANCE] = true
             prefs[Keys.SHOW_TILE_NAVIGATION] = false
+            prefs[Keys.SHOW_TOP_LAYOUT_EDITOR] = true
             prefs[Keys.SHOW_TOP_COMPASS] = true
             prefs[Keys.SHOW_TOP_WEATHER] = true
             prefs[Keys.SHOW_TOP_DIMENSIONS] = true
@@ -596,6 +743,13 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { prefs ->
             prefs[Keys.BACKGROUND_SCENE] = preset.scene.id
             prefs[Keys.ACCENT_THEME] = preset.accent.id
+            prefs[Keys.SPEEDOMETER_STYLE] = preset.speedometerStyle.id
+            prefs[Keys.HUD_BG_STYLE] = preset.hudBackgroundStyle.id
+            prefs[Keys.HUD_BG_ALPHA] = preset.hudBackgroundAlpha.coerceIn(0.05f, 0.85f)
+            prefs[Keys.TAB_BG_ALPHA] = (preset.hudBackgroundAlpha + 0.06f).coerceIn(0.05f, 0.88f)
+            prefs[Keys.SPEEDOMETER_BAR_COLOR] = preset.barColorPreset.id
+            prefs[Keys.FONT_FAMILY_PRESET] = preset.fontFamilyPreset.id
+            prefs[Keys.FONT_COLOR_PRESET] = preset.fontColorPreset.id
             if (preset.tabColors.size >= 5) {
                 prefs[Keys.TAB_COLOR_APPS] = preset.tabColors[0].toArgb().toLong()
                 prefs[Keys.TAB_COLOR_NAV] = preset.tabColors[1].toArgb().toLong()
@@ -603,6 +757,7 @@ class CockpitPreferencesRepository(private val context: Context) {
                 prefs[Keys.TAB_COLOR_MAINT] = preset.tabColors[0].toArgb().toLong()
                 prefs[Keys.TAB_COLOR_VEHICLE] = preset.tabColors[3].toArgb().toLong()
                 prefs[Keys.TAB_COLOR_CUSTOM] = preset.tabColors[4].toArgb().toLong()
+                prefs[Keys.TAB_COLOR_PHONE] = preset.tabColors[2].toArgb().toLong()
             }
         }
     }
@@ -617,6 +772,7 @@ class CockpitPreferencesRepository(private val context: Context) {
                 "maintenance" -> prefs[Keys.TAB_COLOR_MAINT] = argb
                 "vehicle" -> prefs[Keys.TAB_COLOR_VEHICLE] = argb
                 "customize" -> prefs[Keys.TAB_COLOR_CUSTOM] = argb
+                "phone" -> prefs[Keys.TAB_COLOR_PHONE] = argb
             }
         }
     }
@@ -630,6 +786,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.TAB_COLOR_MAINT] = argb
             prefs[Keys.TAB_COLOR_VEHICLE] = argb
             prefs[Keys.TAB_COLOR_CUSTOM] = argb
+            prefs[Keys.TAB_COLOR_PHONE] = argb
         }
     }
 

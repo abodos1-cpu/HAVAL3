@@ -5,6 +5,7 @@ import com.example.data.local.MaintenanceItemEntity
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
+import com.example.data.preferences.DEFAULT_DOCK_TABS_ORDER
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
@@ -119,6 +120,9 @@ class ExampleUnitTest {
     fun gpsRoadSpeedLimitParsingWorksForOsmAndArabicStreets() {
         assertEquals(120, parseOsmMaxSpeedKmh("120", "motorway"))
         assertEquals(80, parseOsmMaxSpeedKmh("80 km/h", "primary"))
+        assertEquals(100, parseOsmMaxSpeedKmh("100;80", "trunk"))
+        assertEquals(100, parseOsmMaxSpeedKmh("none", "trunk"))
+        assertEquals(80, parseOsmMaxSpeedKmh("SA:primary", "primary"))
         assertEquals(100, parseOsmMaxSpeedKmh(null, "trunk"))
         assertEquals(40, parseOsmMaxSpeedKmh(null, "residential"))
         assertEquals(120, inferSpeedLimitFromHighwayOrName("طريق الملك فهد الدائري"))
@@ -270,9 +274,12 @@ class ExampleUnitTest {
     @Test
     fun themesSpeedometerStylesAndSafetyThresholdsAreConfigured() {
         assertTrue(SpeedometerStyle.entries.size >= 13)
-        assertEquals(12, ReadyThemePresets.presets.size)
-        assertEquals(12, CockpitBackgroundScene.entries.size)
+        assertEquals(15, ReadyThemePresets.presets.size)
+        assertEquals(15, CockpitBackgroundScene.entries.size)
+        assertTrue(ReadyThemePresets.presets.map { it.speedometerStyle }.distinct().size >= 10)
+        assertTrue(ReadyThemePresets.presets.map { it.hudBackgroundStyle }.distinct().size >= 5)
         assertTrue(CockpitAccentTheme.entries.size >= 18)
+        assertTrue(DEFAULT_DOCK_TABS_ORDER.contains("phone"))
 
         val defaults = CockpitSettings()
         assertEquals(80, defaults.speedLimitKmh)

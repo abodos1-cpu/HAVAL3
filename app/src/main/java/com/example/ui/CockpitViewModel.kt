@@ -89,7 +89,8 @@ enum class CockpitDestination(val route: String, val labelAr: String) {
     MEDIA("media", "القرآن"),
     MAINTENANCE("maintenance", "الصيانة"),
     VEHICLE("vehicle", "السيارة"),
-    CUSTOMIZE("customize", "الإعدادات")
+    CUSTOMIZE("customize", "الإعدادات"),
+    PHONE("phone", "الاتصال")
 }
 
 data class MaintenanceCardModel(
@@ -833,6 +834,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun moveDockTab(route: String, delta: Int) {
         viewModelScope.launch { prefsRepo.moveDockTab(route, delta) }
+    }
+
+    fun swapDockTabs(routeA: String, routeB: String) {
+        viewModelScope.launch { prefsRepo.swapDockTabs(routeA, routeB) }
+    }
+
+    fun moveHomeBottomTile(tileKey: String, delta: Int) {
+        viewModelScope.launch { prefsRepo.moveHomeBottomTile(tileKey, delta) }
+    }
+
+    fun swapHomeBottomTiles(keyA: String, keyB: String) {
+        viewModelScope.launch { prefsRepo.swapHomeBottomTiles(keyA, keyB) }
+    }
+
+    fun moveTopIcon(iconKey: String, delta: Int) {
+        viewModelScope.launch { prefsRepo.moveTopIcon(iconKey, delta) }
+    }
+
+    fun swapTopIcons(keyA: String, keyB: String) {
+        viewModelScope.launch { prefsRepo.swapTopIcons(keyA, keyB) }
     }
 
     fun setHomeWidgetVisible(widgetKey: String, visible: Boolean) {
