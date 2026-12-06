@@ -73,26 +73,121 @@ fun parseOsmMaxSpeedKmh(rawMaxSpeed: String?, highwayType: String?): Int? {
     }
 }
 
-fun inferSpeedLimitFromHighwayOrName(streetName: String?): Int? {
-    val name = streetName?.trim()?.lowercase(Locale("ar")) ?: return null
-    if (name.isEmpty()) return null
-    return when {
-        name.contains("سريع") || name.contains("دائري") ||
-            name.contains("motorway") || name.contains("expressway") ||
-            name.contains("freeway") || name.contains("ring road") -> 120
+private fun normalizeArabicRoadName(streetName: String): String {
+    val stripped = streetName
+        .replace(Regex("[\u064B-\u065F\u0670]"), "")
+        .replace('أ', 'ا')
+        .replace('إ', 'ا')
+        .replace('آ', 'ا')
+        .replace('ى', 'ي')
+        .replace('ة', 'ه')
+        .trim()
+        .lowercase(Locale("ar"))
+    return stripped.replace(Regex("\\s+"), " ")
+}
 
-        name.contains("طريق") || name.contains("highway") || name.contains("boulevard") -> 80
-        name.contains("شارع") || name.contains("avenue") || name.contains("street") || name.contains("st") -> 60
-        name.contains("حي") || name.contains("ممر") || name.contains("lane") || name.contains("alley") -> 40
+private val HIGHWAY_100_KEYWORDS_AR = listOf(
+    "الخرج",
+    "الاحمر",
+    "الافلاج",
+    "حوطه",
+    "الدلم",
+    "خريص",
+    "الثمامه",
+    "الجنادريه",
+    "صلبوخ",
+    "الحاير",
+    "الحائر",
+    "ديراب",
+    "القديه",
+    "العيينه",
+    "الجبيل",
+    "الاحساء",
+    "بقيق",
+    "الهفوف",
+    "رماح",
+    "المجمعه",
+    "المزاحميه",
+    "ضرما",
+    "القويعيه",
+    "وادي الدواسر",
+    "ساجر",
+    "شقراء",
+    "الدوادمي",
+    "الملك سلمان",
+    "الملك عبدالله",
+    "الملك عبدالعزيز",
+    "انس بن مالك",
+    "عثمان بن عفان",
+    "خالد بن الوليد",
+    "تركي الاول",
+    "امتداد",
+    "المحوري",
+    "طريق المطار"
+)
+
+private val HIGHWAY_100_KEYWORDS_EN = listOf(
+    "kharj",
+    "ahmar",
+    "aflaj",
+    "hawtah",
+    "dilam",
+    "khurais",
+    "thumama",
+    "janadriyah",
+    "salboukh",
+    "ha'ir",
+    "hair",
+    "dirab",
+    "qiddiya",
+    "jubail",
+    "ahsa",
+    "abqaiq",
+    "hofuf",
+    "king salman",
+    "king abdullah",
+    "king abdulaziz",
+    "airport road",
+    "trunk"
+)
+
+fun inferSpeedLimitFromHighwayOrName(streetName: String?): Int? {
+    val rawName = streetName?.trim() ?: return null
+    if (rawName.isEmpty()) return null
+    val norm = normalizeArabicRoadName(rawName)
+    val lowerEn = rawName.lowercase(Locale.US)
+    return when {
+        norm.contains("سريع") || norm.contains("دائري") || norm.contains("اوسطي") ||
+            lowerEn.contains("motorway") || lowerEn.contains("expressway") ||
+            lowerEn.contains("freeway") || lowerEn.contains("ring road") -> 120
+
+        HIGHWAY_100_KEYWORDS_AR.any { norm.contains(it) } ||
+            HIGHWAY_100_KEYWORDS_EN.any { lowerEn.contains(it) } -> 100
+
+        norm.contains("طريق") || lowerEn.contains("highway") ||
+            lowerEn.contains("boulevard") || lowerEn.contains("rd") || lowerEn.contains("road") -> 80
+
+        norm.contains("شارع") || lowerEn.contains("avenue") ||
+            lowerEn.contains("street") || Regex("""\bst\b""").containsMatchIn(lowerEn) -> 60
+
+        norm.contains("حي") || norm.contains("ممر") ||
+            lowerEn.contains("lane") || lowerEn.contains("alley") -> 40
+
         else -> 60
     }
 }
 
 class RoadSpeedService(private val context: Context) {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
         .build()
+
+    private data class OsmRoadCandidate(
+        val streetName: String?,
+        val speedLimitKmh: Int?,
+        val isExplicitMaxSpeed: Boolean
+    )
 
     suspend fun lookupRoadInfo(
         lat: Double,
@@ -110,8 +205,13 @@ class RoadSpeedService(private val context: Context) {
         val resolvedStreet = osmInfo?.streetName?.takeIf { it.isNotBlank() }
             ?: geocoderStreet?.takeIf { it.isNotBlank() }
 
-        val resolvedLimit = osmInfo?.speedLimitKmh
-            ?: inferSpeedLimitFromHighwayOrName(resolvedStreet)
+        val inferredFromName = inferSpeedLimitFromHighwayOrName(resolvedStreet)
+        val resolvedLimit = when {
+            osmInfo?.isExplicitMaxSpeed == true && osmInfo.speedLimitKmh != null -> osmInfo.speedLimitKmh
+            osmInfo?.speedLimitKmh != null && inferredFromName != null -> maxOf(osmInfo.speedLimitKmh, inferredFromName)
+            osmInfo?.speedLimitKmh != null -> osmInfo.speedLimitKmh
+            else -> inferredFromName
+        }
 
         if (resolvedStreet == null && resolvedLimit == null) {
             null
@@ -119,7 +219,7 @@ class RoadSpeedService(private val context: Context) {
             RoadSpeedInfo(
                 streetName = resolvedStreet,
                 speedLimitKmh = resolvedLimit,
-                sourceLabelAr = if (osmInfo?.speedLimitKmh != null) "GPS • خرائط الطرق" else "GPS • نطاق الشارع"
+                sourceLabelAr = if (osmInfo?.isExplicitMaxSpeed == true) "GPS • خرائط الطرق" else "GPS • نطاق الشارع"
             )
         }
     }
@@ -129,14 +229,33 @@ class RoadSpeedService(private val context: Context) {
         lon: Double,
         bearingDeg: Float?,
         speedKmh: Int
-    ): RoadSpeedInfo? {
+    ): OsmRoadCandidate? {
+        val searchRadius = if (speedKmh >= 50) 56 else 42
+        val query = "[out:json][timeout:5];way(around:$searchRadius,$lat,$lon)[highway~\"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link|service)$\"];out tags geom 25;"
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter?data=$encoded",
+            "https://overpass.kumi.systems/api/interpreter?data=$encoded"
+        )
+
+        for (url in endpoints) {
+            val candidate = fetchOverpassCandidate(url, lat, lon, bearingDeg, speedKmh)
+            if (candidate != null) return candidate
+        }
+        return null
+    }
+
+    private fun fetchOverpassCandidate(
+        url: String,
+        lat: Double,
+        lon: Double,
+        bearingDeg: Float?,
+        speedKmh: Int
+    ): OsmRoadCandidate? {
         return try {
-            val query = "[out:json][timeout:4];way(around:38,$lat,$lon)[highway];out tags geom 10;"
-            val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "https://overpass-api.de/api/interpreter?data=$encoded"
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "HavalH9Cockpit/2.1")
+                .header("User-Agent", "HavalH9Cockpit/2.8")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -148,6 +267,7 @@ class RoadSpeedService(private val context: Context) {
                 var bestScore = Float.MAX_VALUE
                 var bestStreet: String? = null
                 var bestSpeed: Int? = null
+                var bestIsExplicit = false
 
                 for (i in 0 until elements.length()) {
                     val obj = elements.optJSONObject(i) ?: continue
@@ -161,33 +281,60 @@ class RoadSpeedService(private val context: Context) {
                     val street = nameAr ?: nameDefault ?: refCode
 
                     val maxSpeedRaw = tags.optString("maxspeed").takeIf { it.isNotBlank() }
-                    val speed = parseOsmMaxSpeedKmh(maxSpeedRaw, highway)
+                        ?: tags.optString("maxspeed:forward").takeIf { it.isNotBlank() }
+                        ?: tags.optString("maxspeed:backward").takeIf { it.isNotBlank() }
+                        ?: tags.optString("maxspeed:advisory").takeIf { it.isNotBlank() }
+
+                    val explicitSpeed = if (maxSpeedRaw != null) parseOsmMaxSpeedKmh(maxSpeedRaw, null) else null
+                    val lanes = tags.optString("lanes").toIntOrNull() ?: 0
+                    val isDivided = tags.optString("oneway").equals("yes", ignoreCase = true) ||
+                        tags.optString("dual_carriageway").equals("yes", ignoreCase = true)
+
+                    val roadNameLimit = inferSpeedLimitFromHighwayOrName(street)
+                    val classSpeed = when (highway) {
+                        "motorway" -> 120
+                        "motorway_link", "trunk" -> 100
+                        "trunk_link" -> 80
+                        "primary" -> if (lanes >= 3 || isDivided || (roadNameLimit != null && roadNameLimit >= 100)) 100 else 80
+                        "primary_link" -> 70
+                        "secondary" -> maxOf(if (lanes >= 3) 80 else 70, roadNameLimit ?: 0)
+                        "secondary_link" -> 60
+                        "tertiary" -> maxOf(60, if (roadNameLimit != null && roadNameLimit >= 80) roadNameLimit else 0)
+                        "tertiary_link", "unclassified" -> if (roadNameLimit != null && roadNameLimit >= 80) roadNameLimit else 50
+                        else -> parseOsmMaxSpeedKmh(null, highway)
+                    }
+                    val speed = explicitSpeed ?: classSpeed
 
                     val geomMatch = findClosestSegment(lat, lon, obj.optJSONArray("geometry"))
-                    val distMeters = geomMatch?.distanceMeters ?: 22f
+                    val distMeters = geomMatch?.distanceMeters ?: 24f
 
                     // Ignore far-away streets when closer candidate likely exists
-                    if (distMeters > 34f && bestStreet != null) continue
+                    if (distMeters > 48f && bestStreet != null) continue
 
-                    val hierarchyScore = highwayHierarchyBias(highway)
+                    val hierarchyScore = highwayHierarchyBias(highway, speedKmh)
                     val bearingScore = computeBearingScore(
                         vehicleBearing = bearingDeg,
                         segmentBearing = geomMatch?.segmentBearingDeg,
                         speedKmh = speedKmh
                     )
                     val nameBonus = if (street != null) -3f else 6f
-                    val speedBonus = if (maxSpeedRaw != null) -2f else 0f
+                    val speedBonus = if (explicitSpeed != null) -3f else 0f
 
                     val totalScore = distMeters + hierarchyScore + bearingScore + nameBonus + speedBonus
                     if (totalScore < bestScore) {
                         bestScore = totalScore
-                        bestStreet = street ?: bestStreet
-                        bestSpeed = speed ?: bestSpeed
+                        bestStreet = street
+                        bestSpeed = speed
+                        bestIsExplicit = explicitSpeed != null
                     }
                 }
 
                 if (bestStreet != null || bestSpeed != null) {
-                    RoadSpeedInfo(streetName = bestStreet, speedLimitKmh = bestSpeed)
+                    OsmRoadCandidate(
+                        streetName = bestStreet,
+                        speedLimitKmh = bestSpeed,
+                        isExplicitMaxSpeed = bestIsExplicit
+                    )
                 } else {
                     null
                 }
@@ -197,17 +344,41 @@ class RoadSpeedService(private val context: Context) {
         }
     }
 
-    private fun highwayHierarchyBias(highway: String): Float = when (highway) {
-        "motorway", "trunk" -> -9f
-        "motorway_link", "trunk_link" -> -4f
-        "primary" -> -6f
-        "primary_link" -> -2f
-        "secondary" -> -3.5f
-        "tertiary" -> -1f
-        "unclassified" -> 3f
-        "residential", "living_street" -> 8f
-        "service", "track" -> 20f
-        else -> 5f
+    private fun highwayHierarchyBias(highway: String, speedKmh: Int): Float = when {
+        speedKmh >= 75 -> when (highway) {
+            "motorway", "trunk" -> -22f
+            "primary" -> -16f
+            "motorway_link", "trunk_link" -> -8f
+            "secondary" -> -4f
+            "primary_link", "secondary_link" -> 2f
+            "tertiary", "tertiary_link" -> 12f
+            "unclassified" -> 24f
+            "residential", "living_street" -> 36f
+            "service", "track" -> 48f
+            else -> 12f
+        }
+        speedKmh >= 50 -> when (highway) {
+            "motorway", "trunk" -> -15f
+            "primary" -> -11f
+            "motorway_link", "trunk_link", "secondary" -> -6f
+            "primary_link", "secondary_link", "tertiary" -> 0f
+            "unclassified" -> 10f
+            "residential", "living_street" -> 22f
+            "service", "track" -> 36f
+            else -> 6f
+        }
+        else -> when (highway) {
+            "motorway", "trunk" -> -9f
+            "motorway_link", "trunk_link" -> -4f
+            "primary" -> -6f
+            "primary_link" -> -2f
+            "secondary" -> -3.5f
+            "tertiary" -> -1f
+            "unclassified" -> 3f
+            "residential", "living_street" -> 8f
+            "service", "track" -> 20f
+            else -> 5f
+        }
     }
 
     private fun computeBearingScore(

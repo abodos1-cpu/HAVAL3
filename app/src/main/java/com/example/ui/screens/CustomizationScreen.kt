@@ -113,10 +113,17 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.fontFamilyForPreset
 import kotlin.math.roundToInt
 
+enum class CustomizationSection {
+    ALL,
+    THEMES
+}
+
 @Composable
 fun CustomizationScreen(
     settings: CockpitSettings,
     screenMetrics: ScreenMetricsInfo,
+    selectedSection: CustomizationSection = CustomizationSection.ALL,
+    onSelectSection: (CustomizationSection) -> Unit = {},
     isEditLayoutMode: Boolean,
     onToggleEditLayoutMode: (Boolean) -> Unit,
     onSetDockTabVisible: (String, Boolean) -> Unit,
@@ -200,6 +207,82 @@ fun CustomizationScreen(
             .testTag("customization_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Quick Top Section Switcher (Direct Themes vs All Settings)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val themesTabSelected = selectedSection == CustomizationSection.THEMES
+            val allTabSelected = selectedSection == CustomizationSection.ALL
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelectSection(CustomizationSection.THEMES) }
+                    .testTag("customization_tab_themes"),
+                color = if (themesTabSelected) accent.primary else cardGlassColor,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    width = if (themesTabSelected) 1.5.dp else 1.dp,
+                    color = if (themesTabSelected) accent.primary else CockpitOutline
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = "اختيار الثيم",
+                        tint = if (themesTabSelected) ObsidianBlack else accent.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "اختيار الثيم (${ReadyThemePresets.presets.size})",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (themesTabSelected) ObsidianBlack else textColors.heading
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelectSection(CustomizationSection.ALL) }
+                    .testTag("customization_tab_all"),
+                color = if (allTabSelected) accent.primary else cardGlassColor,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    width = if (allTabSelected) 1.5.dp else 1.dp,
+                    color = if (allTabSelected) accent.primary else CockpitOutline
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DashboardCustomize,
+                        contentDescription = "جميع الإعدادات",
+                        tint = if (allTabSelected) ObsidianBlack else accent.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "جميع الإعدادات",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = if (allTabSelected) ObsidianBlack else textColors.heading
+                    )
+                }
+            }
+        }
+
+        if (selectedSection == CustomizationSection.ALL) {
         // Vehicle Hero Banner with Editable Vehicle Name
         Surface(
             color = CockpitCard,
@@ -513,13 +596,16 @@ fun CustomizationScreen(
                 )
             }
         }
+        } // end ALL pre-themes settings
 
         // 1. Unified 4K Ready-Made Themes
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, CockpitOutline),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("themes_presets_card")
         ) {
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -604,6 +690,38 @@ fun CustomizationScreen(
             }
         }
 
+        if (selectedSection == CustomizationSection.THEMES) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onSelectSection(CustomizationSection.ALL) }
+                    .testTag("open_all_settings_from_themes"),
+                color = cardGlassColor,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DashboardCustomize,
+                        contentDescription = null,
+                        tint = accent.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "فتح باقي الإعدادات والأدوات",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.primary
+                    )
+                }
+            }
+        } else {
         // 1.5 Typography, Boldness & Font Color Customization
         Surface(
             color = cardGlassColor,
@@ -1542,6 +1660,7 @@ fun CustomizationScreen(
                 }
             }
         }
+        } // end ALL post-themes settings
     }
 }
 

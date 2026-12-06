@@ -209,7 +209,7 @@ data class CockpitSettings(
     val eyeComfortLevel: Float = 0.08f,
     val selectedCityId: String = "riyadh",
     val tirePressureUnit: TirePressureUnit = TirePressureUnit.PSI,
-    val speedLimitKmh: Int = 60,
+    val speedLimitKmh: Int = 80,
     val screenDimensionMode: ScreenDimensionMode = ScreenDimensionMode.AUTO,
     val autoUiScale: Boolean = true,
     val manualUiScale: Float = 1.0f,
@@ -387,7 +387,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             tirePressureUnit = TirePressureUnit.fromId(
                 prefs[Keys.TIRE_PRESSURE_UNIT] ?: TirePressureUnit.PSI.id
             ),
-            speedLimitKmh = prefs[Keys.SPEED_LIMIT_KMH] ?: 60,
+            speedLimitKmh = prefs[Keys.SPEED_LIMIT_KMH] ?: 80,
             screenDimensionMode = ScreenDimensionMode.fromId(
                 prefs[Keys.SCREEN_DIMENSION_MODE] ?: ScreenDimensionMode.AUTO.id
             ),

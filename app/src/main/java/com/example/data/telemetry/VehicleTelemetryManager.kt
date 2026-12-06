@@ -346,7 +346,7 @@ class VehicleTelemetryManager(
             }
         }
 
-        if (accuracy <= 32f) {
+        if (accuracy <= 42f) {
             val activeBearing = movementBearing ?: _state.value.compassBearingDeg
             maybeRefreshRoadSpeedInfo(
                 lat = location.latitude,
@@ -430,7 +430,10 @@ class VehicleTelemetryManager(
             Float.MAX_VALUE
         }
         val elapsed = now - lastRoadLookupMillis
-        if (prevLat != null && distMeters < 32f && elapsed < 10_000L) return
+        val minRefreshMeters = if (speedKmh >= 60) 110f else 42f
+        val minRefreshMs = if (speedKmh >= 60) 5_000L else 9_000L
+        if (prevLat != null && distMeters < minRefreshMeters && elapsed < minRefreshMs) return
+        if (roadLookupJob?.isActive == true && distMeters < 350f) return
 
         lastRoadLookupLat = lat
         lastRoadLookupLon = lon

@@ -166,6 +166,7 @@ fun HomeCockpitStage(
     onDismissAlerts: () -> Unit = {},
     onDismissTireAlert: () -> Unit = {},
     onNavigate: (CockpitDestination) -> Unit,
+    onOpenThemes: () -> Unit = { onNavigate(CockpitDestination.CUSTOMIZE) },
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -259,7 +260,7 @@ fun HomeCockpitStage(
                                             state = state,
                                             glassColor = glassColor,
                                             isCompactHero = false,
-                                            onOpenThemes = { onNavigate(CockpitDestination.CUSTOMIZE) },
+                                            onOpenThemes = onOpenThemes,
                                             onSelectWeatherCity = onSelectWeatherCity,
                                             onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
@@ -337,7 +338,7 @@ fun HomeCockpitStage(
                                             state = state,
                                             glassColor = glassColor,
                                             isCompactHero = true,
-                                            onOpenThemes = { onNavigate(CockpitDestination.CUSTOMIZE) },
+                                            onOpenThemes = onOpenThemes,
                                             onSelectWeatherCity = onSelectWeatherCity,
                                             onRefreshWeather = onRefreshWeather,
                                             onUpdateVehicleName = onUpdateVehicleName,
@@ -620,12 +621,10 @@ private fun VehicleHeroPanel(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                // Visual Right in RTL: Large borderless dynamic Weather integrated with theme in open sky
+                // Visual Right in RTL: Large borderless dynamic Weather with fixed natural base colors
                 if (state.settings.showTopWeather) {
                     HeroDynamicWeatherOverlay(
                         weather = state.weather,
-                        accentPrimary = accent.primary,
-                        accentSecondary = accent.secondary,
                         isCompactHero = isCompactHero,
                         onClick = { showWeatherCityDialog = true }
                     )
@@ -857,14 +856,12 @@ private fun VehicleHeroPanel(
 @Composable
 private fun HeroDynamicWeatherOverlay(
     weather: WeatherUiState,
-    accentPrimary: Color,
-    accentSecondary: Color,
     isCompactHero: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val iconWidth = if (isCompactHero) 58.dp else 72.dp
-    val iconHeight = if (isCompactHero) 46.dp else 56.dp
+    val iconWidth = if (isCompactHero) 68.dp else 84.dp
+    val iconHeight = if (isCompactHero) 54.dp else 66.dp
     val tempFontSize = if (isCompactHero) 22.sp else 27.sp
 
     Box(
@@ -884,8 +881,6 @@ private fun HeroDynamicWeatherOverlay(
                         weatherCode = 2,
                         isDay = true,
                         windSpeedKmh = 12,
-                        accentPrimary = accentPrimary,
-                        accentSecondary = accentSecondary,
                         modifier = Modifier.size(width = iconWidth, height = iconHeight)
                     )
                     Text(
@@ -899,6 +894,20 @@ private fun HeroDynamicWeatherOverlay(
             }
 
             is WeatherUiState.Ready -> {
+                val glowColors = when {
+                    weather.weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99) ->
+                        listOf(Color(0xFF38BDF8).copy(alpha = 0.22f), Color(0xFF60A5FA).copy(alpha = 0.08f), Color.Transparent)
+                    weather.isDay ->
+                        listOf(Color(0xFFFBBF24).copy(alpha = 0.24f), Color(0xFFF59E0B).copy(alpha = 0.08f), Color.Transparent)
+                    else ->
+                        listOf(Color(0xFF93C5FD).copy(alpha = 0.20f), Color(0xFF3B82F6).copy(alpha = 0.07f), Color.Transparent)
+                }
+                val cityTextColor = if (weather.isDay && weather.weatherCode in 0..2) {
+                    Color(0xFFFDE68A)
+                } else {
+                    Color(0xFFBAE6FD)
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -908,21 +917,13 @@ private fun HeroDynamicWeatherOverlay(
                             modifier = Modifier
                                 .size(iconWidth * 1.12f)
                                 .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            accentPrimary.copy(alpha = 0.24f),
-                                            accentSecondary.copy(alpha = 0.08f),
-                                            Color.Transparent
-                                        )
-                                    )
+                                    Brush.radialGradient(colors = glowColors)
                                 )
                         )
                         LargeDynamicWeatherCanvas(
                             weatherCode = weather.weatherCode,
                             isDay = weather.isDay,
                             windSpeedKmh = weather.windKmh,
-                            accentPrimary = accentPrimary,
-                            accentSecondary = accentSecondary,
                             modifier = Modifier.size(width = iconWidth, height = iconHeight)
                         )
                     }
@@ -954,7 +955,7 @@ private fun HeroDynamicWeatherOverlay(
                                     fontWeight = FontWeight.Bold,
                                     shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
                                 ),
-                                color = accentPrimary,
+                                color = cityTextColor,
                                 modifier = Modifier.padding(bottom = 4.dp),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -981,7 +982,7 @@ private fun HeroDynamicWeatherOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.Air,
                                     contentDescription = "سرعة الرياح",
-                                    tint = accentSecondary,
+                                    tint = Color(0xFF7DD3FC),
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
@@ -1009,8 +1010,6 @@ private fun HeroDynamicWeatherOverlay(
                         weatherCode = 2,
                         isDay = true,
                         windSpeedKmh = 10,
-                        accentPrimary = accentPrimary,
-                        accentSecondary = accentSecondary,
                         modifier = Modifier.size(width = iconWidth, height = iconHeight)
                     )
                     Column {
@@ -1020,7 +1019,7 @@ private fun HeroDynamicWeatherOverlay(
                                 fontWeight = FontWeight.Bold,
                                 shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
                             ),
-                            color = accentPrimary
+                            color = Color(0xFFBAE6FD)
                         )
                         Text(
                             text = "اضغط لتحديث الطقس",
@@ -1041,8 +1040,6 @@ private fun LargeDynamicWeatherCanvas(
     weatherCode: Int,
     isDay: Boolean,
     windSpeedKmh: Int,
-    accentPrimary: Color,
-    accentSecondary: Color,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "hero_weather_fx")
@@ -1084,24 +1081,24 @@ private fun LargeDynamicWeatherCanvas(
         val isClear = weatherCode == 0
 
         if (isClear && isDay) {
-            // Glowing rotating sun rays integrated with theme palette
+            // Fixed natural warm sun colors (independent of app theme)
             rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
                 for (i in 0 until 10) {
                     val ang = (i * 36.0) * (PI / 180.0)
                     val rIn = h * 0.25f
                     val rOut = h * 0.42f
                     drawLine(
-                        color = accentSecondary.copy(alpha = 0.85f),
+                        color = Color(0xFFF59E0B).copy(alpha = 0.90f),
                         start = Offset(cx + (cos(ang) * rIn).toFloat(), cy + (sin(ang) * rIn).toFloat()),
                         end = Offset(cx + (cos(ang) * rOut).toFloat(), cy + (sin(ang) * rOut).toFloat()),
-                        strokeWidth = 2.4.dp.toPx(),
+                        strokeWidth = 2.6.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
             }
             drawCircle(
                 brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFF3C4), accentPrimary, accentSecondary.copy(alpha = 0.85f)),
+                    colors = listOf(Color(0xFFFFF8DC), Color(0xFFFBBF24), Color(0xFFF59E0B)),
                     center = Offset(cx, cy),
                     radius = h * 0.28f
                 ),
@@ -1109,9 +1106,9 @@ private fun LargeDynamicWeatherCanvas(
                 center = Offset(cx, cy)
             )
         } else if (isClear && !isDay) {
-            // Crescent moon + twinkling stars
+            // Fixed natural crescent moon + twinkling stars
             drawCircle(
-                color = accentPrimary,
+                color = Color(0xFFFEF08A),
                 radius = h * 0.24f,
                 center = Offset(cx - w * 0.04f, cy)
             )
@@ -1120,37 +1117,50 @@ private fun LargeDynamicWeatherCanvas(
                 radius = h * 0.21f,
                 center = Offset(cx + w * 0.08f, cy - h * 0.07f)
             )
-            val starA = 0.35f + abs(cloudDrift) / 4f * 0.65f
-            drawCircle(accentSecondary.copy(alpha = starA), 2.2.dp.toPx(), Offset(w * 0.82f, h * 0.22f))
-            drawCircle(Color.White.copy(alpha = 1f - starA * 0.4f), 1.8.dp.toPx(), Offset(w * 0.20f, h * 0.28f))
-            drawCircle(accentPrimary.copy(alpha = starA), 1.6.dp.toPx(), Offset(w * 0.74f, h * 0.56f))
+            val starA = 0.40f + abs(cloudDrift) / 4f * 0.60f
+            drawCircle(Color(0xFFBAE6FD).copy(alpha = starA), 2.3.dp.toPx(), Offset(w * 0.82f, h * 0.22f))
+            drawCircle(Color.White.copy(alpha = 1f - starA * 0.35f), 1.9.dp.toPx(), Offset(w * 0.20f, h * 0.28f))
+            drawCircle(Color(0xFFFEF08A).copy(alpha = starA), 1.7.dp.toPx(), Offset(w * 0.74f, h * 0.56f))
         } else {
-            // Sun / moon glow peeking behind multi-layered animated cloud
+            // Fixed natural sun/moon peeking behind white & slate animated clouds
             if (weatherCode in listOf(1, 2)) {
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color(0xFFFFE082), accentSecondary.copy(alpha = 0.75f))
-                    ),
-                    radius = h * 0.17f,
-                    center = Offset(cx + w * 0.18f, cy - h * 0.14f)
-                )
+                if (isDay) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(Color(0xFFFFF3C4), Color(0xFFFBBF24), Color(0xFFF59E0B).copy(alpha = 0.85f))
+                        ),
+                        radius = h * 0.18f,
+                        center = Offset(cx + w * 0.18f, cy - h * 0.14f)
+                    )
+                } else {
+                    drawCircle(
+                        color = Color(0xFFFEF08A),
+                        radius = h * 0.17f,
+                        center = Offset(cx + w * 0.16f, cy - h * 0.15f)
+                    )
+                    drawCircle(
+                        color = Color(0xCC09101D),
+                        radius = h * 0.14f,
+                        center = Offset(cx + w * 0.23f, cy - h * 0.20f)
+                    )
+                }
             }
 
             val driftPx = cloudDrift.dp.toPx() * 0.55f
-            val backCloudColor = accentSecondary.copy(alpha = 0.50f)
+            val backCloudColor = if (isStorm) Color(0xFF64748B).copy(alpha = 0.75f) else Color(0xFF94A3B8).copy(alpha = 0.68f)
             drawCircle(backCloudColor, h * 0.17f, Offset(cx - w * 0.20f - driftPx * 0.6f, cy - h * 0.06f))
             drawCircle(backCloudColor, h * 0.20f, Offset(cx - driftPx * 0.6f, cy - h * 0.12f))
 
-            val mainCloudTop = if (isStorm) Color(0xFF94A3B8) else Color.White.copy(alpha = 0.94f)
-            val mainCloudBase = accentPrimary.copy(alpha = 0.88f)
+            val mainCloudTop = if (isStorm) Color(0xFF94A3B8) else Color(0xFFF8FAFC)
+            val mainCloudBase = if (isStorm) Color(0xFF475569) else Color(0xFFCBD5E1)
             drawCircle(mainCloudBase, h * 0.18f, Offset(cx - w * 0.14f + driftPx, cy + h * 0.03f))
             drawCircle(mainCloudTop, h * 0.22f, Offset(cx + w * 0.03f + driftPx, cy - h * 0.03f))
             drawCircle(mainCloudBase, h * 0.16f, Offset(cx + w * 0.21f + driftPx, cy + h * 0.04f))
         }
 
-        // Dynamic Wind Ribbons (active on breeze/cloudy/rain/storm)
+        // Dynamic Wind Ribbons in natural sky breeze white/ice blue
         if (!isClear || windSpeedKmh >= 14) {
-            val streakAlpha = if (windSpeedKmh >= 18) 0.72f else 0.42f
+            val streakAlpha = if (windSpeedKmh >= 18) 0.76f else 0.46f
             for (row in 0..1) {
                 val yBase = h * (0.64f + row * 0.14f)
                 val shift = ((windPhase + row * 0.4f) % 1f) * w * 0.34f
@@ -1167,20 +1177,20 @@ private fun LargeDynamicWeatherCanvas(
                 )
                 drawPath(
                     path = windPath,
-                    color = accentSecondary.copy(alpha = streakAlpha),
+                    color = Color(0xFFE0F2FE).copy(alpha = streakAlpha),
                     style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
         }
 
-        // Falling diagonal rain streaks
+        // Falling diagonal rain streaks in natural sky blue
         if (isRain || isStorm) {
             for (i in 0..5) {
                 val frac = (particlePhase + i * 0.18f) % 1f
                 val startX = w * (0.20f + i * 0.11f) - frac * 5.dp.toPx()
                 val startY = h * 0.56f + frac * h * 0.32f
                 drawLine(
-                    color = if (i % 2 == 0) accentPrimary else Color(0xFFBAE6FD),
+                    color = if (i % 2 == 0) Color(0xFF38BDF8) else Color(0xFFBAE6FD),
                     start = Offset(startX, startY),
                     end = Offset(startX - 4.dp.toPx(), startY + 8.dp.toPx()),
                     strokeWidth = 2.dp.toPx(),

@@ -1072,18 +1072,17 @@ fun ProfessionalWeatherPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     Surface(
         modifier = modifier
             .heightIn(min = 48.dp)
-            .widthIn(max = (128f * scale).dp)
+            .widthIn(max = (138f * scale).dp)
             .clip(RoundedCornerShape(11.dp))
             .clickable(onClick = onClick)
             .testTag("weather_pill"),
         color = surfaceColor,
         shape = RoundedCornerShape(11.dp),
-        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
+        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f))
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             Row(
@@ -1096,8 +1095,8 @@ fun ProfessionalWeatherPill(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "جاري تحديث الطقس",
-                            tint = accent.primary,
-                            modifier = Modifier.size((15f * scale).dp)
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size((18f * scale).dp)
                         )
                         Text(
                             text = "الطقس...",
@@ -1110,17 +1109,15 @@ fun ProfessionalWeatherPill(
                     is WeatherUiState.Ready -> {
                         Box(
                             modifier = Modifier
-                                .size((26f * scale).dp.coerceIn(22.dp, 34.dp))
+                                .size((31f * scale).dp.coerceIn(26.dp, 38.dp))
                                 .clip(CircleShape)
-                                .background(accent.primarySoft),
+                                .background(Color(0x2638BDF8)),
                             contentAlignment = Alignment.Center
                         ) {
                             AnimatedWeatherGlyph(
                                 weatherCode = weather.weatherCode,
                                 isDay = weather.isDay,
-                                accentPrimary = accent.primary,
-                                accentSecondary = accent.secondary,
-                                modifier = Modifier.size((20f * scale).dp.coerceIn(16.dp, 26.dp))
+                                modifier = Modifier.size((24f * scale).dp.coerceIn(20.dp, 30.dp))
                             )
                         }
                         Column {
@@ -1144,7 +1141,7 @@ fun ProfessionalWeatherPill(
                                         fontSize = (10f * scale).sp,
                                         fontWeight = FontWeight.Bold
                                     ),
-                                    color = accent.primary,
+                                    color = Color(0xFFBAE6FD),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1163,9 +1160,7 @@ fun ProfessionalWeatherPill(
                         AnimatedWeatherGlyph(
                             weatherCode = 2,
                             isDay = true,
-                            accentPrimary = accent.primary,
-                            accentSecondary = accent.secondary,
-                            modifier = Modifier.size((18f * scale).dp)
+                            modifier = Modifier.size((22f * scale).dp)
                         )
                         Text(
                             text = weather.cityNameAr,
@@ -1184,8 +1179,6 @@ fun ProfessionalWeatherPill(
 fun AnimatedWeatherGlyph(
     weatherCode: Int,
     isDay: Boolean,
-    accentPrimary: Color,
-    accentSecondary: Color,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "weather_anim")
@@ -1218,7 +1211,7 @@ fun AnimatedWeatherGlyph(
         when (weatherCode) {
             0 -> {
                 if (isDay) {
-                    // Rotating sun rays themed with active accent colors
+                    // Rotating sun rays in fixed warm sunlight colors
                     rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
                         val rayCount = 8
                         for (i in 0 until rayCount) {
@@ -1226,23 +1219,23 @@ fun AnimatedWeatherGlyph(
                             val inner = w * 0.28f
                             val outer = w * 0.46f
                             drawLine(
-                                color = accentSecondary,
+                                color = Color(0xFFF59E0B),
                                 start = Offset(cx + (cos(angle) * inner).toFloat(), cy + (sin(angle) * inner).toFloat()),
                                 end = Offset(cx + (cos(angle) * outer).toFloat(), cy + (sin(angle) * outer).toFloat()),
-                                strokeWidth = 1.6.dp.toPx(),
+                                strokeWidth = 1.8.dp.toPx(),
                                 cap = StrokeCap.Round
                             )
                         }
                     }
                     drawCircle(
-                        brush = Brush.radialGradient(listOf(accentPrimary, accentSecondary)),
-                        radius = w * 0.22f,
+                        brush = Brush.radialGradient(listOf(Color(0xFFFFF8DC), Color(0xFFFBBF24), Color(0xFFF59E0B))),
+                        radius = w * 0.23f,
                         center = Offset(cx, cy)
                     )
                 } else {
-                    // Twinkling stars + theme crescent moon
+                    // Twinkling stars + natural moonlight crescent
                     drawCircle(
-                        color = accentPrimary,
+                        color = Color(0xFFFEF08A),
                         radius = w * 0.26f,
                         center = Offset(cx - w * 0.04f, cy)
                     )
@@ -1253,52 +1246,53 @@ fun AnimatedWeatherGlyph(
                     )
                     val twinkleAlpha = 0.45f + (abs(drift) / 1.6f) * 0.55f
                     drawCircle(
-                        color = accentSecondary.copy(alpha = twinkleAlpha),
-                        radius = 1.5.dp.toPx(),
+                        color = Color(0xFFBAE6FD).copy(alpha = twinkleAlpha),
+                        radius = 1.6.dp.toPx(),
                         center = Offset(w * 0.80f, h * 0.24f)
                     )
                 }
             }
             51, 53, 55, 61, 63, 65, 80, 81, 82, 95, 96, 99 -> {
                 // Drifting cloud + falling animated raindrops / lightning
+                val isStorm = weatherCode in listOf(95, 96, 99)
                 val cloudCx = cx + drift.dp.toPx() * 0.6f
-                drawCircle(color = accentSecondary.copy(alpha = 0.9f), radius = w * 0.19f, center = Offset(cloudCx - w * 0.14f, cy - h * 0.06f))
-                drawCircle(color = accentPrimary, radius = w * 0.23f, center = Offset(cloudCx + w * 0.05f, cy - h * 0.12f))
-                drawCircle(color = accentSecondary.copy(alpha = 0.95f), radius = w * 0.17f, center = Offset(cloudCx + w * 0.22f, cy - h * 0.05f))
+                drawCircle(color = Color(0xFF94A3B8), radius = w * 0.19f, center = Offset(cloudCx - w * 0.14f, cy - h * 0.06f))
+                drawCircle(color = if (isStorm) Color(0xFFCBD5E1) else Color(0xFFF8FAFC), radius = w * 0.23f, center = Offset(cloudCx + w * 0.05f, cy - h * 0.12f))
+                drawCircle(color = Color(0xFF94A3B8), radius = w * 0.17f, center = Offset(cloudCx + w * 0.22f, cy - h * 0.05f))
 
-                if (weatherCode in listOf(95, 96, 99)) {
+                if (isStorm) {
                     val boltAlpha = if (dropPhase > 0.5f) 1f else 0.35f
                     boltPath.reset()
                     boltPath.moveTo(cx + w * 0.02f, cy + h * 0.06f)
                     boltPath.lineTo(cx - w * 0.08f, cy + h * 0.24f)
                     boltPath.lineTo(cx + w * 0.02f, cy + h * 0.24f)
                     boltPath.lineTo(cx - w * 0.06f, cy + h * 0.42f)
-                    drawPath(boltPath, color = Color(0xFFFBBF24).copy(alpha = boltAlpha), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(boltPath, color = Color(0xFFFDE047).copy(alpha = boltAlpha), style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round))
                 } else {
                     for (i in -1..1) {
                         val rx = cx + i * w * 0.18f
                         val yOffset = ((dropPhase + (i + 1) * 0.25f) % 1f) * h * 0.24f
                         drawLine(
-                            color = accentPrimary,
+                            color = Color(0xFF38BDF8),
                             start = Offset(rx, cy + h * 0.12f + yOffset * 0.4f),
                             end = Offset(rx - w * 0.04f, cy + h * 0.26f + yOffset * 0.4f),
-                            strokeWidth = 1.6.dp.toPx(),
+                            strokeWidth = 1.7.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
                 }
             }
             else -> {
-                // Soft sun/moon peeking behind drifting theme-colored cloud
+                // Sun/moon in fixed natural color peeking behind crisp white/slate cloud
                 drawCircle(
-                    color = accentSecondary.copy(alpha = 0.85f),
-                    radius = w * 0.16f,
+                    color = if (isDay) Color(0xFFFBBF24) else Color(0xFFFEF08A),
+                    radius = w * 0.17f,
                     center = Offset(cx + w * 0.16f, cy - h * 0.16f)
                 )
                 val cloudCx = cx + drift.dp.toPx() * 0.8f
-                drawCircle(color = accentPrimary.copy(alpha = 0.92f), radius = w * 0.20f, center = Offset(cloudCx - w * 0.14f, cy + h * 0.06f))
-                drawCircle(color = Color.White.copy(alpha = 0.92f), radius = w * 0.23f, center = Offset(cloudCx + w * 0.04f, cy))
-                drawCircle(color = accentPrimary.copy(alpha = 0.92f), radius = w * 0.17f, center = Offset(cloudCx + w * 0.20f, cy + h * 0.06f))
+                drawCircle(color = Color(0xFFCBD5E1), radius = w * 0.20f, center = Offset(cloudCx - w * 0.14f, cy + h * 0.06f))
+                drawCircle(color = Color(0xFFF8FAFC), radius = w * 0.23f, center = Offset(cloudCx + w * 0.04f, cy))
+                drawCircle(color = Color(0xFFCBD5E1), radius = w * 0.17f, center = Offset(cloudCx + w * 0.20f, cy + h * 0.06f))
             }
         }
     }

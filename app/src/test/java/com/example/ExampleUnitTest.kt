@@ -122,6 +122,9 @@ class ExampleUnitTest {
         assertEquals(100, parseOsmMaxSpeedKmh(null, "trunk"))
         assertEquals(40, parseOsmMaxSpeedKmh(null, "residential"))
         assertEquals(120, inferSpeedLimitFromHighwayOrName("طريق الملك فهد الدائري"))
+        assertEquals(100, inferSpeedLimitFromHighwayOrName("طريق الخرج"))
+        assertEquals(100, inferSpeedLimitFromHighwayOrName("طريق الأحمر"))
+        assertEquals(100, inferSpeedLimitFromHighwayOrName("طريق الاحمر"))
         assertEquals(80, inferSpeedLimitFromHighwayOrName("طريق العروبة"))
         assertEquals(60, inferSpeedLimitFromHighwayOrName("شارع العليا"))
         assertEquals(40, inferSpeedLimitFromHighwayOrName("ممر داخلي بالحي"))
@@ -267,11 +270,12 @@ class ExampleUnitTest {
     @Test
     fun themesSpeedometerStylesAndSafetyThresholdsAreConfigured() {
         assertTrue(SpeedometerStyle.entries.size >= 13)
-        assertTrue(ReadyThemePresets.presets.size >= 16)
-        assertTrue(CockpitBackgroundScene.entries.size >= 16)
+        assertEquals(12, ReadyThemePresets.presets.size)
+        assertEquals(12, CockpitBackgroundScene.entries.size)
         assertTrue(CockpitAccentTheme.entries.size >= 18)
 
         val defaults = CockpitSettings()
+        assertEquals(80, defaults.speedLimitKmh)
         assertEquals(105, defaults.engineTempWarningC)
         assertEquals(105, defaults.gearboxTempWarningC)
         assertEquals(25, defaults.tirePressureAlertPsi)

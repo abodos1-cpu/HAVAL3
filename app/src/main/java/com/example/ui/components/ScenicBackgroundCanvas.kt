@@ -28,20 +28,16 @@ import kotlin.math.sin
 fun CockpitBackgroundScene.drawableResOrNull(): Int? = when (this) {
     CockpitBackgroundScene.SANDS -> R.drawable.bg_theme_sands
     CockpitBackgroundScene.DESERT -> R.drawable.bg_theme_desert
-    CockpitBackgroundScene.CITY -> R.drawable.bg_theme_city
-    CockpitBackgroundScene.SNOW -> R.drawable.bg_theme_snow
-    CockpitBackgroundScene.FOREST -> R.drawable.bg_theme_forest
-    CockpitBackgroundScene.BEACH -> R.drawable.bg_theme_beach
-    CockpitBackgroundScene.AURORA_PEAKS -> R.drawable.img_bg_aurora_peaks_1796297840635
-    CockpitBackgroundScene.RAIN_ASPHALT -> R.drawable.img_bg_rain_asphalt_1796297840436
-    CockpitBackgroundScene.COSMIC_NEBULA -> R.drawable.img_bg_cosmic_nebula_1796297840671
-    CockpitBackgroundScene.AMBER_CANYON -> R.drawable.img_bg_amber_canyon_1796297840764
-    CockpitBackgroundScene.EMERALD_LAKE -> R.drawable.img_bg_emerald_lake_1796297840846
-    CockpitBackgroundScene.ROYAL_CARBON,
-    CockpitBackgroundScene.NIGHT_HIGHWAY,
-    CockpitBackgroundScene.SAPPHIRE_HORIZON,
-    CockpitBackgroundScene.VOLCANIC_EMBER,
-    CockpitBackgroundScene.SAKURA_NIGHT -> null
+    CockpitBackgroundScene.VELVET_DUNES -> R.drawable.img_theme_velvet_dunes_1796527333463
+    CockpitBackgroundScene.EMERALD_VALLEY -> R.drawable.img_theme_emerald_valley_1796527333533
+    CockpitBackgroundScene.OBSIDIAN_SKY -> R.drawable.img_theme_obsidian_sky_1796527334686
+    CockpitBackgroundScene.CEDAR_MIST -> R.drawable.img_theme_cedar_mist_1796527335254
+    CockpitBackgroundScene.SAPPHIRE_FJORD -> R.drawable.img_theme_sapphire_fjord_1796527359336
+    CockpitBackgroundScene.MOONLIT_OASIS -> R.drawable.img_theme_moonlit_oasis_1796527359735
+    CockpitBackgroundScene.CRIMSON_CANYON -> R.drawable.img_theme_crimson_canyon_1796527360294
+    CockpitBackgroundScene.ALPINE_TWILIGHT -> R.drawable.img_theme_alpine_twilight_1796527360970
+    CockpitBackgroundScene.OCEAN_HORIZON -> R.drawable.img_theme_ocean_horizon_1796527361582
+    CockpitBackgroundScene.AMBER_RIDGE -> R.drawable.img_theme_amber_ridge_1796527361753
 }
 
 @Composable
@@ -136,14 +132,7 @@ private fun ProceduralLuxurySceneCanvas(
             center = Offset(w * 0.50f, h * 0.56f)
         )
 
-        when (scene) {
-            CockpitBackgroundScene.ROYAL_CARBON -> drawRoyalCarbonScene(w, h, scene, isThumbnail)
-            CockpitBackgroundScene.NIGHT_HIGHWAY -> drawNightHighwayScene(w, h, scene, isThumbnail)
-            CockpitBackgroundScene.SAPPHIRE_HORIZON -> drawSapphireHorizonScene(w, h, scene)
-            CockpitBackgroundScene.VOLCANIC_EMBER -> drawVolcanicEmberScene(w, h, scene)
-            CockpitBackgroundScene.SAKURA_NIGHT -> drawSakuraNightScene(w, h, scene)
-            else -> drawHorizonRidges(w, h, scene)
-        }
+        drawHorizonRidges(w, h, scene)
     }
 }
 

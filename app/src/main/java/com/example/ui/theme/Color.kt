@@ -48,145 +48,105 @@ enum class CockpitBackgroundScene(
         terrainDark = Color(0xFF100A08),
         terrainMid = Color(0xFF2B1912)
     ),
-    CITY(
-        id = "city",
-        titleAr = "المدينة",
-        subtitleAr = "أفق المدينة وأضواء المساء",
-        skyTop = Color(0xFF050914),
-        skyBottom = Color(0xFF0F1B30),
-        horizonGlow = Color(0xFF22D3EE),
-        terrainDark = Color(0xFF060A12),
-        terrainMid = Color(0xFF132036)
+    VELVET_DUNES(
+        id = "velvet_dunes",
+        titleAr = "كثبان الغسق",
+        subtitleAr = "رمال ليلية هادئة ومجرة صافية مريحة للعين",
+        skyTop = Color(0xFF060814),
+        skyBottom = Color(0xFF1D1512),
+        horizonGlow = Color(0xFFE09F5A),
+        terrainDark = Color(0xFF0C0A10),
+        terrainMid = Color(0xFF241B19)
     ),
-    SNOW(
-        id = "snow",
-        titleAr = "الثلج",
-        subtitleAr = "قمم ثلجية وسماء قطبية",
-        skyTop = Color(0xFF070D18),
-        skyBottom = Color(0xFF14253B),
-        horizonGlow = Color(0xFF7DD3FC),
-        terrainDark = Color(0xFF0B1420),
-        terrainMid = Color(0xFF1D324A)
-    ),
-    FOREST(
-        id = "forest",
-        titleAr = "الغابات",
-        subtitleAr = "غابات صنوبرية وضباب هادئ",
-        skyTop = Color(0xFF050C0A),
-        skyBottom = Color(0xFF0D211B),
-        horizonGlow = Color(0xFF34D399),
-        terrainDark = Color(0xFF050D0A),
-        terrainMid = Color(0xFF112921)
-    ),
-    BEACH(
-        id = "beach",
-        titleAr = "الشاطئ",
-        subtitleAr = "ساحل مسائي وأمواج هادئة",
-        skyTop = Color(0xFF060B14),
-        skyBottom = Color(0xFF0D2230),
-        horizonGlow = Color(0xFF2DD4BF),
-        terrainDark = Color(0xFF061119),
-        terrainMid = Color(0xFF112D3C)
-    ),
-    AURORA_PEAKS(
-        id = "aurora_peaks",
-        titleAr = "الشفق القطبي",
-        subtitleAr = "قمم جبلية تحت أضواء الشفق الأخضر",
-        skyTop = Color(0xFF030B10),
-        skyBottom = Color(0xFF082422),
-        horizonGlow = Color(0xFF34E8B6),
-        terrainDark = Color(0xFF040D11),
-        terrainMid = Color(0xFF0D2C2B)
-    ),
-    RAIN_ASPHALT(
-        id = "rain_asphalt",
-        titleAr = "طريق المطر الليلي",
-        subtitleAr = "إسفلت ليلي هادئ وانعكاسات ناعمة",
-        skyTop = Color(0xFF05080F),
-        skyBottom = Color(0xFF0F1929),
-        horizonGlow = Color(0xFF60A5FA),
-        terrainDark = Color(0xFF070A10),
-        terrainMid = Color(0xFF142136)
-    ),
-    COSMIC_NEBULA(
-        id = "cosmic_nebula",
-        titleAr = "سديم المجرة",
-        subtitleAr = "سماء كونية بنفسجية فوق التلال الداكنة",
-        skyTop = Color(0xFF080614),
-        skyBottom = Color(0xFF1A1233),
-        horizonGlow = Color(0xFFC084FC),
-        terrainDark = Color(0xFF090712),
-        terrainMid = Color(0xFF1E1736)
-    ),
-    AMBER_CANYON(
-        id = "amber_canyon",
-        titleAr = "وادي الغروب العنبر",
-        subtitleAr = "أخاديد صحراوية مع توهج غسق دافئ",
-        skyTop = Color(0xFF070B14),
-        skyBottom = Color(0xFF211610),
-        horizonGlow = Color(0xFFF59E0B),
-        terrainDark = Color(0xFF120B08),
-        terrainMid = Color(0xFF2C1B12)
-    ),
-    EMERALD_LAKE(
-        id = "emerald_lake",
-        titleAr = "بحيرة القمر الزمردية",
-        subtitleAr = "بحيرة جبلية هادئة وضباب أخضر ليلي",
+    EMERALD_VALLEY(
+        id = "emerald_valley",
+        titleAr = "الوادي الزمردي",
+        subtitleAr = "بحيرة جبلية هادئة وضباب أخضر مريح ليلاً",
         skyTop = Color(0xFF040A0D),
         skyBottom = Color(0xFF0C1F1D),
         horizonGlow = Color(0xFF6EE7B7),
         terrainDark = Color(0xFF050D0D),
         terrainMid = Color(0xFF112A27)
     ),
-    ROYAL_CARBON(
-        id = "royal_carbon",
-        titleAr = "كربون الشامبانيا",
-        subtitleAr = "نسيج كربون فاخر وإضاءة دافئة ناعمة",
-        skyTop = Color(0xFF050609),
-        skyBottom = Color(0xFF16130E),
-        horizonGlow = Color(0xFFF3D58D),
-        terrainDark = Color(0xFF0A0A0D),
-        terrainMid = Color(0xFF1E1B16)
+    OBSIDIAN_SKY(
+        id = "obsidian_sky",
+        titleAr = "سماء الأوبسيديان",
+        subtitleAr = "طريق ليلي هادئ تحت مجرة صافية بدون توهج",
+        skyTop = Color(0xFF04070F),
+        skyBottom = Color(0xFF101928),
+        horizonGlow = Color(0xFF93C5FD),
+        terrainDark = Color(0xFF060910),
+        terrainMid = Color(0xFF162030)
     ),
-    NIGHT_HIGHWAY(
-        id = "night_highway",
-        titleAr = "طريق الليل السريع",
-        subtitleAr = "مسار مفتوح ليلي تحت نجوم هادئة",
-        skyTop = Color(0xFF040814),
-        skyBottom = Color(0xFF0B1C36),
-        horizonGlow = Color(0xFF38BDF8),
-        terrainDark = Color(0xFF050912),
-        terrainMid = Color(0xFF0F2544)
+    CEDAR_MIST(
+        id = "cedar_mist",
+        titleAr = "ضباب الأرز",
+        subtitleAr = "غابات صنوبر داكنة وضباب فضي هادئ للعين",
+        skyTop = Color(0xFF070D14),
+        skyBottom = Color(0xFF142229),
+        horizonGlow = Color(0xFF5EEAD4),
+        terrainDark = Color(0xFF081014),
+        terrainMid = Color(0xFF182C33)
     ),
-    SAPPHIRE_HORIZON(
-        id = "sapphire_horizon",
-        titleAr = "أفق الياقوت",
-        subtitleAr = "أمواج ليلية عميقة وتوهج أزرق مريح",
-        skyTop = Color(0xFF040A16),
-        skyBottom = Color(0xFF0B253A),
-        horizonGlow = Color(0xFF67E8F9),
-        terrainDark = Color(0xFF061321),
-        terrainMid = Color(0xFF10324B)
+    SAPPHIRE_FJORD(
+        id = "sapphire_fjord",
+        titleAr = "مضيق الياقوت",
+        subtitleAr = "مياه زرقاء عميقة وانعكاس هادئ للقيادة الليلية",
+        skyTop = Color(0xFF050C1A),
+        skyBottom = Color(0xFF0D213B),
+        horizonGlow = Color(0xFF60A5FA),
+        terrainDark = Color(0xFF06101F),
+        terrainMid = Color(0xFF122C4A)
     ),
-    VOLCANIC_EMBER(
-        id = "volcanic_ember",
-        titleAr = "جمر الغسق",
-        subtitleAr = "ظلال بازلتية مع دفء أحمر برتقالي هادئ",
-        skyTop = Color(0xFF0A060A),
-        skyBottom = Color(0xFF241013),
-        horizonGlow = Color(0xFFF87171),
-        terrainDark = Color(0xFF0E0709),
-        terrainMid = Color(0xFF2B1216)
+    MOONLIT_OASIS(
+        id = "moonlit_oasis",
+        titleAr = "واحة القمر",
+        subtitleAr = "واحة نخيل هادئة وانعكاس هلال تحت سماء صافية",
+        skyTop = Color(0xFF060A18),
+        skyBottom = Color(0xFF111C33),
+        horizonGlow = Color(0xFFBAE6FD),
+        terrainDark = Color(0xFF080E1A),
+        terrainMid = Color(0xFF17253B)
     ),
-    SAKURA_NIGHT(
-        id = "sakura_night",
-        titleAr = "أمسية الساكورا",
-        subtitleAr = "غسق وردي بنفسجي ناعم ومريح للعين",
-        skyTop = Color(0xFF0A0714),
-        skyBottom = Color(0xFF21132A),
-        horizonGlow = Color(0xFFF9A8D4),
-        terrainDark = Color(0xFF0D0814),
-        terrainMid = Color(0xFF291834)
+    CRIMSON_CANYON(
+        id = "crimson_canyon",
+        titleAr = "أخدود الشفق",
+        subtitleAr = "جبال رملية دافئة بغسق ناعم غير مجهد للعين",
+        skyTop = Color(0xFF0B0812),
+        skyBottom = Color(0xFF261519),
+        horizonGlow = Color(0xFFFB923C),
+        terrainDark = Color(0xFF120B0E),
+        terrainMid = Color(0xFF2E1A1E)
+    ),
+    ALPINE_TWILIGHT(
+        id = "alpine_twilight",
+        titleAr = "قمم الألب الهادئة",
+        subtitleAr = "قمم ثلجية وسحب فولاذية بدرجات ناعمة مريحة",
+        skyTop = Color(0xFF080D16),
+        skyBottom = Color(0xFF1A2533),
+        horizonGlow = Color(0xFFCBD5E1),
+        terrainDark = Color(0xFF0B111A),
+        terrainMid = Color(0xFF202D3D)
+    ),
+    OCEAN_HORIZON(
+        id = "ocean_horizon",
+        titleAr = "أفق المحيط",
+        subtitleAr = "أمواج مسائية داكنة وتوهج فيروزي لطيف للعين",
+        skyTop = Color(0xFF040A14),
+        skyBottom = Color(0xFF0A2433),
+        horizonGlow = Color(0xFF2DD4BF),
+        terrainDark = Color(0xFF05101B),
+        terrainMid = Color(0xFF0E2F3F)
+    ),
+    AMBER_RIDGE(
+        id = "amber_ridge",
+        titleAr = "تلال العنبر",
+        subtitleAr = "قمم جبلية داكنة مع ضباب ذهبي عنبري دافئ",
+        skyTop = Color(0xFF08090F),
+        skyBottom = Color(0xFF211A12),
+        horizonGlow = Color(0xFFFBBF24),
+        terrainDark = Color(0xFF0D0C10),
+        terrainMid = Color(0xFF2A2117)
     );
 
     companion object {
@@ -391,11 +351,11 @@ object ReadyThemePresets {
             scene = CockpitBackgroundScene.SANDS,
             accent = CockpitAccentTheme.LUXURY_GOLD,
             tabColors = listOf(
-                Color(0xFFE5B84B), // التطبيقات
-                Color(0xFFF59E0B), // الخرائط
-                Color(0xFFFB923C), // الموسيقى
-                Color(0xFFE5B84B), // السيارة
-                Color(0xFFCBD5E1)  // الإعدادات
+                Color(0xFFE5B84B),
+                Color(0xFFF59E0B),
+                Color(0xFFFB923C),
+                Color(0xFFE5B84B),
+                Color(0xFFCBD5E1)
             )
         ),
         ReadyThemePreset(
@@ -413,136 +373,10 @@ object ReadyThemePresets {
             )
         ),
         ReadyThemePreset(
-            id = "cyber_city",
-            titleAr = "أضواء المدينة 4K",
-            subtitleAr = "أفق مدينة ليلي واقعي مع سيان ثلجي وأزرق",
-            scene = CockpitBackgroundScene.CITY,
-            accent = CockpitAccentTheme.CYAN_CARBON,
-            tabColors = listOf(
-                Color(0xFF22D3EE),
-                Color(0xFF38BDF8),
-                Color(0xFFA78BFA),
-                Color(0xFF22D3EE),
-                Color(0xFFCBD5E1)
-            )
-        ),
-        ReadyThemePreset(
-            id = "arctic_snow",
-            titleAr = "شتاء الثلج 4K",
-            subtitleAr = "قمم ثلجية وأضواء قطبية مع أزرق جليدي",
-            scene = CockpitBackgroundScene.SNOW,
-            accent = CockpitAccentTheme.ARCTIC_FROST,
-            tabColors = listOf(
-                Color(0xFF7DD3FC),
-                Color(0xFF60A5FA),
-                Color(0xFFCBD5E1),
-                Color(0xFF7DD3FC),
-                Color(0xFFA78BFA)
-            )
-        ),
-        ReadyThemePreset(
-            id = "emerald_forest",
-            titleAr = "هدوء الغابات 4K",
-            subtitleAr = "غابات صنوبرية وضباب واقعي مع أخضر مريح",
-            scene = CockpitBackgroundScene.FOREST,
-            accent = CockpitAccentTheme.EMERALD_COMFORT,
-            tabColors = listOf(
-                Color(0xFF34D399),
-                Color(0xFF2DD4BF),
-                Color(0xFF6EE7B7),
-                Color(0xFF34D399),
-                Color(0xFF94A3B8)
-            )
-        ),
-        ReadyThemePreset(
-            id = "midnight_beach",
-            titleAr = "شاطئ المساء 4K",
-            subtitleAr = "ساحل قمري واقعي مع ألوان فيروزية ومائية",
-            scene = CockpitBackgroundScene.BEACH,
-            accent = CockpitAccentTheme.OCEAN_TEAL,
-            tabColors = listOf(
-                Color(0xFF2DD4BF),
-                Color(0xFF22D3EE),
-                Color(0xFF60A5FA),
-                Color(0xFF2DD4BF),
-                Color(0xFFE5B84B)
-            )
-        ),
-        ReadyThemePreset(
-            id = "aurora_peaks_pro",
-            titleAr = "الشفق القطبي 4K",
-            subtitleAr = "أضواء شفق أخضر زمردي فوق قمم جبلية هادئة",
-            scene = CockpitBackgroundScene.AURORA_PEAKS,
-            accent = CockpitAccentTheme.AURORA_MINT,
-            tabColors = listOf(
-                Color(0xFF34E8B6),
-                Color(0xFF22D3EE),
-                Color(0xFF6EE7B7),
-                Color(0xFF34E8B6),
-                Color(0xFFCBD5E1)
-            )
-        ),
-        ReadyThemePreset(
-            id = "rain_asphalt_pro",
-            titleAr = "طريق المطر الليلي 4K",
-            subtitleAr = "طريق ليلي ناعم مريح للعين بألوان ياقوتية",
-            scene = CockpitBackgroundScene.RAIN_ASPHALT,
-            accent = CockpitAccentTheme.SAPPHIRE_MIST,
-            tabColors = listOf(
-                Color(0xFF60A5FA),
-                Color(0xFF38BDF8),
-                Color(0xFF93C5FD),
-                Color(0xFF60A5FA),
-                Color(0xFFCBD5E1)
-            )
-        ),
-        ReadyThemePreset(
-            id = "cosmic_nebula_pro",
-            titleAr = "سديم المجرة 4K",
-            subtitleAr = "أفق مجري داكن مريح للقيادة الليلية",
-            scene = CockpitBackgroundScene.COSMIC_NEBULA,
-            accent = CockpitAccentTheme.AMETHYST_DUSK,
-            tabColors = listOf(
-                Color(0xFFC084FC),
-                Color(0xFF818CF8),
-                Color(0xFFF9A8D4),
-                Color(0xFFC084FC),
-                Color(0xFFCBD5E1)
-            )
-        ),
-        ReadyThemePreset(
-            id = "amber_canyon_pro",
-            titleAr = "وادي الغروب العنبر 4K",
-            subtitleAr = "أخاديد الغسق الدافئة بتفاصيل واضحة",
-            scene = CockpitBackgroundScene.AMBER_CANYON,
-            accent = CockpitAccentTheme.SUNSET_BRONZE,
-            tabColors = listOf(
-                Color(0xFFFBBF24),
-                Color(0xFFFB923C),
-                Color(0xFFE5B84B),
-                Color(0xFFFBBF24),
-                Color(0xFF94A3B8)
-            )
-        ),
-        ReadyThemePreset(
-            id = "emerald_lake_pro",
-            titleAr = "بحيرة القمر الزمردية 4K",
-            subtitleAr = "انعكاس قمر وضباب غابات مريح للعين",
-            scene = CockpitBackgroundScene.EMERALD_LAKE,
-            accent = CockpitAccentTheme.SAGE_FOREST,
-            tabColors = listOf(
-                Color(0xFF6EE7B7),
-                Color(0xFF2DD4BF),
-                Color(0xFF34D399),
-                Color(0xFF6EE7B7),
-                Color(0xFFCBD5E1)
-            )
-        ),
-        ReadyThemePreset(
-            id = "royal_carbon_luxury",
-            titleAr = "كربون الشامبانيا الفاخر",
-            subtitleAr = "نسيج كربون داكن مع بريق شامبانيا دافئ",
-            scene = CockpitBackgroundScene.ROYAL_CARBON,
+            id = "velvet_dunes_pro",
+            titleAr = "كثبان الغسق 4K",
+            subtitleAr = "رمال مخملية داكنة تحت سماء ليلية مريحة للعين",
+            scene = CockpitBackgroundScene.VELVET_DUNES,
             accent = CockpitAccentTheme.CHAMPAGNE_SILK,
             tabColors = listOf(
                 Color(0xFFF3D58D),
@@ -553,38 +387,80 @@ object ReadyThemePresets {
             )
         ),
         ReadyThemePreset(
-            id = "night_highway_cruise",
-            titleAr = "طريق الليل السريع",
-            subtitleAr = "إضاءة طرق سريعة حديثة وتباين مريح",
-            scene = CockpitBackgroundScene.NIGHT_HIGHWAY,
+            id = "emerald_valley_pro",
+            titleAr = "الوادي الزمردي 4K",
+            subtitleAr = "بحيرة هادئة وضباب أخضر ناعم غير مجهد للعين",
+            scene = CockpitBackgroundScene.EMERALD_VALLEY,
+            accent = CockpitAccentTheme.SAGE_FOREST,
+            tabColors = listOf(
+                Color(0xFF6EE7B7),
+                Color(0xFF2DD4BF),
+                Color(0xFF34D399),
+                Color(0xFF6EE7B7),
+                Color(0xFFCBD5E1)
+            )
+        ),
+        ReadyThemePreset(
+            id = "obsidian_sky_pro",
+            titleAr = "سماء الأوبسيديان 4K",
+            subtitleAr = "مسار ليلي هادئ وتباين داكن فائق الوضوح",
+            scene = CockpitBackgroundScene.OBSIDIAN_SKY,
+            accent = CockpitAccentTheme.SAPPHIRE_MIST,
+            tabColors = listOf(
+                Color(0xFF60A5FA),
+                Color(0xFF38BDF8),
+                Color(0xFF93C5FD),
+                Color(0xFF60A5FA),
+                Color(0xFFCBD5E1)
+            )
+        ),
+        ReadyThemePreset(
+            id = "cedar_mist_pro",
+            titleAr = "ضباب الأرز الهادئ 4K",
+            subtitleAr = "تدرجات غابات صنوبر ضبابية مريحة طوال القيادة",
+            scene = CockpitBackgroundScene.CEDAR_MIST,
+            accent = CockpitAccentTheme.EMERALD_COMFORT,
+            tabColors = listOf(
+                Color(0xFF34D399),
+                Color(0xFF2DD4BF),
+                Color(0xFF6EE7B7),
+                Color(0xFF34D399),
+                Color(0xFF94A3B8)
+            )
+        ),
+        ReadyThemePreset(
+            id = "sapphire_fjord_pro",
+            titleAr = "مضيق الياقوت 4K",
+            subtitleAr = "مياه زرقاء ساكنة بإضاءة سماوية مريحة ليلاً",
+            scene = CockpitBackgroundScene.SAPPHIRE_FJORD,
             accent = CockpitAccentTheme.ELECTRIC_COBALT,
             tabColors = listOf(
                 Color(0xFF38BDF8),
-                Color(0xFFA78BFA),
                 Color(0xFF60A5FA),
+                Color(0xFFA78BFA),
                 Color(0xFF38BDF8),
                 Color(0xFFE2E8F0)
             )
         ),
         ReadyThemePreset(
-            id = "sapphire_horizon_calm",
-            titleAr = "أفق الياقوت الهادئ",
-            subtitleAr = "تدرجات زرقاء عميقة وموجات ناعمة",
-            scene = CockpitBackgroundScene.SAPPHIRE_HORIZON,
-            accent = CockpitAccentTheme.PEARL_AQUA,
+            id = "moonlit_oasis_pro",
+            titleAr = "واحة القمر 4K",
+            subtitleAr = "واحة صحراوية صافية وانعكاس قمري ناعم",
+            scene = CockpitBackgroundScene.MOONLIT_OASIS,
+            accent = CockpitAccentTheme.ARCTIC_FROST,
             tabColors = listOf(
-                Color(0xFF67E8F9),
+                Color(0xFF7DD3FC),
                 Color(0xFF93C5FD),
-                Color(0xFF2DD4BF),
-                Color(0xFF67E8F9),
-                Color(0xFFCBD5E1)
+                Color(0xFFCBD5E1),
+                Color(0xFF7DD3FC),
+                Color(0xFFA78BFA)
             )
         ),
         ReadyThemePreset(
-            id = "volcanic_ember_warm",
-            titleAr = "جمر الغسق الدافئ",
-            subtitleAr = "تباين ليلي مريح بألوان ياقوتية وبرتقالية",
-            scene = CockpitBackgroundScene.VOLCANIC_EMBER,
+            id = "crimson_canyon_pro",
+            titleAr = "أخدود الشفق 4K",
+            subtitleAr = "جبال الغسق بألوان دافئة متوازنة ومريحة للعين",
+            scene = CockpitBackgroundScene.CRIMSON_CANYON,
             accent = CockpitAccentTheme.WARM_RUBY,
             tabColors = listOf(
                 Color(0xFFF87171),
@@ -595,17 +471,45 @@ object ReadyThemePresets {
             )
         ),
         ReadyThemePreset(
-            id = "sakura_night_zen",
-            titleAr = "أمسية الساكورا الهادئة",
-            subtitleAr = "ألوان مسائية ناعمة ومريحة أثناء القيادة",
-            scene = CockpitBackgroundScene.SAKURA_NIGHT,
-            accent = CockpitAccentTheme.SAKURA_ROSE,
+            id = "alpine_twilight_pro",
+            titleAr = "قمم الألب الهادئة 4K",
+            subtitleAr = "درجات فولاذية فضية عالية الدقة وبدون توهج",
+            scene = CockpitBackgroundScene.ALPINE_TWILIGHT,
+            accent = CockpitAccentTheme.TITANIUM_SILVER,
             tabColors = listOf(
-                Color(0xFFF9A8D4),
-                Color(0xFFC4B5FD),
-                Color(0xFF818CF8),
-                Color(0xFFF9A8D4),
+                Color(0xFFCBD5E1),
+                Color(0xFF94A3B8),
+                Color(0xFF7DD3FC),
+                Color(0xFFCBD5E1),
                 Color(0xFFE2E8F0)
+            )
+        ),
+        ReadyThemePreset(
+            id = "ocean_horizon_pro",
+            titleAr = "أفق المحيط 4K",
+            subtitleAr = "أمواج ليلية هادئة مع لون فيروزي مريح للنظر",
+            scene = CockpitBackgroundScene.OCEAN_HORIZON,
+            accent = CockpitAccentTheme.OCEAN_TEAL,
+            tabColors = listOf(
+                Color(0xFF2DD4BF),
+                Color(0xFF67E8F9),
+                Color(0xFF60A5FA),
+                Color(0xFF2DD4BF),
+                Color(0xFFCBD5E1)
+            )
+        ),
+        ReadyThemePreset(
+            id = "amber_ridge_pro",
+            titleAr = "تلال العنبر 4K",
+            subtitleAr = "سلاسل جبلية داكنة مع ضباب عنبري دافئ ليلاً",
+            scene = CockpitBackgroundScene.AMBER_RIDGE,
+            accent = CockpitAccentTheme.SUNSET_BRONZE,
+            tabColors = listOf(
+                Color(0xFFFBBF24),
+                Color(0xFFFB923C),
+                Color(0xFFE5B84B),
+                Color(0xFFFBBF24),
+                Color(0xFF94A3B8)
             )
         )
     )

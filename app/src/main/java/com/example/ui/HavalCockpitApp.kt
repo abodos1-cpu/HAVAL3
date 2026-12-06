@@ -59,6 +59,7 @@ import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
 import com.example.ui.components.TopStatusBar
 import com.example.ui.screens.CustomizationScreen
+import com.example.ui.screens.CustomizationSection
 import com.example.ui.screens.DeviceAppsScreen
 import com.example.ui.screens.MaintenanceDashboardScreen
 import com.example.ui.screens.VehicleTelemetryScreen
@@ -72,6 +73,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
+    var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.ALL) }
     var showScreenDimensionsDialog by remember { mutableStateOf(false) }
     var showMiniMapOverlay by remember { mutableStateOf(false) }
     var isEditLayoutMode by remember { mutableStateOf(false) }
@@ -201,7 +203,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         when {
             showMiniMapOverlay -> showMiniMapOverlay = false
             isEditLayoutMode -> isEditLayoutMode = false
-            else -> currentDestination = CockpitDestination.COCKPIT
+            else -> {
+                customizationSection = CustomizationSection.ALL
+                currentDestination = CockpitDestination.COCKPIT
+            }
         }
     }
 
@@ -311,6 +316,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 topBarIconsScale = state.settings.topBarIconsScale,
                                 onBackToHome = {
                                     isEditLayoutMode = false
+                                    customizationSection = CustomizationSection.ALL
                                     currentDestination = CockpitDestination.COCKPIT
                                 },
                                 onOpenScreenDimensions = { showScreenDimensionsDialog = true },
@@ -370,7 +376,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onDismissTireAlert = viewModel::dismissTirePressureAlert,
                                             onNavigate = {
                                                 isEditLayoutMode = false
+                                                customizationSection = CustomizationSection.ALL
                                                 currentDestination = it
+                                            },
+                                            onOpenThemes = {
+                                                isEditLayoutMode = false
+                                                customizationSection = CustomizationSection.THEMES
+                                                currentDestination = CockpitDestination.CUSTOMIZE
                                             },
                                             modifier = Modifier.fillMaxSize()
                                         )
@@ -467,14 +479,20 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                         }
 
                                         CockpitDestination.CUSTOMIZE -> {
+                                            val customizeScrollState = rememberScrollState()
+                                            LaunchedEffect(customizationSection) {
+                                                customizeScrollState.scrollTo(0)
+                                            }
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
+                                                    .verticalScroll(customizeScrollState)
                                             ) {
                                                 CustomizationScreen(
                                                     settings = state.settings,
                                                     screenMetrics = metricsInfo,
+                                                    selectedSection = customizationSection,
+                                                    onSelectSection = { customizationSection = it },
                                                     isEditLayoutMode = isEditLayoutMode,
                                                     onToggleEditLayoutMode = {
                                                         isEditLayoutMode = it
@@ -487,6 +505,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                     onResetLayoutToDefault = viewModel::resetLayoutToDefault,
                                                     onNavigate = {
                                                         isEditLayoutMode = false
+                                                        customizationSection = CustomizationSection.ALL
                                                         currentDestination = it
                                                     },
                                                     onTripScaleChange = viewModel::setTripCustomScale,
@@ -549,6 +568,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onSelect = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false
+                                    customizationSection = CustomizationSection.ALL
                                     currentDestination = it
                                 },
                                 onOpenLayoutEditor = { showLayoutEditorDialog = true }
@@ -626,6 +646,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onNavigate = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false
+                                    customizationSection = CustomizationSection.ALL
                                     currentDestination = it
                                 },
                                 onResetLayout = viewModel::resetLayoutToDefault,
