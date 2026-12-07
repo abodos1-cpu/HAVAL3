@@ -16,6 +16,8 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.MaintenanceRepository
 import com.example.data.local.ServiceHistoryEntity
+import com.example.data.prayer.PrayerTimesCalculator
+import com.example.data.prayer.PrayerTimesUiState
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitPreferencesRepository
 import com.example.data.preferences.CockpitSettings
@@ -39,6 +41,8 @@ import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
+import java.util.TimeZone
+import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePreset
@@ -51,6 +55,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -115,7 +120,8 @@ data class ClockDateState(
     val periodAr: String = "ص",
     val weekdayAr: String = "",
     val numericDateText: String = "",
-    val dateTextAr: String = ""
+    val dateTextAr: String = "",
+    val minuteBucket: Long = 0L
 )
 
 data class MaintenanceReminderBanner(
@@ -131,6 +137,7 @@ data class CockpitUiState(
     val connectivity: SystemConnectivityState = SystemConnectivityState(),
     val music: MusicPlayerState = MusicPlayerState(),
     val weather: WeatherUiState = WeatherUiState.Loading,
+    val prayerTimes: PrayerTimesUiState = PrayerTimesUiState(),
     val clockDate: ClockDateState = ClockDateState(),
     val maintenanceCards: List<MaintenanceCardModel> = emptyList(),
     val serviceHistory: List<ServiceHistoryEntity> = emptyList(),
@@ -205,6 +212,43 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var lastGearboxAlarmMillis: Long = 0L
     private var dismissedTireAlertKey: String? = null
     private val notifiedMaintenanceKeys = mutableSetOf<String>()
+    private val prayerCacheLock = Any()
+    private var lastPrayerCacheKey: String = ""
+    private var lastPrayerCachedState: PrayerTimesUiState = PrayerTimesUiState()
+
+    private fun computePrayerState(
+        minuteBucket: Long,
+        cityId: String,
+        gpsLat: Double?,
+        gpsLon: Double?
+    ): PrayerTimesUiState {
+        val presetCity = WeatherPresets.findById(cityId)
+        val useGpsCoord = (cityId == "gps" && gpsLat != null && gpsLon != null)
+        val effectiveLat = if (useGpsCoord) gpsLat!! else presetCity.lat
+        val effectiveLon = if (useGpsCoord) gpsLon!! else presetCity.lon
+        val locationLabel = if (useGpsCoord) "موقعي الحالي" else presetCity.nameAr
+        val targetTz = if (useGpsCoord) TimeZone.getDefault() else PrayerTimesCalculator.timeZoneForPresetCity(cityId)
+        val safeMillis = if (minuteBucket > 0L) minuteBucket * 60_000L else System.currentTimeMillis()
+        val cacheKey = "$minuteBucket|$cityId|${(effectiveLat * 100.0).roundToInt()}|${(effectiveLon * 100.0).roundToInt()}|${targetTz.id}"
+        synchronized(prayerCacheLock) {
+            if (cacheKey == lastPrayerCacheKey) {
+                return lastPrayerCachedState
+            }
+        }
+        val computed = PrayerTimesCalculator.computePrayerTimesUiState(
+            nowMillis = safeMillis,
+            latDeg = effectiveLat,
+            lonDeg = effectiveLon,
+            timeZone = targetTz,
+            locationNameAr = locationLabel,
+            isFromGps = useGpsCoord
+        )
+        synchronized(prayerCacheLock) {
+            lastPrayerCacheKey = cacheKey
+            lastPrayerCachedState = computed
+        }
+        return computed
+    }
 
     private data class AlertUiBundle(
         val overspeedActive: Boolean,
@@ -310,12 +354,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             )
         }
 
+        val prayerTimes = computePrayerState(
+            minuteBucket = clockDate.minuteBucket,
+            cityId = settings.selectedCityId,
+            gpsLat = telemetry.latitude,
+            gpsLon = telemetry.longitude
+        )
+
         CockpitUiState(
             settings = settings,
             telemetry = telemetry,
             connectivity = connectivity,
             music = music,
             weather = weather,
+            prayerTimes = prayerTimes,
             clockDate = clockDate,
             maintenanceCards = cards,
             serviceHistory = history,
@@ -334,11 +386,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             obdSnapshot = alertBundle.obdSnapshot,
             obdDevices = alertBundle.obdDevices
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = CockpitUiState()
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = CockpitUiState()
+        )
 
     init {
         startClockTicker()
@@ -387,7 +441,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun observeBackgroundTripTracker() {
-        viewModelScope.launch(Dispatchers.Main) {
+        viewModelScope.launch(Dispatchers.Default) {
             combine(locationPermissionFlow, prefsRepo.settingsFlow) { perm, settings ->
                 perm to settings.tripBackgroundTrackingEnabled
             }.distinctUntilChanged().collect { (hasPerm, enabled) ->
@@ -399,8 +453,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private fun syncBackgroundTripService(hasLocationPerm: Boolean, enabled: Boolean) {
         val ctx = getApplication<Application>()
         if (hasLocationPerm && enabled) {
-            TripTrackerService.start(ctx)
-        } else {
+            if (!TripTrackerService.isRunning.value) {
+                TripTrackerService.start(ctx)
+            }
+        } else if (TripTrackerService.isRunning.value) {
             TripTrackerService.stop(ctx)
         }
     }
@@ -698,7 +754,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun startClockTicker() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.Default) {
             var secondTicks = 0
             while (isActive) {
                 val next = buildClockDateState()
@@ -741,7 +797,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             periodAr = if (isAm) "ص" else "م",
             weekdayAr = weekday,
             numericDateText = dateNum,
-            dateTextAr = if (weekday.isNotEmpty()) "$weekday • $dateNum" else dateNum
+            dateTextAr = if (weekday.isNotEmpty()) "$weekday • $dateNum" else dateNum,
+            minuteBucket = now.time / 60_000L
         )
     }
 
@@ -838,6 +895,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun swapDockTabs(routeA: String, routeB: String) {
         viewModelScope.launch { prefsRepo.swapDockTabs(routeA, routeB) }
+    }
+
+    fun moveHomeMiddleWidget(widgetKey: String, delta: Int) {
+        viewModelScope.launch { prefsRepo.moveHomeMiddleWidget(widgetKey, delta) }
+    }
+
+    fun swapHomeMiddleWidgets(keyA: String, keyB: String) {
+        viewModelScope.launch { prefsRepo.swapHomeMiddleWidgets(keyA, keyB) }
+    }
+
+    fun setHomeMiddleWidgetScale(widgetKey: String, scale: Float) {
+        viewModelScope.launch { prefsRepo.setHomeMiddleWidgetScale(widgetKey, scale) }
+    }
+
+    fun setMiddleWidgetPosition(widgetKey: String, xFrac: Float, yFrac: Float) {
+        viewModelScope.launch { prefsRepo.setMiddleWidgetPosition(widgetKey, xFrac, yFrac) }
+    }
+
+    fun bringMiddleWidgetToFront(widgetKey: String) {
+        viewModelScope.launch { prefsRepo.bringMiddleWidgetToFront(widgetKey) }
     }
 
     fun moveHomeBottomTile(tileKey: String, delta: Int) {

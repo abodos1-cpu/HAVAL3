@@ -31,18 +31,18 @@ class MainActivity : ComponentActivity() {
             HavalCockpitApp(viewModel = cockpitViewModel)
         }
 
-        window.decorView.post {
+        window.decorView.postDelayed({
             if (!isFinishing && !isDestroyed) {
                 hideSystemBars()
             }
-        }
+        }, 280L)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !isDestroyed) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastSystemBarHideMillis < 1200L) return
+            if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 1200L) return
             window.decorView.post {
                 if (!isFinishing && !isDestroyed) {
                     val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)

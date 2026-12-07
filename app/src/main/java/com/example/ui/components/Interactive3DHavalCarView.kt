@@ -74,7 +74,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -92,6 +91,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -142,50 +142,76 @@ private object CarTurntableBitmapCache {
     private val readyCount = mutableIntStateOf(0)
     private val mutex = Mutex()
 
-    suspend fun ensurePrewarmed(context: Context) {
+    private fun decodeResampledPainter(appCtx: Context, @DrawableRes resId: Int): BitmapPainter? {
+        return runCatching {
+            val boundsOpts = BitmapFactory.Options().apply {
+                inJustDecodeBounds = true
+            }
+            BitmapFactory.decodeResource(appCtx.resources, resId, boundsOpts)
+            var sampleSize = 1
+            val rawWidth = boundsOpts.outWidth
+            if (rawWidth > 0) {
+                while ((rawWidth / (sampleSize * 2)) >= 820) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inScaled = false
+                inSampleSize = sampleSize
+            }
+            BitmapFactory.decodeResource(appCtx.resources, resId, decodeOpts)?.let { bmp ->
+                val targetW = 820
+                val scaled = if (bmp.width > targetW) {
+                    val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
+                        .roundToInt()
+                        .coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(bmp, targetW, targetH, true).also {
+                        if (it !== bmp) bmp.recycle()
+                    }
+                } else {
+                    bmp
+                }
+                runCatching { scaled.prepareToDraw() }
+                BitmapPainter(
+                    image = scaled.asImageBitmap(),
+                    filterQuality = FilterQuality.Medium
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun ensurePrewarmed(context: Context, @DrawableRes priorityResId: Int) {
         if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
         val appCtx = context.applicationContext
         mutex.withLock {
             if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
-            withContext(Dispatchers.IO) {
-                val opts = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inScaled = false
-                }
-                CAR_UNIQUE_DRAWABLES.forEach { resId ->
-                    if (!painters.containsKey(resId)) {
-                        runCatching {
-                            BitmapFactory.decodeResource(appCtx.resources, resId, opts)?.let { bmp ->
-                                val scaled = if (bmp.width > 880) {
-                                    val targetW = 880
-                                    val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
-                                        .roundToInt()
-                                        .coerceAtLeast(1)
-                                    Bitmap.createScaledBitmap(bmp, targetW, targetH, true).also {
-                                        if (it !== bmp) bmp.recycle()
-                                    }
-                                } else {
-                                    bmp
-                                }
-                                runCatching { scaled.prepareToDraw() }
-                                painters[resId] = BitmapPainter(
-                                    image = scaled.asImageBitmap(),
-                                    filterQuality = FilterQuality.Medium
-                                )
-                            }
-                        }
+            val orderedIds = buildList {
+                if (priorityResId in CAR_UNIQUE_DRAWABLES) add(priorityResId)
+                CAR_UNIQUE_DRAWABLES.forEach { if (it != priorityResId) add(it) }
+            }
+            for ((index, resId) in orderedIds.withIndex()) {
+                if (!painters.containsKey(resId)) {
+                    val decoded = withContext(Dispatchers.IO) {
+                        decodeResampledPainter(appCtx, resId)
+                    }
+                    if (decoded != null) {
+                        painters[resId] = decoded
+                        readyCount.intValue = painters.size
+                    }
+                    if (index == 0) {
+                        // Let the first visible frame render immediately before decoding remaining angles
+                        yield()
                     }
                 }
             }
-            readyCount.intValue = painters.size
         }
     }
 
     @Composable
-    fun painterFor(@DrawableRes resId: Int): Painter {
+    fun painterFor(@DrawableRes resId: Int): Painter? {
         val count = readyCount.intValue
-        val cached = remember(resId, count) { painters[resId] }
-        return cached ?: painterResource(id = resId)
+        return remember(resId, count) { painters[resId] }
     }
 }
 
@@ -260,8 +286,11 @@ fun Interactive3DHavalCarView(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        CarTurntableBitmapCache.ensurePrewarmed(context)
+    val initialPriorityResId = remember(yawDeg) {
+        resolveNearestCarKeyframe(yawDeg).drawableRes
+    }
+    LaunchedEffect(initialPriorityResId) {
+        CarTurntableBitmapCache.ensurePrewarmed(context, initialPriorityResId)
     }
 
     val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
@@ -472,29 +501,31 @@ fun Interactive3DHavalCarView(
         }
 
         // Single crisp opaque Haval H9 frame with continuous 3D RenderNode perspective rotation
-        Image(
-            painter = activePainter,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Fit,
-            alignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-                .graphicsLayer {
-                    val norm = normalizeCarYawDeg(yawState.floatValue)
-                    val delta = shortestYawDelta(activeSpec.yawDeg, norm).coerceIn(-22.5f, 22.5f)
-                    val sectorFrac = (delta / 22.5f).coerceIn(-1f, 1f)
-                    val foreshorten = 1f - 0.045f * abs(sectorFrac)
-                    val sign = if (activeSpec.flipX) -1f else 1f
-                    cameraDistance = 14f * density
-                    alpha = 1f
-                    scaleX = sign * activeSpec.baseScale * foreshorten
-                    scaleY = activeSpec.baseScale * (1f - 0.02f * abs(sectorFrac))
-                    translationX = sectorFrac * size.width * 0.024f
-                    rotationY = (-sectorFrac * 13.5f).coerceIn(-13.5f, 13.5f)
-                    rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
-                }
-        )
+        if (activePainter != null) {
+            Image(
+                painter = activePainter,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.BottomCenter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .graphicsLayer {
+                        val norm = normalizeCarYawDeg(yawState.floatValue)
+                        val delta = shortestYawDelta(activeSpec.yawDeg, norm).coerceIn(-22.5f, 22.5f)
+                        val sectorFrac = (delta / 22.5f).coerceIn(-1f, 1f)
+                        val foreshorten = 1f - 0.045f * abs(sectorFrac)
+                        val sign = if (activeSpec.flipX) -1f else 1f
+                        cameraDistance = 14f * density
+                        alpha = 1f
+                        scaleX = sign * activeSpec.baseScale * foreshorten
+                        scaleY = activeSpec.baseScale * (1f - 0.02f * abs(sectorFrac))
+                        translationX = sectorFrac * size.width * 0.024f
+                        rotationY = (-sectorFrac * 13.5f).coerceIn(-13.5f, 13.5f)
+                        rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
+                    }
+            )
+        }
     }
 }
 

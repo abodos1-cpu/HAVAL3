@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -71,7 +72,9 @@ import androidx.compose.ui.unit.dp
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.DEFAULT_DOCK_TABS_ORDER
 import com.example.data.preferences.DEFAULT_HOME_BOTTOM_TILES_ORDER
+import com.example.data.preferences.DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
 import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
+import com.example.data.preferences.normalizeOrderedKeys
 import com.example.ui.CockpitDestination
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
@@ -113,6 +116,7 @@ fun CockpitLayoutEditorDialog(
     onSetDockTabVisible: (String, Boolean) -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetHomeWidgetVisible: (String, Boolean) -> Unit,
+    onMoveHomeMiddleWidget: (String, Int) -> Unit = { _, _ -> },
     onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSetTopIconVisible: (String, Boolean) -> Unit,
     onMoveTopIcon: (String, Int) -> Unit = { _, _ -> },
@@ -155,6 +159,7 @@ fun CockpitLayoutEditorDialog(
                         onSetDockTabVisible = onSetDockTabVisible,
                         onMoveDockTab = onMoveDockTab,
                         onSetHomeWidgetVisible = onSetHomeWidgetVisible,
+                        onMoveHomeMiddleWidget = onMoveHomeMiddleWidget,
                         onMoveHomeBottomTile = onMoveHomeBottomTile,
                         onSetTopIconVisible = onSetTopIconVisible,
                         onMoveTopIcon = onMoveTopIcon,
@@ -196,6 +201,7 @@ fun CockpitLayoutEditorContent(
     onSetDockTabVisible: (String, Boolean) -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetHomeWidgetVisible: (String, Boolean) -> Unit,
+    onMoveHomeMiddleWidget: (String, Int) -> Unit = { _, _ -> },
     onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSetTopIconVisible: (String, Boolean) -> Unit,
     onMoveTopIcon: (String, Int) -> Unit = { _, _ -> },
@@ -474,22 +480,31 @@ fun CockpitLayoutEditorContent(
             }
 
             LayoutEditorSection.HOME_WIDGETS -> {
-                Text("ترتيب وإظهار أو إخفاء أيقونات الشاشة الرئيسية:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                val primaryItems = listOf(
-                    Triple("vehicle_hero", "بطاقة السيارة واسمها" to Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero),
-                    Triple("speedometer", "عداد السرعة وحد الطريق" to Icons.Rounded.Speed, settings.showHomeSpeedometer)
+                Text("تبويبات المنطقة الوسطى (اسحبها بحرية كاملة في الشاشة مع السماح بالتداخل والتكبير المباشر):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                val middleMeta = mapOf(
+                    "speedometer" to Triple("عداد السرعة وحد الطريق", Icons.Rounded.Speed, settings.showHomeSpeedometer),
+                    "prayer_qibla" to Triple("الصلاة القادمة واتجاه القبلة", Icons.Rounded.Mosque, settings.showHomePrayerWidget),
+                    "weather_widget" to Triple("الطقس ودرجة الحرارة", Icons.Rounded.WbSunny, settings.showHomeWeatherWidget),
+                    "vehicle_hero" to Triple("بطاقة السيارة 3D واسمها", Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero)
                 )
-                primaryItems.forEach { (key, titleIcon, enabled) ->
+                val orderedMiddle = normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
+                orderedMiddle.forEachIndexed { idx, key ->
+                    val meta = middleMeta[key] ?: return@forEachIndexed
                     LayoutToggleRow(
-                        title = titleIcon.first,
-                        icon = titleIcon.second,
-                        checked = enabled,
+                        title = meta.first,
+                        icon = meta.second,
+                        checked = meta.third,
                         accentColor = accent.primary,
                         testTag = "toggle_home_widget_$key",
-                        onCheckedChange = { onSetHomeWidgetVisible(key, it) }
+                        onCheckedChange = { onSetHomeWidgetVisible(key, it) },
+                        canMoveEarlier = idx > 0,
+                        canMoveLater = idx < orderedMiddle.lastIndex,
+                        onMoveEarlier = { onMoveHomeMiddleWidget(key, -1) },
+                        onMoveLater = { onMoveHomeMiddleWidget(key, 1) }
                     )
                 }
 
+                Text("ترتيب وإظهار أيقونات الشريط السفلي السريع:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val bottomMeta = mapOf(
                     "trip_meter" to Triple("عداد الرحلة والوقت", Icons.Rounded.Route, settings.showHomeTripMeter),
                     "tile_engine_temp" to Triple("أيقونة حرارة المحرك", Icons.Rounded.DeviceThermostat, settings.showTileEngineTemp),

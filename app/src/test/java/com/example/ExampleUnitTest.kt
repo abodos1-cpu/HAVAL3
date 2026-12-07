@@ -7,17 +7,27 @@ import com.example.data.phone.classifyHeadUnitPhonePackage
 import com.example.data.phone.cleanDialablePhoneNumber
 import com.example.data.phone.formatWhatsAppPhoneDigits
 import com.example.data.phone.isObdOrAccessoryBluetoothName
+import com.example.data.prayer.PrayerId
+import com.example.data.prayer.PrayerTimesCalculator
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
 import com.example.data.preferences.DEFAULT_DOCK_TABS_ORDER
+import com.example.data.preferences.DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.bringKeyToEnd
 import com.example.data.preferences.clampBarIconScale
+import com.example.data.preferences.clampFreeWidgetOffsetFrac
+import com.example.data.preferences.clampMiddleWidgetScale
 import com.example.data.preferences.clampMiniMapHeightFraction
 import com.example.data.preferences.clampMiniMapWidthFraction
+import com.example.data.preferences.moveOrderedKey
+import com.example.data.preferences.normalizeOrderedKeys
+import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
+import com.example.data.preferences.swapOrderedKeys
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.TireInfo
 import com.example.data.telemetry.compassDirectionAr
@@ -488,5 +498,133 @@ class ExampleUnitTest {
             HeadUnitPhoneAppCategory.SYSTEM_TELECOM,
             classifyHeadUnitPhonePackage("com.google.android.dialer", "الهاتف", "com.example", hasSimAccount = true)
         )
+    }
+
+    @Test
+    fun ummAlQuraPrayerTimesQiblaAccuracyAndMiddleWidgetOrderWork() {
+        // 1. Qibla Direction Accuracy (degrees from True North clockwise)
+        val riyadhQibla = PrayerTimesCalculator.calculateQiblaBearingDeg(24.7136, 46.6753)
+        assertTrue("Riyadh Qibla was $riyadhQibla", riyadhQibla in 241f..246f)
+        assertEquals("جنوب غرب", compassDirectionAr(riyadhQibla))
+        val riyadhDist = PrayerTimesCalculator.calculateQiblaDistanceKm(24.7136, 46.6753)
+        assertTrue("Riyadh geodesic distance was $riyadhDist km", riyadhDist in 775..810)
+
+        val jeddahQibla = PrayerTimesCalculator.calculateQiblaBearingDeg(21.4858, 39.1925)
+        assertTrue("Jeddah Qibla was $jeddahQibla", jeddahQibla in 94f..99f)
+        assertEquals("شرق", compassDirectionAr(jeddahQibla))
+
+        val dammamQibla = PrayerTimesCalculator.calculateQiblaBearingDeg(26.4207, 50.0888)
+        assertTrue("Dammam Qibla was $dammamQibla", dammamQibla in 242f..246f)
+
+        val cairoQibla = PrayerTimesCalculator.calculateQiblaBearingDeg(30.0444, 31.2357)
+        assertTrue("Cairo Qibla was $cairoQibla", cairoQibla in 134f..139f)
+        assertEquals("جنوب شرق", compassDirectionAr(cairoQibla))
+
+        // 2. Official Umm al-Qura Prayer Times for Riyadh (UTC+3)
+        val decRiyadh = PrayerTimesCalculator.calculateUmmAlQuraPrayerMinutes(
+            year = 2026,
+            month = 12,
+            day = 7,
+            latDeg = 24.7136,
+            lonDeg = 46.6753,
+            tzOffsetHours = 3.0,
+            isRamadan = false
+        )
+        val decFajr = decRiyadh.getValue(PrayerId.FAJR)
+        val decSunrise = decRiyadh.getValue(PrayerId.SUNRISE)
+        val decDhuhr = decRiyadh.getValue(PrayerId.DHUHR)
+        val decAsr = decRiyadh.getValue(PrayerId.ASR)
+        val decMaghrib = decRiyadh.getValue(PrayerId.MAGHRIB)
+        val decIsha = decRiyadh.getValue(PrayerId.ISHA)
+
+        assertTrue(decFajr < decSunrise && decSunrise < decDhuhr && decDhuhr < decAsr && decAsr < decMaghrib && decMaghrib < decIsha)
+        assertTrue("Dec Fajr=$decFajr", decFajr in 295..310)       // ~05:00
+        assertTrue("Dec Sunrise=$decSunrise", decSunrise in 378..392) // ~06:24
+        assertTrue("Dec Dhuhr=$decDhuhr", decDhuhr in 701..710)   // ~11:45
+        assertTrue("Dec Asr=$decAsr", decAsr in 876..892)         // ~14:43
+        assertTrue("Dec Maghrib=$decMaghrib", decMaghrib in 1018..1034) // ~17:04
+        assertEquals(90, decIsha - decMaghrib) // Umm al-Qura +90 min Isha
+
+        val ramadanRiyadh = PrayerTimesCalculator.calculateUmmAlQuraPrayerMinutes(
+            year = 2026,
+            month = 12,
+            day = 7,
+            latDeg = 24.7136,
+            lonDeg = 46.6753,
+            tzOffsetHours = 3.0,
+            isRamadan = true
+        )
+        assertEquals(120, ramadanRiyadh.getValue(PrayerId.ISHA) - ramadanRiyadh.getValue(PrayerId.MAGHRIB))
+
+        val junRiyadh = PrayerTimesCalculator.calculateUmmAlQuraPrayerMinutes(
+            year = 2026,
+            month = 6,
+            day = 21,
+            latDeg = 24.7136,
+            lonDeg = 46.6753,
+            tzOffsetHours = 3.0,
+            isRamadan = false
+        )
+        assertTrue("Jun Fajr=${junRiyadh[PrayerId.FAJR]}", junRiyadh.getValue(PrayerId.FAJR) in 204..220)
+        assertTrue("Jun Dhuhr=${junRiyadh[PrayerId.DHUHR]}", junRiyadh.getValue(PrayerId.DHUHR) in 711..722)
+        assertTrue("Jun Maghrib=${junRiyadh[PrayerId.MAGHRIB]}", junRiyadh.getValue(PrayerId.MAGHRIB) in 1118..1134)
+        assertEquals(90, junRiyadh.getValue(PrayerId.ISHA) - junRiyadh.getValue(PrayerId.MAGHRIB))
+
+        // Next prayer selection and after-Isha tomorrow Fajr wrap
+        val riyadhTz = PrayerTimesCalculator.timeZoneForPresetCity("riyadh")
+        val middayCal = Calendar.getInstance(riyadhTz).apply {
+            set(2026, Calendar.DECEMBER, 7, 13, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val middayUi = PrayerTimesCalculator.computePrayerTimesUiState(
+            nowMillis = middayCal.timeInMillis,
+            latDeg = 24.7136,
+            lonDeg = 46.6753,
+            timeZone = riyadhTz,
+            locationNameAr = "الرياض",
+            isFromGps = false,
+            isRamadanOverride = false
+        )
+        assertEquals(PrayerId.ASR, middayUi.nextPrayer?.id)
+        assertTrue(middayUi.remainingMinutes in 90..120)
+
+        val nightCal = Calendar.getInstance(riyadhTz).apply {
+            set(2026, Calendar.DECEMBER, 7, 22, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val nightUi = PrayerTimesCalculator.computePrayerTimesUiState(
+            nowMillis = nightCal.timeInMillis,
+            latDeg = 24.7136,
+            lonDeg = 46.6753,
+            timeZone = riyadhTz,
+            locationNameAr = "الرياض",
+            isFromGps = false,
+            isRamadanOverride = false
+        )
+        assertEquals(PrayerId.FAJR, nightUi.nextPrayer?.id)
+        assertTrue(nightUi.remainingMinutes in 360..420)
+
+        // 3. Middle-widget ordering, Z-order, free 2D coordinates & widened scale clamping
+        assertEquals(listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer"), DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
+        val normalized = normalizeOrderedKeys(listOf("prayer_qibla", "invalid"), DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
+        assertEquals(listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer"), normalized)
+
+        val moved = moveOrderedKey(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "prayer_qibla", -1)
+        assertEquals(listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer"), moved)
+
+        val swapped = swapOrderedKeys(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "speedometer", "vehicle_hero")
+        assertEquals(listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero"), swapped)
+
+        val broughtFront = bringKeyToEnd(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "weather_widget")
+        assertEquals(listOf("vehicle_hero", "prayer_qibla", "speedometer", "weather_widget"), broughtFront)
+
+        assertEquals(0.55f, clampMiddleWidgetScale(0.20f), 0.001f)
+        assertEquals(2.00f, clampMiddleWidgetScale(2.50f), 0.001f)
+        assertEquals(-0.65f, clampFreeWidgetOffsetFrac(-1.2f), 0.001f)
+        assertEquals(1.65f, clampFreeWidgetOffsetFrac(2.4f), 0.001f)
+
+        val wideWeatherDefault = resolveDefaultMiddleWidgetPosition("weather_widget", isWide = true)
+        val wideCarDefault = resolveDefaultMiddleWidgetPosition("vehicle_hero", isWide = true)
+        assertTrue(wideWeatherDefault.second < wideCarDefault.second)
     }
 }

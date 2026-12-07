@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,19 +52,25 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeviceThermostat
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,23 +107,32 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
 import com.example.data.preferences.DEFAULT_HOME_BOTTOM_TILES_ORDER
+import com.example.data.preferences.DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
+import com.example.data.preferences.clampFreeWidgetOffsetFrac
+import com.example.data.preferences.clampMiddleWidgetScale
+import com.example.data.preferences.normalizeOrderedKeys
+import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.weather.WeatherUiState
 import com.example.ui.CockpitDestination
@@ -138,6 +155,7 @@ import com.example.ui.theme.TextSecondary
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -150,7 +168,13 @@ fun HomeCockpitStage(
     onEnterEditLayoutMode: () -> Unit = {},
     onExitEditLayoutMode: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit = {},
+    onResetLayoutToDefault: () -> Unit = {},
     onToggleHomeWidget: (String, Boolean) -> Unit = { _, _ -> },
+    onMoveHomeMiddleWidget: (String, Int) -> Unit = { _, _ -> },
+    onSwapHomeMiddleWidgets: (String, String) -> Unit = { _, _ -> },
+    onSetHomeMiddleWidgetScale: (String, Float) -> Unit = { _, _ -> },
+    onSetMiddleWidgetPosition: (String, Float, Float) -> Unit = { _, _, _ -> },
+    onBringMiddleWidgetToFront: (String) -> Unit = {},
     onMoveHomeBottomTile: (String, Int) -> Unit = { _, _ -> },
     onSwapHomeBottomTiles: (String, String) -> Unit = { _, _ -> },
     onCycleSpeedometerStyle: () -> Unit,
@@ -205,21 +229,50 @@ fun HomeCockpitStage(
     }
     val isOverSpeedLimit = telemetry.speedKmh > effectiveSpeedLimitKmh && telemetry.speedKmh > 0
 
-    val animatedCarWeight by animateFloatAsState(
-        targetValue = carSplitRatio.coerceIn(0.38f, 0.62f),
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "car_split_ratio"
-    )
-
     val hasAnyBottomTile = settings.showTileEngineTemp ||
         settings.showTileGearboxTemp ||
         settings.showHomeTripMeter ||
         settings.showTileTirePressure ||
         settings.showTileMaintenance
 
+    val orderedVisibleMiddleKeys = remember(
+        settings.homeMiddleWidgetsOrder,
+        settings.showHomeVehicleHero,
+        settings.showHomeSpeedometer,
+        settings.showHomePrayerWidget,
+        settings.showHomeWeatherWidget
+    ) {
+        normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
+            .filter { key ->
+                when (key) {
+                    "vehicle_hero" -> settings.showHomeVehicleHero
+                    "speedometer" -> settings.showHomeSpeedometer
+                    "prayer_qibla" -> settings.showHomePrayerWidget
+                    "weather_widget" -> settings.showHomeWeatherWidget
+                    else -> false
+                }
+            }
+    }
+
+    var activeMiddleEditKey by remember(isEditLayoutMode, orderedVisibleMiddleKeys) {
+        mutableStateOf(
+            orderedVisibleMiddleKeys.lastOrNull { it == "prayer_qibla" }
+                ?: orderedVisibleMiddleKeys.lastOrNull()
+        )
+    }
+
+    fun scaleForMiddleKey(key: String): Float = when (key) {
+        "vehicle_hero" -> settings.homeCarScale
+        "speedometer" -> settings.speedometerCustomScale
+        "prayer_qibla" -> settings.homePrayerScale
+        "weather_widget" -> settings.homeWeatherScale
+        else -> 1.0f
+    }
+
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
+        val stageWidth = maxWidth
         val stageHeight = maxHeight
         val stagePadding = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
         val verticalGap = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
@@ -229,223 +282,190 @@ fun HomeCockpitStage(
             (stageHeight.value / 620f).coerceIn(0.74f, 1.0f)
         }
         val fittedTripScale = (settings.tripCustomScale * fitFactor).coerceIn(0.75f, 1.35f)
-        val fittedSpeedScale = (settings.speedometerCustomScale * fitFactor).coerceIn(0.80f, 1.55f)
         val middleScale = settings.middleBarIconsScale.coerceIn(0.75f, 1.45f)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(visible = isEditLayoutMode) {
-                HomeEditModeBar(
-                    state = state,
-                    accentColor = accent.primary,
-                    glassColor = glassColor,
-                    onAddWidget = { key -> onToggleHomeWidget(key, true) },
-                    onOpenLayoutEditor = onOpenLayoutEditor,
-                    onDone = onExitEditLayoutMode,
-                    modifier = Modifier.padding(horizontal = stagePadding, vertical = 4.dp)
-                )
-            }
-
+            // Unbounded Free 2D Middle Canvas (supports overlapping, free placement past borders, and direct pinch/handle scaling)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .zIndex(2f)
             ) {
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(stagePadding),
-                    verticalArrangement = Arrangement.spacedBy(verticalGap)
+                        .padding(horizontal = stagePadding, vertical = 2.dp)
                 ) {
-                    if (isWide) {
-                        // Wide Car Screen: Top Stage = Car Hero (left) + Huge Borderless Blended Speedometer (right)
+                    val canvasW = maxWidth
+                    val canvasH = maxHeight
+                    val useWideFreeDefaults = isWide && canvasW >= 560.dp
+
+                    if (orderedVisibleMiddleKeys.isNotEmpty()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(stagePadding),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (settings.showHomeVehicleHero) {
-                                    EditableHomeSlot(
-                                        isEditMode = isEditLayoutMode,
-                                        accentColor = accent.primary,
-                                        onRemove = { onToggleHomeWidget("vehicle_hero", false) },
-                                        modifier = Modifier
-                                            .weight(animatedCarWeight)
-                                            .fillMaxHeight()
-                                    ) {
-                                        VehicleHeroPanel(
-                                            state = state,
-                                            glassColor = glassColor,
-                                            isCompactHero = false,
-                                            middleBarScale = middleScale,
-                                            onOpenThemes = onOpenThemes,
-                                            onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
-                                            onSelectWeatherCity = onSelectWeatherCity,
-                                            onRefreshWeather = onRefreshWeather,
-                                            onUpdateVehicleName = onUpdateVehicleName,
-                                            onSetCarOrientation = onSetCarOrientation,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                orderedVisibleMiddleKeys.forEachIndexed { idx, key ->
+                                    val baseSize = resolveBaseSizeForMiddleWidget(
+                                        key = key,
+                                        canvasWidth = canvasW,
+                                        canvasHeight = canvasH,
+                                        isWideCanvas = useWideFreeDefaults
+                                    )
+                                    val savedPos = settings.middleWidgetPositions[key]
+                                        ?: resolveDefaultMiddleWidgetPosition(key, useWideFreeDefaults)
+                                    val persistedScale = clampMiddleWidgetScale(scaleForMiddleKey(key))
 
-                                if (settings.showHomeSpeedometer) {
-                                    val rightWeight = if (settings.showHomeVehicleHero) (1f - animatedCarWeight) else 1f
-                                    EditableHomeSlot(
+                                    FreeMiddleWidgetSlot(
+                                        slotKey = key,
+                                        zOrderIndex = idx,
                                         isEditMode = isEditLayoutMode,
-                                        accentColor = middleAccent,
-                                        onRemove = { onToggleHomeWidget("speedometer", false) },
-                                        modifier = Modifier
-                                            .weight(rightWeight)
-                                            .fillMaxHeight()
-                                    ) {
-                                        HomeSpeedometerWidget(
-                                            speedKmh = telemetry.speedKmh,
-                                            rpm = telemetry.rpm,
-                                            odometerKm = settings.odometerKm,
-                                            speedLimitKmh = effectiveSpeedLimitKmh,
-                                            isGpsLimitActive = isGpsLimitActive,
-                                            currentStreetName = telemetry.currentStreetName,
-                                            gpsAutoSpeedLimit = settings.gpsAutoSpeedLimit,
-                                            speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
-                                            style = settings.speedometerStyle,
-                                            size = settings.speedometerSize,
-                                            barColorPreset = settings.speedometerBarColorPreset,
-                                            barColor = customBarColor,
-                                            customScale = fittedSpeedScale,
-                                            isOverLimit = isOverSpeedLimit,
-                                            accentColor = middleAccent,
-                                            secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
-                                            glassColor = glassColor,
-                                            hudBackgroundStyle = settings.hudBackgroundStyle,
-                                            hudBackgroundAlpha = hudAlpha,
-                                            onCycleSpeedometerStyle = onCycleSpeedometerStyle,
-                                            onSelectSpeedometerStyle = onSelectSpeedometerStyle,
-                                            onSelectSpeedometerSize = onSelectSpeedometerSize,
-                                            onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
-                                            onSetSpeedometerScale = onSetSpeedometerScale,
-                                            onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
-                                            onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
-                                            onCycleStreetSpeedLimit = onCycleStreetSpeedLimit,
-                                            onToggleGpsAutoSpeedLimit = onToggleGpsAutoSpeedLimit,
-                                            onToggleSpeedAlertSound = onToggleSpeedAlertSound,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                        isSelected = isEditLayoutMode && activeMiddleEditKey == key,
+                                        accentColor = if (key == "vehicle_hero") accent.primary else middleAccent,
+                                        canvasWidth = canvasW,
+                                        canvasHeight = canvasH,
+                                        baseWidth = baseSize.first,
+                                        baseHeight = baseSize.second,
+                                        centerXFrac = savedPos.first,
+                                        centerYFrac = savedPos.second,
+                                        persistedScale = persistedScale,
+                                        onSelectActive = {
+                                            activeMiddleEditKey = key
+                                            onBringMiddleWidgetToFront(key)
+                                        },
+                                        onEnterEditMode = {
+                                            activeMiddleEditKey = key
+                                            onBringMiddleWidgetToFront(key)
+                                            onEnterEditLayoutMode()
+                                        },
+                                        onCommitPosition = { xFrac, yFrac ->
+                                            onSetMiddleWidgetPosition(key, xFrac, yFrac)
+                                        },
+                                        onCommitScale = { newScale ->
+                                            onSetHomeMiddleWidgetScale(key, newScale)
+                                        },
+                                        onRemove = { onToggleHomeWidget(key, false) }
+                                    ) { liveSlotScale, updateSlotLiveScale ->
+                                        when (key) {
+                                            "vehicle_hero" -> VehicleHeroPanel(
+                                                state = state,
+                                                glassColor = glassColor,
+                                                isCompactHero = !isWide || stageWidth < 720.dp,
+                                                middleBarScale = middleScale,
+                                                carScale = 1.0f,
+                                                enableCarDragRotation = !isEditLayoutMode,
+                                                onOpenThemes = onOpenThemes,
+                                                onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
+                                                onUpdateVehicleName = onUpdateVehicleName,
+                                                onSetCarOrientation = onSetCarOrientation,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            "speedometer" -> HomeSpeedometerWidget(
+                                                speedKmh = telemetry.speedKmh,
+                                                rpm = telemetry.rpm,
+                                                odometerKm = settings.odometerKm,
+                                                speedLimitKmh = effectiveSpeedLimitKmh,
+                                                isGpsLimitActive = isGpsLimitActive,
+                                                currentStreetName = telemetry.currentStreetName,
+                                                gpsAutoSpeedLimit = settings.gpsAutoSpeedLimit,
+                                                speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
+                                                style = settings.speedometerStyle,
+                                                size = settings.speedometerSize,
+                                                barColorPreset = settings.speedometerBarColorPreset,
+                                                barColor = customBarColor,
+                                                customScale = liveSlotScale,
+                                                isOverLimit = isOverSpeedLimit,
+                                                accentColor = middleAccent,
+                                                secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
+                                                glassColor = glassColor,
+                                                hudBackgroundStyle = settings.hudBackgroundStyle,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                onCycleSpeedometerStyle = onCycleSpeedometerStyle,
+                                                onSelectSpeedometerStyle = onSelectSpeedometerStyle,
+                                                onSelectSpeedometerSize = onSelectSpeedometerSize,
+                                                onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
+                                                onLiveScalePreview = updateSlotLiveScale,
+                                                onSetSpeedometerScale = { newScale ->
+                                                    onSetSpeedometerScale(clampMiddleWidgetScale(newScale))
+                                                },
+                                                onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
+                                                onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
+                                                onCycleStreetSpeedLimit = onCycleStreetSpeedLimit,
+                                                onToggleGpsAutoSpeedLimit = onToggleGpsAutoSpeedLimit,
+                                                onToggleSpeedAlertSound = onToggleSpeedAlertSound,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            "prayer_qibla" -> PrayerQiblaWidget(
+                                                prayerTimes = state.prayerTimes,
+                                                compassBearingDeg = telemetry.compassBearingDeg,
+                                                hasLiveCompassSensor = telemetry.hasLiveCompassSensor,
+                                                selectedCityId = settings.selectedCityId,
+                                                hasGpsLock = telemetry.hasGpsLock,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onSelectCity = onSelectWeatherCity,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            "weather_widget" -> WeatherMiddleWidget(
+                                                weather = state.weather,
+                                                selectedCityId = settings.selectedCityId,
+                                                hasGpsLock = telemetry.hasGpsLock,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onSelectWeatherCity = onSelectWeatherCity,
+                                                onRefreshWeather = onRefreshWeather,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    } else {
-                        // Compact Portrait Fixed Stage: Car Hero + Huge Borderless Speedometer
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(verticalGap),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                if (settings.showHomeVehicleHero) {
-                                    EditableHomeSlot(
-                                        isEditMode = isEditLayoutMode,
-                                        accentColor = accent.primary,
-                                        onRemove = { onToggleHomeWidget("vehicle_hero", false) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(0.92f)
-                                    ) {
-                                        VehicleHeroPanel(
-                                            state = state,
-                                            glassColor = glassColor,
-                                            isCompactHero = true,
-                                            middleBarScale = middleScale,
-                                            onOpenThemes = onOpenThemes,
-                                            onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
-                                            onSelectWeatherCity = onSelectWeatherCity,
-                                            onRefreshWeather = onRefreshWeather,
-                                            onUpdateVehicleName = onUpdateVehicleName,
-                                            onSetCarOrientation = onSetCarOrientation,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-
-                                if (settings.showHomeSpeedometer) {
-                                    EditableHomeSlot(
-                                        isEditMode = isEditLayoutMode,
-                                        accentColor = middleAccent,
-                                        onRemove = { onToggleHomeWidget("speedometer", false) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1.08f)
-                                    ) {
-                                        HomeSpeedometerWidget(
-                                            speedKmh = telemetry.speedKmh,
-                                            rpm = telemetry.rpm,
-                                            odometerKm = settings.odometerKm,
-                                            speedLimitKmh = effectiveSpeedLimitKmh,
-                                            isGpsLimitActive = isGpsLimitActive,
-                                            currentStreetName = telemetry.currentStreetName,
-                                            gpsAutoSpeedLimit = settings.gpsAutoSpeedLimit,
-                                            speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
-                                            style = settings.speedometerStyle,
-                                            size = settings.speedometerSize,
-                                            barColorPreset = settings.speedometerBarColorPreset,
-                                            barColor = customBarColor,
-                                            customScale = fittedSpeedScale,
-                                            isOverLimit = isOverSpeedLimit,
-                                            accentColor = middleAccent,
-                                            secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
-                                            glassColor = glassColor,
-                                            hudBackgroundStyle = settings.hudBackgroundStyle,
-                                            hudBackgroundAlpha = hudAlpha,
-                                            onCycleSpeedometerStyle = onCycleSpeedometerStyle,
-                                            onSelectSpeedometerStyle = onSelectSpeedometerStyle,
-                                            onSelectSpeedometerSize = onSelectSpeedometerSize,
-                                            onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
-                                            onSetSpeedometerScale = onSetSpeedometerScale,
-                                            onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
-                                            onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
-                                            onCycleStreetSpeedLimit = onCycleStreetSpeedLimit,
-                                            onToggleGpsAutoSpeedLimit = onToggleGpsAutoSpeedLimit,
-                                            onToggleSpeedAlertSound = onToggleSpeedAlertSound,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Bottom Strip: Ordered dynamically with drag / tap-swap / arrow reordering
-                    if (hasAnyBottomTile) {
-                        HomeBottomTelemetryStrip(
-                            state = state,
-                            isWide = isWide,
-                            fittedTripScale = fittedTripScale,
-                            middleBarScale = middleScale,
-                            hudAlpha = hudAlpha,
-                            glassColor = glassColor,
-                            isEditLayoutMode = isEditLayoutMode,
-                            onEnterEditLayoutMode = onEnterEditLayoutMode,
-                            onRemoveWidget = { key -> onToggleHomeWidget(key, false) },
-                            onMoveTile = onMoveHomeBottomTile,
-                            onSwapTiles = onSwapHomeBottomTiles,
-                            onSetTripScale = onSetTripScale,
-                            onToggleTripBackgroundTracking = onToggleTripBackgroundTracking,
-                            onResetTripA = onResetTripA,
-                            onResetTripB = onResetTripB,
-                            onResetAllTrips = onResetAllTrips,
-                            onResetAllIncludingOdometer = onResetAllIncludingOdometer,
-                            onNavigate = onNavigate,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
 
-                // Floating Safety Alerts (Overspeed/Engine/Gearbox 5s, Tire Pressure persistent until manual close, Street entry silent)
+                // Floating Edit Mode Bar anchored over bottom of middle canvas (zero position jump)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isEditLayoutMode,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = stagePadding, vertical = 4.dp)
+                        .zIndex(100f)
+                ) {
+                    HomeEditModeBar(
+                        state = state,
+                        orderedVisibleMiddleKeys = orderedVisibleMiddleKeys,
+                        activeMiddleKey = activeMiddleEditKey,
+                        onSelectActiveMiddleKey = { selected ->
+                            activeMiddleEditKey = selected
+                            onBringMiddleWidgetToFront(selected)
+                        },
+                        onBringToFront = onBringMiddleWidgetToFront,
+                        onMiddleWidgetScaleChange = onSetHomeMiddleWidgetScale,
+                        accentColor = accent.primary,
+                        glassColor = glassColor,
+                        onAddWidget = { key -> onToggleHomeWidget(key, true) },
+                        onOpenLayoutEditor = onOpenLayoutEditor,
+                        onResetLayout = onResetLayoutToDefault,
+                        onDone = onExitEditLayoutMode
+                    )
+                }
+
+                // Floating Safety Alerts
                 SpeedAndStreetAlertOverlay(
                     isOverSpeedLimit = isOverSpeedLimit || state.overspeedAlertActive,
                     engineTempAlertActive = state.engineTempAlertActive,
@@ -471,7 +491,363 @@ fun HomeCockpitStage(
                     onDismissTireAlert = onDismissTireAlert,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
+                        .zIndex(90f)
                         .padding(horizontal = stagePadding, vertical = 6.dp)
+                )
+            }
+
+            // Bottom Strip: Ordered dynamically with drag / tap-swap / arrow reordering
+            if (hasAnyBottomTile) {
+                HomeBottomTelemetryStrip(
+                    state = state,
+                    isWide = isWide,
+                    fittedTripScale = fittedTripScale,
+                    middleBarScale = middleScale,
+                    hudAlpha = hudAlpha,
+                    glassColor = glassColor,
+                    isEditLayoutMode = isEditLayoutMode,
+                    onEnterEditLayoutMode = onEnterEditLayoutMode,
+                    onRemoveWidget = { key -> onToggleHomeWidget(key, false) },
+                    onMoveTile = onMoveHomeBottomTile,
+                    onSwapTiles = onSwapHomeBottomTiles,
+                    onSetTripScale = onSetTripScale,
+                    onToggleTripBackgroundTracking = onToggleTripBackgroundTracking,
+                    onResetTripA = onResetTripA,
+                    onResetTripB = onResetTripB,
+                    onResetAllTrips = onResetAllTrips,
+                    onResetAllIncludingOdometer = onResetAllIncludingOdometer,
+                    onNavigate = onNavigate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = stagePadding, end = stagePadding, bottom = verticalGap)
+                        .zIndex(1f)
+                )
+            }
+        }
+    }
+}
+
+private fun resolveBaseSizeForMiddleWidget(
+    key: String,
+    canvasWidth: Dp,
+    canvasHeight: Dp,
+    isWideCanvas: Boolean
+): Pair<Dp, Dp> = when (key) {
+    "vehicle_hero" -> if (isWideCanvas) {
+        (canvasWidth * 0.42f).coerceIn(270.dp, 395.dp) to (canvasHeight * 0.66f).coerceIn(170.dp, 255.dp)
+    } else {
+        (canvasWidth * 0.78f).coerceIn(235.dp, 340.dp) to (canvasHeight * 0.43f).coerceIn(152.dp, 218.dp)
+    }
+
+    "speedometer" -> {
+        val side = if (isWideCanvas) {
+            (canvasHeight * 0.60f).coerceIn(140.dp, 206.dp)
+        } else {
+            min(canvasWidth * 0.43f, canvasHeight * 0.35f).coerceIn(124.dp, 184.dp)
+        }
+        side to side
+    }
+
+    "prayer_qibla" -> if (isWideCanvas) {
+        200.dp to 96.dp
+    } else {
+        186.dp to 90.dp
+    }
+
+    "weather_widget" -> if (isWideCanvas) {
+        248.dp to 78.dp
+    } else {
+        214.dp to 70.dp
+    }
+
+    else -> 180.dp to 120.dp
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FreeMiddleWidgetSlot(
+    slotKey: String,
+    zOrderIndex: Int,
+    isEditMode: Boolean,
+    isSelected: Boolean,
+    accentColor: Color,
+    canvasWidth: Dp,
+    canvasHeight: Dp,
+    baseWidth: Dp,
+    baseHeight: Dp,
+    centerXFrac: Float,
+    centerYFrac: Float,
+    persistedScale: Float,
+    onSelectActive: () -> Unit,
+    onEnterEditMode: () -> Unit,
+    onCommitPosition: (Float, Float) -> Unit,
+    onCommitScale: (Float) -> Unit,
+    onRemove: () -> Unit,
+    content: @Composable (liveScale: Float, updateLiveScale: (Float) -> Unit) -> Unit
+) {
+    val density = LocalDensity.current
+    val canvasWpx = with(density) { canvasWidth.toPx() }.coerceAtLeast(1f)
+    val canvasHpx = with(density) { canvasHeight.toPx() }.coerceAtLeast(1f)
+
+    var liveXFrac by remember(slotKey, centerXFrac) { mutableFloatStateOf(centerXFrac) }
+    var liveYFrac by remember(slotKey, centerYFrac) { mutableFloatStateOf(centerYFrac) }
+    var liveScale by remember(slotKey, persistedScale) {
+        mutableFloatStateOf(clampMiddleWidgetScale(persistedScale))
+    }
+    var isDraggingPos by remember(slotKey, isEditMode) { mutableStateOf(false) }
+    var isResizingLive by remember(slotKey) { mutableStateOf(false) }
+
+    val slotWidth = (baseWidth * liveScale).coerceAtLeast(92.dp)
+    val slotHeight = (baseHeight * liveScale).coerceAtLeast(52.dp)
+    val slotWpx = with(density) { slotWidth.toPx() }
+    val slotHpx = with(density) { slotHeight.toPx() }
+    val topLeftX = (liveXFrac * canvasWpx - slotWpx / 2f).roundToInt()
+    val topLeftY = (liveYFrac * canvasHpx - slotHpx / 2f).roundToInt()
+
+    val effectiveZ = when {
+        isDraggingPos || isResizingLive -> 60f
+        isSelected -> 40f + zOrderIndex
+        else -> zOrderIndex.toFloat()
+    }
+
+    Box(
+        modifier = Modifier
+            .offset { IntOffset(topLeftX, topLeftY) }
+            .size(width = slotWidth, height = slotHeight)
+            .zIndex(effectiveZ)
+            // Direct 2-finger pinch resize on screen at any time (Normal Mode & Edit Mode)
+            .pointerInput(slotKey) {
+                awaitEachGesture {
+                    var pinchActive = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            val zoom = event.calculateZoom()
+                            if (abs(zoom - 1f) > 0.004f) {
+                                if (!pinchActive) {
+                                    pinchActive = true
+                                    isResizingLive = true
+                                }
+                                liveScale = clampMiddleWidgetScale(liveScale * zoom)
+                                event.changes.forEach { it.consume() }
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (pinchActive) {
+                        isResizingLive = false
+                        onCommitScale(liveScale)
+                    }
+                }
+            }
+            .then(
+                if (!isEditMode) {
+                    Modifier.combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                        onLongClick = onEnterEditMode
+                    )
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        content(liveScale) { newPreviewScale ->
+            liveScale = clampMiddleWidgetScale(newPreviewScale)
+        }
+
+        if (isEditMode) {
+            // Unbounded free 2D drag & select-to-front surface
+            Surface(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .pointerInput(slotKey, canvasWpx, canvasHpx) {
+                        detectDragGestures(
+                            onDragStart = {
+                                isDraggingPos = true
+                                onSelectActive()
+                            },
+                            onDragEnd = {
+                                isDraggingPos = false
+                                onCommitPosition(liveXFrac, liveYFrac)
+                            },
+                            onDragCancel = {
+                                isDraggingPos = false
+                                onCommitPosition(liveXFrac, liveYFrac)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                liveXFrac = clampFreeWidgetOffsetFrac(liveXFrac + dragAmount.x / canvasWpx)
+                                liveYFrac = clampFreeWidgetOffsetFrac(liveYFrac + dragAmount.y / canvasHpx)
+                            }
+                        )
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onSelectActive
+                    )
+                    .testTag("edit_slot_$slotKey"),
+                color = if (isSelected) accentColor.copy(alpha = 0.12f) else accentColor.copy(alpha = 0.04f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    width = if (isSelected) 2.dp else 1.2.dp,
+                    color = if (isSelected) accentColor else accentColor.copy(alpha = 0.65f)
+                )
+            ) {}
+
+            // Remove (hide) widget button at Top-End
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove)
+                    .testTag("remove_widget_$slotKey"),
+                color = StatusCritical,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
+                shadowElevation = 6.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "إزالة العنصر من الشاشة",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+
+            // Corner drag-to-resize handle at Bottom-End (drag outward/inward to resize smoothly)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp)
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .pointerInput(slotKey) {
+                        detectDragGestures(
+                            onDragStart = {
+                                isResizingLive = true
+                                onSelectActive()
+                            },
+                            onDragEnd = {
+                                isResizingLive = false
+                                onCommitScale(liveScale)
+                            },
+                            onDragCancel = {
+                                isResizingLive = false
+                                onCommitScale(liveScale)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val deltaScale = (dragAmount.x + dragAmount.y) / 220f
+                                liveScale = clampMiddleWidgetScale(liveScale + deltaScale)
+                            }
+                        )
+                    }
+                    .testTag("drag_resize_handle_$slotKey"),
+                color = if (isResizingLive) Color.White else accentColor,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, ObsidianBlack.copy(alpha = 0.55f)),
+                shadowElevation = 6.dp
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInFull,
+                        contentDescription = "اسحب لتكبير أو تصغير الحجم",
+                        tint = ObsidianBlack,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            // Direct (- | 100% | +) precision resize pill at Bottom-Start
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(3.dp),
+                color = Color.Black.copy(alpha = 0.82f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.78f)),
+                shadowElevation = 6.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val next = clampMiddleWidgetScale(liveScale - 0.10f)
+                                liveScale = next
+                                onSelectActive()
+                                onCommitScale(next)
+                            }
+                            .testTag("shrink_widget_$slotKey"),
+                        color = accentColor.copy(alpha = 0.24f),
+                        shape = CircleShape
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Text(
+                        text = "${(liveScale * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 10.sp
+                        ),
+                        color = accentColor
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                val next = clampMiddleWidgetScale(liveScale + 0.10f)
+                                liveScale = next
+                                onSelectActive()
+                                onCommitScale(next)
+                            }
+                            .testTag("enlarge_widget_$slotKey"),
+                        color = accentColor.copy(alpha = 0.24f),
+                        shape = CircleShape
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live % readout pill during direct pinch or corner-drag resize
+        if (isResizingLive) {
+            Surface(
+                color = accentColor,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .zIndex(5f)
+            ) {
+                Text(
+                    text = "${(liveScale * 100f).roundToInt()}%",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = ObsidianBlack,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                 )
             }
         }
@@ -489,6 +865,8 @@ private fun EditableHomeSlot(
     isSwapSelected: Boolean = false,
     canMoveEarlier: Boolean = false,
     canMoveLater: Boolean = false,
+    scalePercentText: String? = null,
+    onStepScale: ((Float) -> Unit)? = null,
     onEnterEditMode: (() -> Unit)? = null,
     onTapInEditMode: (() -> Unit)? = null,
     onMoveEarlier: (() -> Unit)? = null,
@@ -542,12 +920,13 @@ private fun EditableHomeSlot(
                     modifier = Modifier
                         .matchParentSize()
                         .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onTapInEditMode),
-                    color = if (isSwapSelected) swapHighlight.copy(alpha = 0.22f) else accentColor.copy(alpha = 0.06f),
+                        .clickable(onClick = onTapInEditMode)
+                        .testTag("edit_slot_$slotKey"),
+                    color = if (isSwapSelected) swapHighlight.copy(alpha = 0.16f) else accentColor.copy(alpha = 0.05f),
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         width = if (isSwapSelected) 2.2.dp else 1.2.dp,
-                        color = if (isSwapSelected) swapHighlight else accentColor.copy(alpha = 0.75f)
+                        color = if (isSwapSelected) swapHighlight else accentColor.copy(alpha = 0.70f)
                     )
                 ) {}
             }
@@ -559,7 +938,8 @@ private fun EditableHomeSlot(
                         .padding(3.dp)
                         .size(28.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onMoveEarlier),
+                        .clickable(onClick = onMoveEarlier)
+                        .testTag("move_earlier_$slotKey"),
                     color = accentColor,
                     shape = CircleShape,
                     shadowElevation = 4.dp
@@ -582,7 +962,8 @@ private fun EditableHomeSlot(
                         .padding(3.dp)
                         .size(28.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onMoveLater),
+                        .clickable(onClick = onMoveLater)
+                        .testTag("move_later_$slotKey"),
                     color = accentColor,
                     shape = CircleShape,
                     shadowElevation = 4.dp
@@ -604,7 +985,8 @@ private fun EditableHomeSlot(
                     .padding(3.dp)
                     .size(28.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onRemove),
+                    .clickable(onClick = onRemove)
+                    .testTag("remove_widget_$slotKey"),
                 color = StatusCritical,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
@@ -620,7 +1002,60 @@ private fun EditableHomeSlot(
                 }
             }
 
-            if (isSwapSelected) {
+            // Direct on-widget resize pill (+/-) for middle-stage widgets
+            if (onStepScale != null && scalePercentText != null) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 3.dp),
+                    color = Color.Black.copy(alpha = 0.78f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.75f)),
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { onStepScale(-0.08f) }
+                                .testTag("shrink_widget_$slotKey"),
+                            color = accentColor.copy(alpha = 0.22f),
+                            shape = CircleShape
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                        Text(
+                            text = scalePercentText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp
+                            ),
+                            color = accentColor
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { onStepScale(0.08f) }
+                                .testTag("enlarge_widget_$slotKey"),
+                            color = accentColor.copy(alpha = 0.22f),
+                            shape = CircleShape
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            } else if (isSwapSelected) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -629,7 +1064,7 @@ private fun EditableHomeSlot(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "اختر أيقونة بديلة",
+                        text = "اختر بديلاً",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.ExtraBold),
                         color = ObsidianBlack,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -643,10 +1078,16 @@ private fun EditableHomeSlot(
 @Composable
 private fun HomeEditModeBar(
     state: CockpitUiState,
+    orderedVisibleMiddleKeys: List<String>,
+    activeMiddleKey: String?,
+    onSelectActiveMiddleKey: (String) -> Unit,
+    onBringToFront: (String) -> Unit,
+    onMiddleWidgetScaleChange: (String, Float) -> Unit,
     accentColor: Color,
     glassColor: Color,
     onAddWidget: (String) -> Unit,
     onOpenLayoutEditor: () -> Unit,
+    onResetLayout: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -654,6 +1095,8 @@ private fun HomeEditModeBar(
     val hiddenWidgets = buildList {
         if (!s.showHomeVehicleHero) add("vehicle_hero" to "السيارة")
         if (!s.showHomeSpeedometer) add("speedometer" to "عداد السرعة")
+        if (!s.showHomePrayerWidget) add("prayer_qibla" to "مواقيت الصلاة")
+        if (!s.showHomeWeatherWidget) add("weather_widget" to "الطقس")
         if (!s.showHomeTripMeter) add("trip_meter" to "عداد الرحلة")
         if (!s.showTileEngineTemp) add("tile_engine_temp" to "حرارة المحرك")
         if (!s.showTileGearboxTemp) add("tile_gearbox_temp" to "حرارة القير")
@@ -661,81 +1104,192 @@ private fun HomeEditModeBar(
         if (!s.showTileMaintenance) add("tile_maintenance" to "الصيانة")
     }
 
+    val middleLabels = mapOf(
+        "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
+        "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
+        "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
+        "weather_widget" to Pair("الطقس", Icons.Rounded.WbSunny)
+    )
+    val selectedKey = activeMiddleKey?.takeIf { it in orderedVisibleMiddleKeys }
+        ?: orderedVisibleMiddleKeys.lastOrNull()
+
+    fun currentScaleFor(key: String): Float = when (key) {
+        "vehicle_hero" -> s.homeCarScale
+        "speedometer" -> s.speedometerCustomScale
+        "prayer_qibla" -> s.homePrayerScale
+        "weather_widget" -> s.homeWeatherScale
+        else -> 1.0f
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
-            color = glassColor.copy(alpha = 0.88f),
+            color = glassColor.copy(alpha = 0.92f),
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.2.dp, accentColor),
+            shadowElevation = 10.dp,
             modifier = modifier
                 .fillMaxWidth()
                 .testTag("home_edit_mode_bar")
         ) {
-            Row(
-                modifier = Modifier
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = if (hiddenWidgets.isEmpty()) "اسحب أو اضغط أيقونتين لتبديل أماكنهما • ✕ للإخفاء" else "اسحب/بدّل أو أضف:",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = accentColor
-                )
-                hiddenWidgets.forEach { (key, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "تحريك حر 2D (يسمح بالتداخل) + تكبير من الزاوية أو باللمس:",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accentColor
+                    )
+                    hiddenWidgets.forEach { (key, label) ->
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onAddWidget(key) }
+                                .testTag("add_hidden_widget_$key"),
+                            color = accentColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            }
+                        }
+                    }
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 36.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { onAddWidget(key) }
-                            .testTag("add_hidden_widget_$key"),
-                        color = accentColor.copy(alpha = 0.16f),
+                            .clickable(onClick = onOpenLayoutEditor),
+                        color = CockpitCardElevated,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
+                        border = BorderStroke(1.dp, CockpitOutline)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                            Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                            Text("التبويبات والشريط", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onResetLayout)
+                            .testTag("quick_reset_layout_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, CockpitOutline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.RestartAlt, contentDescription = "إعادة الافتراضي", tint = accentColor, modifier = Modifier.size(16.dp))
+                            Text("الافتراضي", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onDone)
+                            .testTag("done_edit_layout_button"),
+                        color = accentColor,
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.Check, contentDescription = "تم", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                            Text("تم", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = ObsidianBlack)
                         }
                     }
                 }
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenLayoutEditor),
-                    color = CockpitCardElevated,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, CockpitOutline)
-                ) {
+
+                if (selectedKey != null && orderedVisibleMiddleKeys.isNotEmpty()) {
+                    val activeScale = clampMiddleWidgetScale(currentScaleFor(selectedKey))
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                        Text("التبويبات والشريط", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                    }
-                }
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onDone),
-                    color = accentColor,
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Rounded.Check, contentDescription = "تم", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
-                        Text("تم", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = ObsidianBlack)
+                        orderedVisibleMiddleKeys.forEach { key ->
+                            val meta = middleLabels[key] ?: return@forEach
+                            val isSelected = key == selectedKey
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onSelectActiveMiddleKey(key)
+                                        onBringToFront(key)
+                                    },
+                                color = if (isSelected) accentColor else CockpitCardElevated,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (isSelected) accentColor else CockpitOutline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        meta.second,
+                                        contentDescription = meta.first,
+                                        tint = if (isSelected) ObsidianBlack else accentColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        meta.first,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isSelected) ObsidianBlack else TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "الحجم ${(activeScale * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            color = TextPrimary
+                        )
+                        Slider(
+                            value = activeScale,
+                            onValueChange = { onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(it)) },
+                            valueRange = 0.55f..2.00f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = accentColor,
+                                activeTrackColor = accentColor,
+                                inactiveTrackColor = CockpitOutline
+                            ),
+                            modifier = Modifier
+                                .width(155.dp)
+                                .testTag("middle_widget_size_slider")
+                        )
                     }
                 }
             }
@@ -749,10 +1303,10 @@ private fun VehicleHeroPanel(
     glassColor: Color,
     isCompactHero: Boolean,
     middleBarScale: Float = 1.10f,
+    carScale: Float = 1.0f,
+    enableCarDragRotation: Boolean = true,
     onOpenThemes: () -> Unit,
     onOpenCar3D: () -> Unit,
-    onSelectWeatherCity: (String) -> Unit,
-    onRefreshWeather: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
@@ -760,8 +1314,8 @@ private fun VehicleHeroPanel(
     val accent = LocalCockpitAccent.current
     val middleAccent = accent.middleIconColor
     val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val cScale = clampMiddleWidgetScale(carScale)
     var showEditNameDialog by remember { mutableStateOf(false) }
-    var showWeatherCityDialog by remember { mutableStateOf(false) }
     var draftVehicleName by remember(state.settings.vehicleName) {
         mutableStateOf(state.settings.vehicleName)
     }
@@ -773,138 +1327,121 @@ private fun VehicleHeroPanel(
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Sky Row (Strictly above the car — zero overlap with vehicle body)
+            // Sky Row: Themes 4K + 3D Studio + compact vehicle badge
+            val heroUiStyle = LocalCockpitUiStyle.current
+            val heroBtnShape = heroUiStyle.cardShape(compact = true)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 2.dp, start = 4.dp, end = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Visual Right in RTL: Large borderless dynamic Weather with fixed natural base colors
-                if (state.settings.showTopWeather) {
-                    HeroDynamicWeatherOverlay(
-                        weather = state.weather,
-                        isCompactHero = isCompactHero,
-                        onClick = { showWeatherCityDialog = true }
-                    )
-                } else {
-                    Spacer(modifier = Modifier.width(1.dp))
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = (40f * mScale).dp.coerceAtLeast(42.dp))
+                        .clip(heroBtnShape)
+                        .clickable(onClick = onOpenThemes)
+                        .testTag("open_themes_shortcut"),
+                    color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
+                    shape = heroBtnShape,
+                    border = BorderStroke(heroUiStyle.borderWidthDp.dp, middleAccent.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .themeSurfaceDecorator(
+                                mode = heroUiStyle.surfaceDecoratorMode,
+                                highlightColor = middleAccent,
+                                isActive = false
+                            )
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        ThemeDecoratedIcon(
+                            imageVector = Icons.Rounded.Wallpaper,
+                            contentDescription = "فتح الثيمات",
+                            tint = middleAccent,
+                            badgeMode = heroUiStyle.iconBadgeMode,
+                            iconSize = (18f * mScale).dp,
+                            containerSize = (24f * mScale).dp
+                        )
+                        Text(
+                            text = "الثيمات 4K",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = (12f * mScale.coerceIn(0.84f, 1.22f)).sp
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1
+                        )
+                    }
                 }
 
-                // Visual Left in RTL: Themes 4K + compact Haval H9 pill tucked underneath
-                val heroUiStyle = LocalCockpitUiStyle.current
-                val heroBtnShape = heroUiStyle.cardShape(compact = true)
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = (44f * mScale).dp.coerceAtLeast(48.dp))
+                            .heightIn(min = 30.dp)
                             .clip(heroBtnShape)
-                            .clickable(onClick = onOpenThemes)
-                            .testTag("open_themes_shortcut"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
+                            .clickable(onClick = onOpenCar3D)
+                            .testTag("open_car_3d_studio_button"),
+                        color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.78f)),
                         shape = heroBtnShape,
-                        border = BorderStroke(heroUiStyle.borderWidthDp.dp, middleAccent.copy(alpha = 0.55f))
+                        border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.45f))
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .themeSurfaceDecorator(
-                                    mode = heroUiStyle.surfaceDecoratorMode,
-                                    highlightColor = middleAccent,
-                                    isActive = false
-                                )
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            ThemeDecoratedIcon(
-                                imageVector = Icons.Rounded.Wallpaper,
-                                contentDescription = "فتح الثيمات",
-                                tint = middleAccent,
-                                badgeMode = heroUiStyle.iconBadgeMode,
-                                iconSize = (19f * mScale).dp,
-                                containerSize = (26f * mScale).dp
-                            )
-                            Text(
-                                text = "الثيمات 4K",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = (13f * mScale.coerceIn(0.86f, 1.25f)).sp
-                                ),
-                                color = TextPrimary
-                            )
-                        }
+                        Text(
+                            text = "3D",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = middleAccent,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
                     }
 
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 30.dp)
+                            .clip(heroBtnShape)
+                            .clickable {
+                                draftVehicleName = state.settings.vehicleName
+                                showEditNameDialog = true
+                            }
+                            .testTag("edit_vehicle_name_button"),
+                        color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
+                        shape = heroBtnShape,
+                        border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.28f))
                     ) {
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(heroBtnShape)
-                                .clickable(onClick = onOpenCar3D)
-                                .testTag("open_car_3d_studio_button"),
-                            color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.78f)),
-                            shape = heroBtnShape,
-                            border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.45f))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "3D",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.ExtraBold
+                                text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = if (isCompactHero) 10.sp else 11.sp
                                 ),
-                                color = middleAccent,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                        }
-
-                        // Compact vehicle badge tucked neatly under Themes
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 30.dp)
-                                .clip(heroBtnShape)
-                                .clickable {
-                                    draftVehicleName = state.settings.vehicleName
-                                    showEditNameDialog = true
-                                }
-                                .testTag("edit_vehicle_name_button"),
-                            color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
-                            shape = heroBtnShape,
-                            border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.28f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = if (isCompactHero) 10.5.sp else 11.5.sp
-                                    ),
-                                    color = TextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "تعديل اسم السيارة",
-                                    tint = middleAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "تعديل اسم السيارة",
+                                tint = middleAccent,
+                                modifier = Modifier.size(11.dp)
+                            )
                         }
                     }
                 }
             }
 
-            // Interactive 3D Car Showcase Zone synced with "سيارتي"
+            // Interactive 3D Car Showcase Zone filling resized container cleanly
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -915,29 +1452,13 @@ private fun VehicleHeroPanel(
                     pitchDeg = state.settings.carPitchDeg,
                     accentColor = middleAccent,
                     contentDescription = "سيارتي ${state.settings.vehicleName}",
-                    enableDragRotation = true,
+                    enableDragRotation = enableCarDragRotation,
                     showTurntableRing = true,
                     onOrientationChanged = onSetCarOrientation,
                     modifier = Modifier.fillMaxSize()
                 )
             }
         }
-    }
-
-    if (showWeatherCityDialog) {
-        WeatherCityDialog(
-            selectedCityId = state.settings.selectedCityId,
-            hasGpsLock = state.telemetry.hasGpsLock,
-            onDismiss = { showWeatherCityDialog = false },
-            onSelectCity = { cityId ->
-                onSelectWeatherCity(cityId)
-                showWeatherCityDialog = false
-            },
-            onRefresh = {
-                onRefreshWeather()
-                showWeatherCityDialog = false
-            }
-        )
     }
 
     if (showEditNameDialog) {
@@ -1004,185 +1525,253 @@ private fun VehicleHeroPanel(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HeroDynamicWeatherOverlay(
+private fun WeatherMiddleWidget(
     weather: WeatherUiState,
-    isCompactHero: Boolean,
-    onClick: () -> Unit,
+    selectedCityId: String,
+    hasGpsLock: Boolean,
+    hudBackgroundAlpha: Float,
+    scale: Float = 1.0f,
+    isEditMode: Boolean = false,
+    onLongPressEdit: (() -> Unit)? = null,
+    onSelectWeatherCity: (String) -> Unit,
+    onRefreshWeather: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val iconWidth = if (isCompactHero) 68.dp else 84.dp
-    val iconHeight = if (isCompactHero) 54.dp else 66.dp
-    val tempFontSize = if (isCompactHero) 22.sp else 27.sp
+    val accent = LocalCockpitAccent.current
+    val middleAccent = accent.middleIconColor
+    val textColors = LocalCockpitTextColors.current
+    val uiStyle = LocalCockpitUiStyle.current
+    val wScale = clampMiddleWidgetScale(scale)
+    var showWeatherCityDialog by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
-            .testTag("weather_pill")
-    ) {
-        when (weather) {
-            is WeatherUiState.Loading -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LargeDynamicWeatherCanvas(
-                        weatherCode = 2,
-                        isDay = true,
-                        windSpeedKmh = 12,
-                        modifier = Modifier.size(width = iconWidth, height = iconHeight)
-                    )
-                    Text(
-                        text = "جاري تحديث الطقس...",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
-                        ),
-                        color = Color.White
-                    )
-                }
-            }
-
-            is WeatherUiState.Ready -> {
-                val glowColors = when {
-                    weather.weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99) ->
-                        listOf(Color(0xFF38BDF8).copy(alpha = 0.22f), Color(0xFF60A5FA).copy(alpha = 0.08f), Color.Transparent)
-                    weather.isDay ->
-                        listOf(Color(0xFFFBBF24).copy(alpha = 0.24f), Color(0xFFF59E0B).copy(alpha = 0.08f), Color.Transparent)
-                    else ->
-                        listOf(Color(0xFF93C5FD).copy(alpha = 0.20f), Color(0xFF3B82F6).copy(alpha = 0.07f), Color.Transparent)
-                }
-                val cityTextColor = if (weather.isDay && weather.weatherCode in 0..2) {
-                    Color(0xFFFDE68A)
-                } else {
-                    Color(0xFFBAE6FD)
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Box(
-                            modifier = Modifier
-                                .size(iconWidth * 1.12f)
-                                .background(
-                                    Brush.radialGradient(colors = glowColors)
-                                )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(uiStyle.cardShape(compact = false))
+                .then(
+                    if (!isEditMode) {
+                        Modifier.combinedClickable(
+                            onClick = { showWeatherCityDialog = true },
+                            onLongClick = onLongPressEdit
                         )
+                    } else {
+                        Modifier
+                    }
+                )
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(
+                            middleAccent.copy(alpha = (hudBackgroundAlpha * 0.22f).coerceIn(0.03f, 0.14f)),
+                            Color.Black.copy(alpha = (hudBackgroundAlpha * 0.24f).coerceIn(0.02f, 0.16f)),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .padding(horizontal = 6.dp, vertical = 3.dp)
+                .testTag("weather_pill")
+        ) {
+            val boxScale = minOf(maxWidth.value / 248f, maxHeight.value / 78f).coerceIn(0.60f, 1.95f)
+            val effectiveScale = maxOf(boxScale, wScale * 0.88f).coerceIn(0.60f, 1.85f)
+            // Enlarged animated weather icon while keeping temperature compact & crisp like the classic sky widget
+            val iconWidth = (84.dp * effectiveScale).coerceIn(48.dp, 155.dp)
+            val iconHeight = (66.dp * effectiveScale).coerceIn(38.dp, 122.dp)
+            val tempFontSize = (20.5f * effectiveScale).sp
+
+            when (weather) {
+                is WeatherUiState.Loading -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         LargeDynamicWeatherCanvas(
-                            weatherCode = weather.weatherCode,
-                            isDay = weather.isDay,
-                            windSpeedKmh = weather.windKmh,
+                            weatherCode = 2,
+                            isDay = true,
+                            windSpeedKmh = 12,
                             modifier = Modifier.size(width = iconWidth, height = iconHeight)
                         )
+                        Text(
+                            text = "جاري تحديث الطقس...",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = (11.5f * effectiveScale).sp,
+                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                            ),
+                            color = textColors.primary
+                        )
+                    }
+                }
+
+                is WeatherUiState.Ready -> {
+                    val glowColors = when {
+                        weather.weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99) ->
+                            listOf(Color(0xFF38BDF8).copy(alpha = 0.24f), Color(0xFF60A5FA).copy(alpha = 0.08f), Color.Transparent)
+                        weather.isDay ->
+                            listOf(Color(0xFFFBBF24).copy(alpha = 0.24f), Color(0xFFF59E0B).copy(alpha = 0.08f), Color.Transparent)
+                        else ->
+                            listOf(Color(0xFF93C5FD).copy(alpha = 0.22f), Color(0xFF3B82F6).copy(alpha = 0.08f), Color.Transparent)
+                    }
+                    val cityTextColor = if (weather.isDay && weather.weatherCode in 0..2) {
+                        Color(0xFFFDE68A)
+                    } else {
+                        Color(0xFFBAE6FD)
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.Bottom,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = "${weather.temperatureC}°",
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = tempFontSize,
-                                    fontFeatureSettings = "tnum",
-                                    shadow = Shadow(
-                                        color = Color.Black.copy(alpha = 0.90f),
-                                        offset = Offset(0f, 2f),
-                                        blurRadius = 12f
-                                    )
-                                ),
-                                color = Color.White,
-                                maxLines = 1
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((8f * effectiveScale.coerceIn(0.75f, 1.25f)).dp)
+                    ) {
+                        // Weather animation icon on the right side (RTL start)
+                        Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier
+                                    .size(iconWidth * 1.12f)
+                                    .background(Brush.radialGradient(colors = glowColors))
                             )
-                            Text(
-                                text = weather.cityNameAr,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
-                                ),
-                                color = cityTextColor,
-                                modifier = Modifier.padding(bottom = 4.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            LargeDynamicWeatherCanvas(
+                                weatherCode = weather.weatherCode,
+                                isDay = weather.isDay,
+                                windSpeedKmh = weather.windKmh,
+                                modifier = Modifier.size(width = iconWidth, height = iconHeight)
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                        // Compact temperature + city and condition + wind alongside (RTL end / left of sun)
+                        Column(
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = weather.conditionAr,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 8f)
-                                ),
-                                color = Color.White.copy(alpha = 0.94f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Air,
-                                    contentDescription = "سرعة الرياح",
-                                    tint = Color(0xFF7DD3FC),
-                                    modifier = Modifier.size(13.dp)
+                                Text(
+                                    text = "${weather.temperatureC}°",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontFamily = ChakraPetchFontFamily,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = tempFontSize,
+                                        fontFeatureSettings = "tnum",
+                                        shadow = Shadow(
+                                            color = Color.Black.copy(alpha = 0.90f),
+                                            offset = Offset(0f, 1.5f),
+                                            blurRadius = 10f
+                                        )
+                                    ),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
-                                    text = "${weather.windKmh} كم/س",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = ChakraPetchFontFamily,
-                                        fontFeatureSettings = "tnum",
-                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 6f)
+                                    text = weather.cityNameAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = (13f * effectiveScale).sp,
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
                                     ),
-                                    color = Color.White.copy(alpha = 0.88f),
-                                    maxLines = 1
+                                    color = cityTextColor,
+                                    modifier = Modifier.padding(bottom = 2.dp),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = weather.conditionAr,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = (11f * effectiveScale).sp,
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 8f)
+                                    ),
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Air,
+                                        contentDescription = "سرعة الرياح",
+                                        tint = Color(0xFF7DD3FC),
+                                        modifier = Modifier.size((12.5f * effectiveScale).dp.coerceIn(10.dp, 22.dp))
+                                    )
+                                    Text(
+                                        text = "${weather.windKmh} كم/س",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = ChakraPetchFontFamily,
+                                            fontSize = (10.5f * effectiveScale).sp,
+                                            fontFeatureSettings = "tnum",
+                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 6f)
+                                        ),
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            is WeatherUiState.Error -> {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LargeDynamicWeatherCanvas(
-                        weatherCode = 2,
-                        isDay = true,
-                        windSpeedKmh = 10,
-                        modifier = Modifier.size(width = iconWidth, height = iconHeight)
-                    )
-                    Column {
-                        Text(
-                            text = weather.cityNameAr,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
-                            ),
-                            color = Color(0xFFBAE6FD)
+                is WeatherUiState.Error -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        LargeDynamicWeatherCanvas(
+                            weatherCode = 2,
+                            isDay = true,
+                            windSpeedKmh = 10,
+                            modifier = Modifier.size(width = iconWidth, height = iconHeight)
                         )
-                        Text(
-                            text = "اضغط لتحديث الطقس",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 6f)
-                            ),
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = weather.cityNameAr,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (12.5f * effectiveScale).sp,
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                                ),
+                                color = Color(0xFFBAE6FD)
+                            )
+                            Text(
+                                text = "اضغط لتحديث الطقس",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = (10.5f * effectiveScale).sp,
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 6f)
+                                ),
+                                color = Color.White.copy(alpha = 0.85f)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showWeatherCityDialog) {
+        WeatherCityDialog(
+            selectedCityId = selectedCityId,
+            hasGpsLock = hasGpsLock,
+            onDismiss = { showWeatherCityDialog = false },
+            onSelectCity = { cityId ->
+                onSelectWeatherCity(cityId)
+                showWeatherCityDialog = false
+            },
+            onRefresh = {
+                onRefreshWeather()
+                showWeatherCityDialog = false
+            }
+        )
     }
 }
 
@@ -1789,6 +2378,7 @@ private fun HomeSpeedometerWidget(
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onSelectSpeedometerBarColor: (SpeedometerBarColorPreset) -> Unit,
+    onLiveScalePreview: (Float) -> Unit = {},
     onSetSpeedometerScale: (Float) -> Unit,
     onSelectHudBackgroundStyle: (HudBackgroundStyle) -> Unit,
     onHudBackgroundAlphaChange: (Float) -> Unit,
@@ -1798,9 +2388,9 @@ private fun HomeSpeedometerWidget(
     modifier: Modifier = Modifier
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
-    var dragScale by remember(customScale) { mutableFloatStateOf(customScale.coerceIn(0.80f, 1.65f)) }
+    var dragScale by remember(customScale) { mutableFloatStateOf(clampMiddleWidgetScale(customScale)) }
     var isResizing by remember { mutableStateOf(false) }
-    val activeScale = dragScale.coerceIn(0.80f, 1.65f)
+    val activeScale = clampMiddleWidgetScale(dragScale)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val animatedSpeed by animateFloatAsState(
@@ -1819,43 +2409,20 @@ private fun HomeSpeedometerWidget(
         )
     }
 
-    // Borderless, Open-Canvas Speedometer seamlessly blended with the 4K scenic backdrop
+    // Borderless, Open-Canvas Speedometer seamlessly scaling to the slot bounds
     BoxWithConstraints(
-        modifier = modifier
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    var pinchActive = false
-                    do {
-                        val event = awaitPointerEvent()
-                        val pressedCount = event.changes.count { it.pressed }
-                        if (pressedCount >= 2) {
-                            val zoom = event.calculateZoom()
-                            if (abs(zoom - 1f) > 0.004f) {
-                                pinchActive = true
-                                isResizing = true
-                                dragScale = (dragScale * zoom).coerceIn(0.80f, 1.65f)
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-                    if (pinchActive) {
-                        isResizing = false
-                        onSetSpeedometerScale(dragScale)
-                    }
-                }
-            }
-            .testTag("floating_speedometer_overlay"),
+        modifier = modifier.testTag("floating_speedometer_overlay"),
         contentAlignment = Alignment.Center
     ) {
-        val maxAvail = min(maxWidth * 0.90f, maxHeight * 0.88f).coerceAtLeast(148.dp)
-        val rawTargetDial = (maxAvail * 0.84f * activeScale.coerceIn(0.80f, 1.35f)).coerceIn(148.dp, maxAvail)
+        val maxAvail = min(maxWidth * 0.92f, maxHeight * 0.90f).coerceAtLeast(106.dp)
+        val rawTargetDial = (maxAvail * 0.90f).coerceIn(104.dp, maxAvail)
         val dialSize by animateDpAsState(
             targetValue = rawTargetDial,
             animationSpec = spring(stiffness = if (isResizing) Spring.StiffnessHigh else Spring.StiffnessMediumLow),
             label = "borderless_dial_size"
         )
-        val speedFontSp = (dialSize.value * 0.30f).coerceIn(42f, 88f).sp
-        val unitFontSp = (dialSize.value * 0.058f).coerceIn(11f, 16f).sp
+        val speedFontSp = (dialSize.value * 0.30f).coerceIn(32f, 96f).sp
+        val unitFontSp = (dialSize.value * 0.058f).coerceIn(9.5f, 18f).sp
 
         // Wide ambient radial halo fading cleanly to transparent (zero borders or rectangular box)
         Box(
@@ -1898,8 +2465,9 @@ private fun HomeSpeedometerWidget(
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 val horizontalDir = if (isRtl) -1f else 1f
-                                val delta = (-dragAmount.y + dragAmount.x * horizontalDir) / 230f
-                                dragScale = (dragScale + delta).coerceIn(0.80f, 1.65f)
+                                val delta = (-dragAmount.y + dragAmount.x * horizontalDir) / 220f
+                                dragScale = clampMiddleWidgetScale(dragScale + delta)
+                                onLiveScalePreview(dragScale)
                             }
                         )
                     }

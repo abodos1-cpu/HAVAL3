@@ -84,6 +84,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -95,6 +96,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
@@ -810,6 +814,15 @@ private fun HavalLogoHeader(
 ) {
     val logoWidth = if (compact) 148.dp else 192.dp
     val logoHeight = if (compact) 30.dp else 36.dp
+    val context = LocalContext.current
+    val logoRequest = remember(context) {
+        ImageRequest.Builder(context)
+            .data(R.drawable.img_haval_new_logo)
+            .size(384, 96)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
+    }
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -828,10 +841,10 @@ private fun HavalLogoHeader(
                 modifier = Modifier.size(22.dp)
             )
         }
-        Image(
-            painter = painterResource(id = R.drawable.img_haval_new_logo),
+        AsyncImage(
+            model = logoRequest,
             contentDescription = "شعار هافال الجديد",
-            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            contentScale = ContentScale.Fit,
             modifier = Modifier.size(width = logoWidth, height = logoHeight)
         )
     }
