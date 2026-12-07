@@ -240,7 +240,9 @@ fun HomeCockpitStage(
         settings.showHomeVehicleHero,
         settings.showHomeSpeedometer,
         settings.showHomePrayerWidget,
-        settings.showHomeWeatherWidget
+        settings.showHomeWeatherWidget,
+        settings.showHomeVehicleBadge,
+        settings.showHomeThemesShortcut
     ) {
         normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
             .filter { key ->
@@ -249,6 +251,8 @@ fun HomeCockpitStage(
                     "speedometer" -> settings.showHomeSpeedometer
                     "prayer_qibla" -> settings.showHomePrayerWidget
                     "weather_widget" -> settings.showHomeWeatherWidget
+                    "vehicle_badge" -> settings.showHomeVehicleBadge
+                    "themes_4k" -> settings.showHomeThemesShortcut
                     else -> false
                 }
             }
@@ -266,6 +270,8 @@ fun HomeCockpitStage(
         "speedometer" -> settings.speedometerCustomScale
         "prayer_qibla" -> settings.homePrayerScale
         "weather_widget" -> settings.homeWeatherScale
+        "vehicle_badge" -> settings.homeVehicleBadgeScale
+        "themes_4k" -> settings.homeThemesShortcutScale
         else -> 1.0f
     }
 
@@ -349,13 +355,8 @@ fun HomeCockpitStage(
                                             "vehicle_hero" -> VehicleHeroPanel(
                                                 state = state,
                                                 glassColor = glassColor,
-                                                isCompactHero = !isWide || stageWidth < 720.dp,
-                                                middleBarScale = middleScale,
-                                                carScale = 1.0f,
                                                 enableCarDragRotation = !isEditLayoutMode,
-                                                onOpenThemes = onOpenThemes,
                                                 onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
-                                                onUpdateVehicleName = onUpdateVehicleName,
                                                 onSetCarOrientation = onSetCarOrientation,
                                                 modifier = Modifier.fillMaxSize()
                                             )
@@ -428,6 +429,36 @@ fun HomeCockpitStage(
                                                 },
                                                 onSelectWeatherCity = onSelectWeatherCity,
                                                 onRefreshWeather = onRefreshWeather,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            "vehicle_badge" -> VehicleNameBadgeWidget(
+                                                vehicleName = settings.vehicleName,
+                                                glassColor = glassColor,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onUpdateVehicleName = onUpdateVehicleName,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+
+                                            "themes_4k" -> ThemesShortcutWidget(
+                                                glassColor = glassColor,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                middleBarScale = middleScale,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onOpenThemes = onOpenThemes,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -560,6 +591,18 @@ private fun resolveBaseSizeForMiddleWidget(
         214.dp to 70.dp
     }
 
+    "vehicle_badge" -> if (isWideCanvas) {
+        172.dp to 42.dp
+    } else {
+        154.dp to 38.dp
+    }
+
+    "themes_4k" -> if (isWideCanvas) {
+        140.dp to 44.dp
+    } else {
+        128.dp to 40.dp
+    }
+
     else -> 180.dp to 120.dp
 }
 
@@ -597,8 +640,8 @@ private fun FreeMiddleWidgetSlot(
     var isDraggingPos by remember(slotKey, isEditMode) { mutableStateOf(false) }
     var isResizingLive by remember(slotKey) { mutableStateOf(false) }
 
-    val slotWidth = (baseWidth * liveScale).coerceAtLeast(92.dp)
-    val slotHeight = (baseHeight * liveScale).coerceAtLeast(52.dp)
+    val slotWidth = (baseWidth * liveScale).coerceAtLeast(36.dp)
+    val slotHeight = (baseHeight * liveScale).coerceAtLeast(26.dp)
     val slotWpx = with(density) { slotWidth.toPx() }
     val slotHpx = with(density) { slotHeight.toPx() }
     val topLeftX = (liveXFrac * canvasWpx - slotWpx / 2f).roundToInt()
@@ -698,12 +741,16 @@ private fun FreeMiddleWidgetSlot(
                 )
             ) {}
 
+            val isCompactSlot = slotHeight < 66.dp || slotWidth < 145.dp
+            val removeSize = if (isCompactSlot) 22.dp else 28.dp
+            val resizeSize = if (isCompactSlot) 26.dp else 34.dp
+
             // Remove (hide) widget button at Top-End
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(3.dp)
-                    .size(28.dp)
+                    .padding(2.dp)
+                    .size(removeSize)
                     .clip(CircleShape)
                     .clickable(onClick = onRemove)
                     .testTag("remove_widget_$slotKey"),
@@ -717,7 +764,7 @@ private fun FreeMiddleWidgetSlot(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "إزالة العنصر من الشاشة",
                         tint = Color.White,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(if (isCompactSlot) 12.dp else 15.dp)
                     )
                 }
             }
@@ -726,8 +773,8 @@ private fun FreeMiddleWidgetSlot(
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(3.dp)
-                    .size(34.dp)
+                    .padding(2.dp)
+                    .size(resizeSize)
                     .clip(CircleShape)
                     .pointerInput(slotKey) {
                         detectDragGestures(
@@ -761,69 +808,71 @@ private fun FreeMiddleWidgetSlot(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = "اسحب لتكبير أو تصغير الحجم",
                         tint = ObsidianBlack,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(if (isCompactSlot) 13.dp else 16.dp)
                     )
                 }
             }
 
-            // Direct (- | 100% | +) precision resize pill at Bottom-Start
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(3.dp),
-                color = Color.Black.copy(alpha = 0.82f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.78f)),
-                shadowElevation = 6.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            // Direct (- | 100% | +) precision resize pill at Bottom-Start when tall/wide enough
+            if (!isCompactSlot) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(3.dp),
+                    color = Color.Black.copy(alpha = 0.82f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.78f)),
+                    shadowElevation = 6.dp
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val next = clampMiddleWidgetScale(liveScale - 0.10f)
-                                liveScale = next
-                                onSelectActive()
-                                onCommitScale(next)
-                            }
-                            .testTag("shrink_widget_$slotKey"),
-                        color = accentColor.copy(alpha = 0.24f),
-                        shape = CircleShape
+                    Row(
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Surface(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val next = clampMiddleWidgetScale(liveScale - 0.10f)
+                                    liveScale = next
+                                    onSelectActive()
+                                    onCommitScale(next)
+                                }
+                                .testTag("shrink_widget_$slotKey"),
+                            color = accentColor.copy(alpha = 0.24f),
+                            shape = CircleShape
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "تصغير", tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
                         }
-                    }
-                    Text(
-                        text = "${(liveScale * 100f).roundToInt()}%",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = ChakraPetchFontFamily,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.sp
-                        ),
-                        color = accentColor
-                    )
-                    Surface(
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val next = clampMiddleWidgetScale(liveScale + 0.10f)
-                                liveScale = next
-                                onSelectActive()
-                                onCommitScale(next)
+                        Text(
+                            text = "${(liveScale * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = ChakraPetchFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 10.sp
+                            ),
+                            color = accentColor
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val next = clampMiddleWidgetScale(liveScale + 0.10f)
+                                    liveScale = next
+                                    onSelectActive()
+                                    onCommitScale(next)
+                                }
+                                .testTag("enlarge_widget_$slotKey"),
+                            color = accentColor.copy(alpha = 0.24f),
+                            shape = CircleShape
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = Color.White, modifier = Modifier.size(14.dp))
                             }
-                            .testTag("enlarge_widget_$slotKey"),
-                        color = accentColor.copy(alpha = 0.24f),
-                        shape = CircleShape
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Add, contentDescription = "تكبير", tint = Color.White, modifier = Modifier.size(14.dp))
                         }
                     }
                 }
@@ -1093,6 +1142,8 @@ private fun HomeEditModeBar(
 ) {
     val s = state.settings
     val hiddenWidgets = buildList {
+        if (!s.showHomeVehicleBadge) add("vehicle_badge" to "اسم السيارة")
+        if (!s.showHomeThemesShortcut) add("themes_4k" to "الثيمات 4K")
         if (!s.showHomeVehicleHero) add("vehicle_hero" to "السيارة")
         if (!s.showHomeSpeedometer) add("speedometer" to "عداد السرعة")
         if (!s.showHomePrayerWidget) add("prayer_qibla" to "مواقيت الصلاة")
@@ -1105,6 +1156,8 @@ private fun HomeEditModeBar(
     }
 
     val middleLabels = mapOf(
+        "vehicle_badge" to Pair("اسم السيارة", Icons.Rounded.Edit),
+        "themes_4k" to Pair("الثيمات 4K", Icons.Rounded.Wallpaper),
         "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
         "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
         "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
@@ -1114,6 +1167,8 @@ private fun HomeEditModeBar(
         ?: orderedVisibleMiddleKeys.lastOrNull()
 
     fun currentScaleFor(key: String): Float = when (key) {
+        "vehicle_badge" -> s.homeVehicleBadgeScale
+        "themes_4k" -> s.homeThemesShortcutScale
         "vehicle_hero" -> s.homeCarScale
         "speedometer" -> s.speedometerCustomScale
         "prayer_qibla" -> s.homePrayerScale
@@ -1277,10 +1332,29 @@ private fun HomeEditModeBar(
                             ),
                             color = TextPrimary
                         )
+                        Surface(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    onMiddleWidgetScaleChange(
+                                        selectedKey,
+                                        clampMiddleWidgetScale(activeScale - 0.12f)
+                                    )
+                                }
+                                .testTag("edit_bar_shrink_active"),
+                            color = CockpitCardElevated,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CockpitOutline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Remove, contentDescription = "تصغير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                            }
+                        }
                         Slider(
                             value = activeScale,
                             onValueChange = { onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(it)) },
-                            valueRange = 0.55f..2.00f,
+                            valueRange = 0.40f..2.80f,
                             colors = SliderDefaults.colors(
                                 thumbColor = accentColor,
                                 activeTrackColor = accentColor,
@@ -1290,6 +1364,25 @@ private fun HomeEditModeBar(
                                 .width(155.dp)
                                 .testTag("middle_widget_size_slider")
                         )
+                        Surface(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    onMiddleWidgetScaleChange(
+                                        selectedKey,
+                                        clampMiddleWidgetScale(activeScale + 0.12f)
+                                    )
+                                }
+                                .testTag("edit_bar_enlarge_active"),
+                            color = CockpitCardElevated,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CockpitOutline)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Add, contentDescription = "تكبير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -1301,162 +1394,147 @@ private fun HomeEditModeBar(
 private fun VehicleHeroPanel(
     state: CockpitUiState,
     glassColor: Color,
-    isCompactHero: Boolean,
-    middleBarScale: Float = 1.10f,
-    carScale: Float = 1.0f,
     enableCarDragRotation: Boolean = true,
-    onOpenThemes: () -> Unit,
     onOpenCar3D: () -> Unit,
-    onUpdateVehicleName: (String) -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
     val middleAccent = accent.middleIconColor
-    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
-    val cScale = clampMiddleWidgetScale(carScale)
-    var showEditNameDialog by remember { mutableStateOf(false) }
-    var draftVehicleName by remember(state.settings.vehicleName) {
-        mutableStateOf(state.settings.vehicleName)
-    }
+    val heroUiStyle = LocalCockpitUiStyle.current
+    val heroBtnShape = heroUiStyle.cardShape(compact = true)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Column(
+        Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-            // Sky Row: Themes 4K + 3D Studio + compact vehicle badge
-            val heroUiStyle = LocalCockpitUiStyle.current
-            val heroBtnShape = heroUiStyle.cardShape(compact = true)
-            Row(
+            Interactive3DHavalCarView(
+                yawDeg = state.settings.carYawDeg,
+                pitchDeg = state.settings.carPitchDeg,
+                accentColor = middleAccent,
+                contentDescription = "سيارتي ${state.settings.vehicleName}",
+                enableDragRotation = enableCarDragRotation,
+                showTurntableRing = true,
+                onOrientationChanged = onSetCarOrientation,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp, start = 4.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .heightIn(min = 28.dp)
+                    .clip(heroBtnShape)
+                    .clickable(onClick = onOpenCar3D)
+                    .testTag("open_car_3d_studio_button"),
+                color = glassColor.copy(alpha = (glassColor.alpha + 0.12f).coerceAtMost(0.80f)),
+                shape = heroBtnShape,
+                border = BorderStroke(0.9.dp, middleAccent.copy(alpha = 0.48f))
             ) {
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = (40f * mScale).dp.coerceAtLeast(42.dp))
-                        .clip(heroBtnShape)
-                        .clickable(onClick = onOpenThemes)
-                        .testTag("open_themes_shortcut"),
-                    color = glassColor.copy(alpha = (glassColor.alpha + 0.16f).coerceAtMost(0.86f)),
-                    shape = heroBtnShape,
-                    border = BorderStroke(heroUiStyle.borderWidthDp.dp, middleAccent.copy(alpha = 0.55f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .themeSurfaceDecorator(
-                                mode = heroUiStyle.surfaceDecoratorMode,
-                                highlightColor = middleAccent,
-                                isActive = false
-                            )
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        ThemeDecoratedIcon(
-                            imageVector = Icons.Rounded.Wallpaper,
-                            contentDescription = "فتح الثيمات",
-                            tint = middleAccent,
-                            badgeMode = heroUiStyle.iconBadgeMode,
-                            iconSize = (18f * mScale).dp,
-                            containerSize = (24f * mScale).dp
-                        )
-                        Text(
-                            text = "الثيمات 4K",
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontSize = (12f * mScale.coerceIn(0.84f, 1.22f)).sp
-                            ),
-                            color = TextPrimary,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 30.dp)
-                            .clip(heroBtnShape)
-                            .clickable(onClick = onOpenCar3D)
-                            .testTag("open_car_3d_studio_button"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.78f)),
-                        shape = heroBtnShape,
-                        border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "3D",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.ExtraBold
-                            ),
-                            color = middleAccent,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 30.dp)
-                            .clip(heroBtnShape)
-                            .clickable {
-                                draftVehicleName = state.settings.vehicleName
-                                showEditNameDialog = true
-                            }
-                            .testTag("edit_vehicle_name_button"),
-                        color = glassColor.copy(alpha = (glassColor.alpha + 0.08f).coerceAtMost(0.72f)),
-                        shape = heroBtnShape,
-                        border = BorderStroke(0.8.dp, middleAccent.copy(alpha = 0.28f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = state.settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = if (isCompactHero) 10.sp else 11.sp
-                                ),
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "تعديل اسم السيارة",
-                                tint = middleAccent,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Interactive 3D Car Showcase Zone filling resized container cleanly
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Interactive3DHavalCarView(
-                    yawDeg = state.settings.carYawDeg,
-                    pitchDeg = state.settings.carPitchDeg,
-                    accentColor = middleAccent,
-                    contentDescription = "سيارتي ${state.settings.vehicleName}",
-                    enableDragRotation = enableCarDragRotation,
-                    showTurntableRing = true,
-                    onOrientationChanged = onSetCarOrientation,
-                    modifier = Modifier.fillMaxSize()
+                Text(
+                    text = "3D",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = ChakraPetchFontFamily,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = middleAccent,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun VehicleNameBadgeWidget(
+    vehicleName: String,
+    glassColor: Color,
+    hudBackgroundAlpha: Float,
+    scale: Float = 1.0f,
+    isEditMode: Boolean = false,
+    onLongPressEdit: (() -> Unit)? = null,
+    onUpdateVehicleName: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalCockpitAccent.current
+    val middleAccent = accent.middleIconColor
+    val uiStyle = LocalCockpitUiStyle.current
+    val cardShape = uiStyle.cardShape(compact = true)
+    val badgeScale = clampMiddleWidgetScale(scale)
+    var showEditNameDialog by remember { mutableStateOf(false) }
+    var draftVehicleName by remember(vehicleName) { mutableStateOf(vehicleName) }
+    val resolvedName = vehicleName.ifBlank { "هافال H9 بلاك إيديشن" }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(cardShape)
+                .then(
+                    if (!isEditMode) {
+                        Modifier.combinedClickable(
+                            onClick = {
+                                draftVehicleName = vehicleName
+                                showEditNameDialog = true
+                            },
+                            onLongClick = onLongPressEdit
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("edit_vehicle_name_button")
+        ) {
+            val fitScale = minOf(maxWidth.value / 172f, maxHeight.value / 42f).coerceIn(0.36f, 2.85f)
+            val eff = maxOf(fitScale, badgeScale * 0.85f).coerceIn(0.38f, 2.85f)
+            val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
+            val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
+            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
+            val iconSize = (13f * eff).dp.coerceIn(8.dp, 34.dp)
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.86f + 0.14f).coerceIn(0.24f, 0.86f)),
+                shape = cardShape,
+                border = BorderStroke(
+                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
+                    color = middleAccent.copy(alpha = 0.45f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = middleAccent,
+                            isActive = false
+                        )
+                        .padding(horizontal = hPad, vertical = vPad),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = resolvedName,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = fontSize
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 12.dp)))
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "تعديل اسم السيارة",
+                        tint = middleAccent,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
             }
         }
     }
@@ -1521,6 +1599,93 @@ private fun VehicleHeroPanel(
                     }
                 }
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ThemesShortcutWidget(
+    glassColor: Color,
+    hudBackgroundAlpha: Float,
+    middleBarScale: Float = 1.0f,
+    scale: Float = 1.0f,
+    isEditMode: Boolean = false,
+    onLongPressEdit: (() -> Unit)? = null,
+    onOpenThemes: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalCockpitAccent.current
+    val middleAccent = accent.middleIconColor
+    val uiStyle = LocalCockpitUiStyle.current
+    val cardShape = uiStyle.cardShape(compact = true)
+    val tScale = clampMiddleWidgetScale(scale)
+    val mScale = middleBarScale.coerceIn(0.80f, 1.30f)
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        BoxWithConstraints(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(cardShape)
+                .then(
+                    if (!isEditMode) {
+                        Modifier.combinedClickable(
+                            onClick = onOpenThemes,
+                            onLongClick = onLongPressEdit
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("open_themes_shortcut")
+        ) {
+            val fitScale = minOf(maxWidth.value / 140f, maxHeight.value / 44f).coerceIn(0.36f, 2.85f)
+            val eff = maxOf(fitScale, tScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
+            val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
+            val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
+            val iconSize = (18f * eff).dp.coerceIn(10.dp, 46.dp)
+            val badgeSize = (24f * eff).dp.coerceIn(14.dp, 58.dp)
+            val fontSize = (12f * eff).coerceIn(6.5f, 32f).sp
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
+                shape = cardShape,
+                border = BorderStroke(
+                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
+                    color = middleAccent.copy(alpha = 0.55f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = middleAccent,
+                            isActive = false
+                        )
+                        .padding(horizontal = hPad, vertical = vPad),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    ThemeDecoratedIcon(
+                        imageVector = Icons.Rounded.Wallpaper,
+                        contentDescription = "فتح الثيمات",
+                        tint = middleAccent,
+                        badgeMode = uiStyle.iconBadgeMode,
+                        iconSize = iconSize,
+                        containerSize = badgeSize
+                    )
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 12.dp)))
+                    Text(
+                        text = "الثيمات 4K",
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }

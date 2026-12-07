@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TireRepair
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -482,10 +483,12 @@ fun CockpitLayoutEditorContent(
             LayoutEditorSection.HOME_WIDGETS -> {
                 Text("تبويبات المنطقة الوسطى (اسحبها بحرية كاملة في الشاشة مع السماح بالتداخل والتكبير المباشر):", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val middleMeta = mapOf(
+                    "vehicle_badge" to Triple("أيقونة اسم السيارة (هافال H9)", Icons.Rounded.Edit, settings.showHomeVehicleBadge),
+                    "themes_4k" to Triple("أيقونة الثيمات 4K", Icons.Rounded.Wallpaper, settings.showHomeThemesShortcut),
                     "speedometer" to Triple("عداد السرعة وحد الطريق", Icons.Rounded.Speed, settings.showHomeSpeedometer),
                     "prayer_qibla" to Triple("الصلاة القادمة واتجاه القبلة", Icons.Rounded.Mosque, settings.showHomePrayerWidget),
                     "weather_widget" to Triple("الطقس ودرجة الحرارة", Icons.Rounded.WbSunny, settings.showHomeWeatherWidget),
-                    "vehicle_hero" to Triple("بطاقة السيارة 3D واسمها", Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero)
+                    "vehicle_hero" to Triple("السيارة التفاعلية 3D", Icons.Rounded.DirectionsCar, settings.showHomeVehicleHero)
                 )
                 val orderedMiddle = normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
                 orderedMiddle.forEachIndexed { idx, key ->
