@@ -4,10 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,9 +59,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.res.painterResource
+import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.TabColorConfig
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.CockpitDestination
-import com.example.ui.CockpitUiState
 import com.example.ui.theme.CockpitUiStylePreset
 import com.example.ui.theme.DockBarMode
 import com.example.ui.theme.LocalCockpitAccent
@@ -72,6 +72,24 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.ThemeDecoratedIcon
 import com.example.ui.theme.themeSurfaceDecorator
+
+@Immutable
+data class BottomDockRenderState(
+    val tabColors: TabColorConfig,
+    val bottomBarUnifiedColorArgb: Long?,
+    val hudBackgroundStyle: HudBackgroundStyle,
+    val tabBackgroundAlpha: Float,
+    val bottomBarIconsScale: Float,
+    val visibleDockTabs: List<String>,
+    val deviceAppsCount: Int,
+    val currentTrackTitle: String,
+    val oilRemainingPercent: Int,
+    val engineTempC: Int,
+    val frontLeftTirePsi: Int,
+    val isBluetoothConnected: Boolean,
+    val latitude: Double?,
+    val longitude: Double?
+)
 
 private data class BottomDockTab(
     val destination: CockpitDestination,
@@ -84,10 +102,9 @@ private data class BottomDockTab(
 @Composable
 fun BottomCarbonDock(
     currentDestination: CockpitDestination,
-    state: CockpitUiState,
+    dockState: BottomDockRenderState,
     onSelect: (CockpitDestination) -> Unit,
     onOpenLayoutEditor: () -> Unit = {},
-    onToggleEditLayoutMode: (Boolean) -> Unit = {},
     onMoveDockTab: (String, Int) -> Unit = { _, _ -> },
     onSwapDockTabs: (String, String) -> Unit = { _, _ -> },
     onSetDockTabVisible: (String, Boolean) -> Unit = { _, _ -> },
@@ -99,22 +116,22 @@ fun BottomCarbonDock(
     val accent = LocalCockpitAccent.current
     val uiStyle = LocalCockpitUiStyle.current
     val iconSet = uiStyle.iconSet
-    val tabColors = state.settings.tabColors
-    val unifiedBottomColor = state.settings.bottomBarUnifiedColorArgb?.let { Color(it.toInt()) }
+    val tabColors = dockState.tabColors
+    val unifiedBottomColor = dockState.bottomBarUnifiedColorArgb?.let { Color(it.toInt()) }
     val hasCustomBottomColor = unifiedBottomColor != null
-    val tabAlpha = state.settings.tabBackgroundAlpha.coerceIn(0.05f, 0.88f)
+    val tabAlpha = dockState.tabBackgroundAlpha.coerceIn(0.05f, 0.88f)
     val glassBase = resolveHudGlassColor(
-        style = state.settings.hudBackgroundStyle,
+        style = dockState.hudBackgroundStyle,
         accent = accent,
         alpha = tabAlpha
     )
-    val oilRemaining = state.maintenanceCards.firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
-    val bottomScale = state.settings.bottomBarIconsScale.coerceIn(0.75f, 1.45f)
+    val oilRemaining = dockState.oilRemainingPercent
+    val bottomScale = dockState.bottomBarIconsScale.coerceIn(0.75f, 1.45f)
     var selectedSwapRoute by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     fun launchGoogleMapsOrFallback() {
-        val lat = state.telemetry.latitude
-        val lon = state.telemetry.longitude
+        val lat = dockState.latitude
+        val lon = dockState.longitude
         val uri = if (lat != null && lon != null) {
             Uri.parse("geo:$lat,$lon?q=$lat,$lon")
         } else {
@@ -142,58 +159,60 @@ fun BottomCarbonDock(
         }
     }
 
-    val allTabsByRoute = mapOf(
-        CockpitDestination.APPS.route to BottomDockTab(
-            destination = CockpitDestination.APPS,
-            titleAr = "التطبيقات",
-            icon = iconSet.apps,
-            badgeText = "${state.deviceApps.size} تطبيق",
-            tabColor = unifiedBottomColor ?: tabColors.apps
-        ),
-        CockpitDestination.NAVIGATION.route to BottomDockTab(
-            destination = CockpitDestination.NAVIGATION,
-            titleAr = "الخرائط",
-            icon = iconSet.navigation,
-            badgeText = "قوقل ماب",
-            tabColor = unifiedBottomColor ?: tabColors.navigation
-        ),
-        CockpitDestination.MEDIA.route to BottomDockTab(
-            destination = CockpitDestination.MEDIA,
-            titleAr = "القرآن",
-            icon = iconSet.media,
-            badgeText = state.music.currentTrack.title,
-            tabColor = unifiedBottomColor ?: tabColors.media
-        ),
-        CockpitDestination.MAINTENANCE.route to BottomDockTab(
-            destination = CockpitDestination.MAINTENANCE,
-            titleAr = "الصيانة",
-            icon = iconSet.maintenance,
-            badgeText = "الزيت $oilRemaining%",
-            tabColor = unifiedBottomColor ?: tabColors.maintenance
-        ),
-        CockpitDestination.VEHICLE.route to BottomDockTab(
-            destination = CockpitDestination.VEHICLE,
-            titleAr = "السيارة",
-            icon = iconSet.vehicle,
-            badgeText = "${state.telemetry.engineTempC}°C • ${state.telemetry.frontLeftTire.pressurePsi} PSI",
-            tabColor = unifiedBottomColor ?: tabColors.vehicle
-        ),
-        CockpitDestination.CUSTOMIZE.route to BottomDockTab(
-            destination = CockpitDestination.CUSTOMIZE,
-            titleAr = "الإعدادات",
-            icon = iconSet.customize,
-            badgeText = "الثيمات والشفافية",
-            tabColor = unifiedBottomColor ?: tabColors.customize
-        ),
-        CockpitDestination.PHONE.route to BottomDockTab(
-            destination = CockpitDestination.PHONE,
-            titleAr = "الاتصال",
-            icon = iconSet.phone,
-            badgeText = if (state.connectivity.isBluetoothConnected) "جوال متصل" else "ربط الجوال",
-            tabColor = unifiedBottomColor ?: tabColors.phone
+    val tabs = remember(dockState, iconSet, unifiedBottomColor) {
+        val allTabsByRoute = mapOf(
+            CockpitDestination.APPS.route to BottomDockTab(
+                destination = CockpitDestination.APPS,
+                titleAr = "التطبيقات",
+                icon = iconSet.apps,
+                badgeText = "${dockState.deviceAppsCount} تطبيق",
+                tabColor = unifiedBottomColor ?: tabColors.apps
+            ),
+            CockpitDestination.NAVIGATION.route to BottomDockTab(
+                destination = CockpitDestination.NAVIGATION,
+                titleAr = "الخرائط",
+                icon = iconSet.navigation,
+                badgeText = "قوقل ماب",
+                tabColor = unifiedBottomColor ?: tabColors.navigation
+            ),
+            CockpitDestination.MEDIA.route to BottomDockTab(
+                destination = CockpitDestination.MEDIA,
+                titleAr = "القرآن",
+                icon = iconSet.media,
+                badgeText = dockState.currentTrackTitle,
+                tabColor = unifiedBottomColor ?: tabColors.media
+            ),
+            CockpitDestination.MAINTENANCE.route to BottomDockTab(
+                destination = CockpitDestination.MAINTENANCE,
+                titleAr = "الصيانة",
+                icon = iconSet.maintenance,
+                badgeText = "الزيت $oilRemaining%",
+                tabColor = unifiedBottomColor ?: tabColors.maintenance
+            ),
+            CockpitDestination.VEHICLE.route to BottomDockTab(
+                destination = CockpitDestination.VEHICLE,
+                titleAr = "السيارة",
+                icon = iconSet.vehicle,
+                badgeText = "${dockState.engineTempC}°C • ${dockState.frontLeftTirePsi} PSI",
+                tabColor = unifiedBottomColor ?: tabColors.vehicle
+            ),
+            CockpitDestination.CUSTOMIZE.route to BottomDockTab(
+                destination = CockpitDestination.CUSTOMIZE,
+                titleAr = "الإعدادات",
+                icon = iconSet.customize,
+                badgeText = "الثيمات والشفافية",
+                tabColor = unifiedBottomColor ?: tabColors.customize
+            ),
+            CockpitDestination.PHONE.route to BottomDockTab(
+                destination = CockpitDestination.PHONE,
+                titleAr = "الاتصال",
+                icon = iconSet.phone,
+                badgeText = if (dockState.isBluetoothConnected) "جوال متصل" else "ربط الجوال",
+                tabColor = unifiedBottomColor ?: tabColors.phone
+            )
         )
-    )
-    val tabs = state.settings.visibleDockTabs.mapNotNull { allTabsByRoute[it] }
+        dockState.visibleDockTabs.mapNotNull { allTabsByRoute[it] }
+    }
 
     fun handleTabTap(tab: BottomDockTab) {
         if (isEditLayoutMode) {
@@ -263,7 +282,6 @@ fun BottomCarbonDock(
                     isEditLayoutMode = isEditLayoutMode,
                     selectedSwapRoute = selectedSwapRoute,
                     onClickTab = ::handleTabTap,
-                    onLongClickTab = { onToggleEditLayoutMode(!isEditLayoutMode) },
                     onMoveDockTab = onMoveDockTab,
                     onSetDockTabVisible = onSetDockTabVisible
                 )
@@ -286,7 +304,6 @@ fun BottomCarbonDock(
                             canMoveEarlier = idx > 0,
                             canMoveLater = idx < tabs.lastIndex,
                             onClick = { handleTabTap(tab) },
-                            onLongClick = { onToggleEditLayoutMode(!isEditLayoutMode) },
                             onMoveEarlier = { onMoveDockTab(tab.destination.route, -1) },
                             onMoveLater = { onMoveDockTab(tab.destination.route, 1) },
                             onHideTab = { onSetDockTabVisible(tab.destination.route, false) },
@@ -315,7 +332,6 @@ fun BottomCarbonDock(
                             canMoveEarlier = idx > 0,
                             canMoveLater = idx < tabs.lastIndex,
                             onClick = { handleTabTap(tab) },
-                            onLongClick = { onToggleEditLayoutMode(!isEditLayoutMode) },
                             onMoveEarlier = { onMoveDockTab(tab.destination.route, -1) },
                             onMoveLater = { onMoveDockTab(tab.destination.route, 1) },
                             onHideTab = { onSetDockTabVisible(tab.destination.route, false) },
@@ -345,7 +361,6 @@ private fun ConnectedAndroidBottomBar(
     isEditLayoutMode: Boolean,
     selectedSwapRoute: String?,
     onClickTab: (BottomDockTab) -> Unit,
-    onLongClickTab: () -> Unit,
     onMoveDockTab: (String, Int) -> Unit,
     onSetDockTabVisible: (String, Boolean) -> Unit
 ) {
@@ -419,7 +434,6 @@ private fun ConnectedAndroidBottomBar(
                         canMoveEarlier = idx > 0,
                         canMoveLater = idx < tabs.lastIndex,
                         onClick = { onClickTab(tab) },
-                        onLongClick = onLongClickTab,
                         onMoveEarlier = { onMoveDockTab(tab.destination.route, -1) },
                         onMoveLater = { onMoveDockTab(tab.destination.route, 1) },
                         onHideTab = { onSetDockTabVisible(tab.destination.route, false) },
@@ -442,7 +456,6 @@ private fun ConnectedAndroidBottomBar(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ConnectedAndroidTabSlot(
     tab: BottomDockTab,
@@ -456,7 +469,6 @@ private fun ConnectedAndroidTabSlot(
     canMoveEarlier: Boolean,
     canMoveLater: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     onMoveEarlier: () -> Unit,
     onMoveLater: () -> Unit,
     onHideTab: () -> Unit,
@@ -489,10 +501,7 @@ private fun ConnectedAndroidTabSlot(
                     else -> Color.Transparent
                 }
             )
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
+            .clickable(onClick = onClick)
             .then(
                 if (isEditLayoutMode) {
                     Modifier.pointerInput(tab.destination.route) {
@@ -649,7 +658,6 @@ private fun ConnectedAndroidTabSlot(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DockTabItem(
     tab: BottomDockTab,
@@ -663,7 +671,6 @@ private fun DockTabItem(
     canMoveEarlier: Boolean,
     canMoveLater: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     onMoveEarlier: () -> Unit,
     onMoveLater: () -> Unit,
     onHideTab: () -> Unit,
@@ -696,10 +703,7 @@ private fun DockTabItem(
                     translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
                 }
                 .clip(tabShape)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick
-                )
+                .clickable(onClick = onClick)
                 .then(
                     if (isEditLayoutMode) {
                         Modifier.pointerInput(tab.destination.route) {

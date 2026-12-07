@@ -15,8 +15,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -309,13 +311,14 @@ fun MediaScreen(
     val currentTrack = music.currentTrack
     val visibleTracks = music.filteredTracksWithIndices
 
-    Column(
+    LazyColumn(
         modifier = modifier
-            .fillMaxWidth()
-            .padding(4.dp)
+            .fillMaxSize()
             .testTag("quran_radio_screen"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "quran_hero_player") {
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
@@ -542,118 +545,125 @@ fun MediaScreen(
                 }
             }
         }
+        }
 
-        // Stations & Reciters Filter + List
-        Surface(
-            color = CockpitCard,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, CockpitOutline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Stations & Reciters Filter Header
+        item(key = "quran_stations_filter") {
+            Surface(
+                color = CockpitCard,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, CockpitOutline),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "قنوات القرآن والسيرة والمشايخ (${music.tracks.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = textColors.heading
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    QuranStationCategory.entries.forEach { category ->
-                        val selected = category == music.selectedCategory
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onSelectCategory(category) }
-                                .testTag("quran_category_${category.id}"),
-                            color = if (selected) accent.primary else CockpitCardElevated,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = category.labelAr,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (selected) ObsidianBlack else textColors.primary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (visibleTracks.isEmpty()) {
                     Text(
-                        text = "لا توجد تلاوات في هذا القسم حالياً — يمكنك اختيار ملف صوتي من الجهاز بالأعلى.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = textColors.secondary,
-                        modifier = Modifier.padding(vertical = 10.dp)
+                        text = "قنوات القرآن والسيرة والمشايخ (${music.tracks.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = textColors.heading
                     )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.heightIn(max = 310.dp)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(visibleTracks, key = { it.second.id }) { (actualIndex, item) ->
-                            val active = actualIndex == music.currentIndex
+                        QuranStationCategory.entries.forEach { category ->
+                            val selected = category == music.selectedCategory
                             Surface(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectTrack(actualIndex) }
-                                    .testTag("quran_station_${item.id}"),
-                                color = if (active) accent.primarySoft else CockpitCardElevated,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectCategory(category) }
+                                    .testTag("quran_category_${category.id}"),
+                                color = if (selected) accent.primary else CockpitCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (selected) accent.primary else CockpitOutline)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (item.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = if (active) accent.primary else textColors.secondary
-                                        )
-                                        Column {
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = if (active) accent.primary else textColors.primary,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = item.artist,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = textColors.secondary
-                                            )
-                                        }
-                                    }
                                     Text(
-                                        text = if (item.isLiveStream) "مباشر" else formatTime(item.durationSeconds),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (active) StatusOptimal else accent.primary
+                                        text = category.labelAr,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (selected) ObsidianBlack else textColors.primary
                                     )
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        if (visibleTracks.isEmpty()) {
+            item(key = "quran_empty_stations") {
+                Surface(
+                    color = CockpitCard,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, CockpitOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "لا توجد تلاوات في هذا القسم حالياً — يمكنك اختيار ملف صوتي من الجهاز بالأعلى.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = textColors.secondary,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+        } else {
+            items(visibleTracks, key = { it.second.id }) { (actualIndex, item) ->
+                val active = actualIndex == music.currentIndex
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectTrack(actualIndex) }
+                        .testTag("quran_station_${item.id}"),
+                    color = if (active) accent.primarySoft else CockpitCardElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (item.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = if (active) accent.primary else textColors.secondary
+                            )
+                            Column {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (active) accent.primary else textColors.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = item.artist,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = textColors.secondary
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (item.isLiveStream) "مباشر" else formatTime(item.durationSeconds),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (active) StatusOptimal else accent.primary
+                        )
                     }
                 }
             }

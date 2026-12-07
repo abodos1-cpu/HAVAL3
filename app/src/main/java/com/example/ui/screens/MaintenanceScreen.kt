@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -117,13 +118,14 @@ fun MaintenanceDashboardScreen(
     var editingIntervalItem by remember { mutableStateOf<MaintenanceItemEntity?>(null) }
     var pendingResetItem by remember { mutableStateOf<MaintenanceCardModel?>(null) }
 
-    Column(
+    LazyColumn(
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .testTag("maintenance_dashboard_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Mileage Tracking Hero Banner
+        item(key = "maintenance_hero_banner") {
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
@@ -270,9 +272,10 @@ fun MaintenanceDashboardScreen(
                 }
             }
         }
+        }
 
         // Maintenance Item Cards (Oil, Gearbox, Fuel Filter + Any Custom Reminders)
-        cards.forEach { card ->
+        items(cards, key = { it.entity.id }) { card ->
             MaintenanceDetailedCard(
                 card = card,
                 accentColor = accent.primary,
@@ -290,66 +293,65 @@ fun MaintenanceDashboardScreen(
             )
         }
 
-        // Service History Log
-        Surface(
-            color = CockpitCard,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, CockpitOutline),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+        // Service History Log Header
+        item(key = "maintenance_history_header") {
+            Surface(
+                color = CockpitCard,
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.dp, CockpitOutline),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = accent.primary)
-                    Text("سجل الصيانات السابقة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                }
-
-                if (history.isEmpty()) {
-                    Text(
-                        text = "لم يتم تسجيل عمليات إعادة تعيين بعد. اضغط «إعادة تعيين» بعد إتمام أي صيانة لتوثيقها هنا.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary
-                    )
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.heightIn(max = 220.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(history) { entry ->
-                            Surface(
-                                color = CockpitCardElevated,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, CockpitOutline),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(entry.itemTitleAr, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                                        Text(entry.notes, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                                    }
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "${String.format("%,.0f", entry.odometerKm)} كم",
-                                            style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                            color = accent.primary
-                                        )
-                                        Text(
-                                            text = formatArabicDate(entry.serviceDateMillis),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                    }
-                                }
-                            }
+                        Icon(Icons.Rounded.History, contentDescription = null, tint = accent.primary)
+                        Text("سجل الصيانات السابقة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    }
+
+                    if (history.isEmpty()) {
+                        Text(
+                            text = "لم يتم تسجيل عمليات إعادة تعيين بعد. اضغط «إعادة تعيين» بعد إتمام أي صيانة لتوثيقها هنا.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        if (history.isNotEmpty()) {
+            itemsIndexed(history, key = { idx, entry -> "${entry.id}_$idx" }) { _, entry ->
+                Surface(
+                    color = CockpitCardElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CockpitOutline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(entry.itemTitleAr, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                            Text(entry.notes, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "${String.format("%,.0f", entry.odometerKm)} كم",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
+                                color = accent.primary
+                            )
+                            Text(
+                                text = formatArabicDate(entry.serviceDateMillis),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }

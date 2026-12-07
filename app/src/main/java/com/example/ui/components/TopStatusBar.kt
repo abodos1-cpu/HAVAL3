@@ -808,8 +808,8 @@ private fun HavalLogoHeader(
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
-    val logoWidth = if (compact) 136.dp else 172.dp
-    val logoHeight = if (compact) 33.dp else 42.dp
+    val logoWidth = if (compact) 148.dp else 192.dp
+    val logoHeight = if (compact) 30.dp else 36.dp
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
@@ -829,8 +829,8 @@ private fun HavalLogoHeader(
             )
         }
         Image(
-            painter = painterResource(id = R.drawable.ic_haval_official_logo),
-            contentDescription = "شعار هافال الرسمي",
+            painter = painterResource(id = R.drawable.img_haval_new_logo),
+            contentDescription = "شعار هافال الجديد",
             contentScale = androidx.compose.ui.layout.ContentScale.Fit,
             modifier = Modifier.size(width = logoWidth, height = logoHeight)
         )

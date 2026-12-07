@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.preferences.ScreenDimensionMode
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.components.BottomCarbonDock
+import com.example.ui.components.BottomDockRenderState
 import com.example.ui.components.CockpitLayoutEditorDialog
 import com.example.ui.components.FloatingMiniMapOverlay
 import com.example.ui.components.HomeCockpitStage
@@ -416,64 +417,54 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
 
                                     CockpitDestination.MAINTENANCE -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                            ) {
-                                                MaintenanceDashboardScreen(
-                                                    odometerKm = state.settings.odometerKm,
-                                                    tripKm = state.settings.tripKm,
-                                                    cards = state.maintenanceCards,
-                                                    history = state.serviceHistory,
-                                                    onUpdateOdometer = viewModel::updateOdometer,
-                                                    onAddDemoMileage = viewModel::addDemoMileage,
-                                                    onResetTrip = viewModel::resetTripMeter,
-                                                    onResetItem = viewModel::resetMaintenanceItem,
-                                                    onUpdateInterval = viewModel::updateMaintenanceInterval,
-                                                    onAddCustomReminder = viewModel::addCustomMaintenanceReminder,
-                                                    onUpdateCustomReminder = viewModel::updateCustomMaintenanceReminder,
-                                                    onDeleteCustomReminder = viewModel::deleteCustomMaintenanceReminder
-                                                )
-                                            }
-                                        }
+                                        MaintenanceDashboardScreen(
+                                            odometerKm = state.settings.odometerKm,
+                                            tripKm = state.settings.tripKm,
+                                            cards = state.maintenanceCards,
+                                            history = state.serviceHistory,
+                                            onUpdateOdometer = viewModel::updateOdometer,
+                                            onAddDemoMileage = viewModel::addDemoMileage,
+                                            onResetTrip = viewModel::resetTripMeter,
+                                            onResetItem = viewModel::resetMaintenanceItem,
+                                            onUpdateInterval = viewModel::updateMaintenanceInterval,
+                                            onAddCustomReminder = viewModel::addCustomMaintenanceReminder,
+                                            onUpdateCustomReminder = viewModel::updateCustomMaintenanceReminder,
+                                            onDeleteCustomReminder = viewModel::deleteCustomMaintenanceReminder,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
 
-                                        CockpitDestination.NAVIGATION -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                            ) {
-                                                NavigationScreen(
-                                                    telemetry = state.telemetry,
-                                                    hasLocationPermission = state.hasLocationPermission,
-                                                    isInternetConnected = state.connectivity.isInternetConnected,
-                                                    onRequestLocationPermission = requestLocationPermissions
-                                                )
-                                            }
+                                    CockpitDestination.NAVIGATION -> {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .verticalScroll(rememberScrollState())
+                                        ) {
+                                            NavigationScreen(
+                                                telemetry = state.telemetry,
+                                                hasLocationPermission = state.hasLocationPermission,
+                                                isInternetConnected = state.connectivity.isInternetConnected,
+                                                onRequestLocationPermission = requestLocationPermissions
+                                            )
                                         }
+                                    }
 
-                                        CockpitDestination.MEDIA -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                            ) {
-                                                MediaScreen(
-                                                    music = state.music,
-                                                    onSelectCategory = viewModel::selectQuranCategory,
-                                                    onTogglePlayPause = viewModel::togglePlayPause,
-                                                    onNext = viewModel::nextTrack,
-                                                    onPrevious = viewModel::previousTrack,
-                                                    onSelectTrack = viewModel::selectTrack,
-                                                    onSeek = viewModel::seekMusic,
-                                                    onVolumeChange = viewModel::setMusicVolume,
-                                                    onToggleShuffle = viewModel::toggleMusicShuffle,
-                                                    onToggleRepeat = viewModel::toggleMusicRepeat,
-                                                    onAddLocalAudio = viewModel::addLocalAudioFile
-                                                )
-                                            }
-                                        }
+                                    CockpitDestination.MEDIA -> {
+                                        MediaScreen(
+                                            music = state.music,
+                                            onSelectCategory = viewModel::selectQuranCategory,
+                                            onTogglePlayPause = viewModel::togglePlayPause,
+                                            onNext = viewModel::nextTrack,
+                                            onPrevious = viewModel::previousTrack,
+                                            onSelectTrack = viewModel::selectTrack,
+                                            onSeek = viewModel::seekMusic,
+                                            onVolumeChange = viewModel::setMusicVolume,
+                                            onToggleShuffle = viewModel::toggleMusicShuffle,
+                                            onToggleRepeat = viewModel::toggleMusicRepeat,
+                                            onAddLocalAudio = viewModel::addLocalAudioFile,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
 
                                         CockpitDestination.VEHICLE -> {
                                             Box(
@@ -497,118 +488,145 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             }
                                         }
 
-                                        CockpitDestination.CUSTOMIZE -> {
-                                            val customizeScrollState = rememberScrollState()
-                                            LaunchedEffect(customizationSection) {
-                                                customizeScrollState.scrollTo(0)
-                                            }
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(customizeScrollState)
-                                            ) {
-                                                CustomizationScreen(
-                                                    settings = state.settings,
-                                                    screenMetrics = metricsInfo,
-                                                    selectedSection = customizationSection,
-                                                    onSelectSection = { customizationSection = it },
-                                                    isEditLayoutMode = isEditLayoutMode,
-                                                    onToggleEditLayoutMode = {
-                                                        isEditLayoutMode = it
-                                                        if (it) currentDestination = CockpitDestination.COCKPIT
-                                                    },
-                                                    onSetDockTabVisible = viewModel::setDockTabVisible,
-                                                    onMoveDockTab = viewModel::moveDockTab,
-                                                    onSetHomeWidgetVisible = viewModel::setHomeWidgetVisible,
-                                                    onMoveHomeBottomTile = viewModel::moveHomeBottomTile,
-                                                    onSetTopIconVisible = viewModel::setTopIconVisible,
-                                                    onMoveTopIcon = viewModel::moveTopIcon,
-                                                    onResetLayoutToDefault = viewModel::resetLayoutToDefault,
-                                                    onNavigate = {
-                                                        isEditLayoutMode = false
-                                                        customizationSection = CustomizationSection.ALL
-                                                        currentDestination = it
-                                                    },
-                                                    onTripScaleChange = viewModel::setTripCustomScale,
-                                                    onToggleTripBackgroundTracking = viewModel::setTripBackgroundTrackingEnabled,
-                                                    onResetAllTrips = viewModel::resetAllTripMeters,
-                                                    onApplyReadyThemePreset = viewModel::applyReadyThemePreset,
-                                                    onSelectBackgroundScene = viewModel::selectBackgroundScene,
-                                                    onSelectAccentTheme = viewModel::selectAccentTheme,
-                                                    onSetTabColor = viewModel::setTabColor,
-                                                    onSetAllTabsColor = viewModel::setAllTabsColor,
-                                                    onSetCustomAccentColor = viewModel::setCustomAccentColor,
-                                                    onSetTopIconsColor = viewModel::setTopIconsColor,
-                                                    onSetMiddleIconsColor = viewModel::setMiddleIconsColor,
-                                                    onSetBottomBarUnifiedColor = viewModel::setBottomBarUnifiedColor,
-                                                    onSetUnifiedAllColors = viewModel::setUnifiedAllColors,
-                                                    onResetCustomColorsToDefault = viewModel::resetCustomColorsToThemeDefault,
-                                                    onHudBackgroundStyleChange = viewModel::setHudBackgroundStyle,
-                                                    onAllTransparencyChange = viewModel::setAllTransparency,
-                                                    onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
-                                                    onTabBackgroundAlphaChange = viewModel::setTabBackgroundAlpha,
-                                                    onCompassScaleChange = viewModel::setCompassCustomScale,
-                                                    onUpdateVehicleName = viewModel::setVehicleName,
-                                                    onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
-                                                    onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                    onSpeedometerCustomScaleChange = viewModel::setSpeedometerCustomScale,
-                                                    onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
-                                                    onSelectScreenMode = viewModel::setScreenDimensionMode,
-                                                    onToggleAutoUiScale = viewModel::setAutoUiScale,
-                                                    onManualUiScaleChange = viewModel::setManualUiScale,
-                                                    onCarSplitRatioChange = viewModel::setCarSplitRatio,
-                                                    onScreenMarginChange = viewModel::setScreenMarginDp,
-                                                    onLeftDockSafePaddingChange = viewModel::setLeftDockSafePaddingDp,
-                                                    onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
-                                                    onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
-                                                    onTopBarScaleChange = viewModel::setTopBarIconsScale,
-                                                    onMiddleBarScaleChange = viewModel::setMiddleBarIconsScale,
-                                                    onBottomBarScaleChange = viewModel::setBottomBarIconsScale,
-                                                    onAllBarsScaleChange = viewModel::setAllBarsIconsScale,
-                                                    onResetBarsScaleToDefault = viewModel::resetBarsIconsScaleToDefault,
-                                                    onResetScreenDimensionsAuto = viewModel::resetScreenDimensionsToAuto,
-                                                    onSelectFontFamily = viewModel::setFontFamilyPreset,
-                                                    onFontScaleChange = viewModel::setFontScaleMultiplier,
-                                                    onToggleBoldText = viewModel::setBoldTextEnabled,
-                                                    onSelectFontColor = viewModel::setFontColorPreset,
-                                                    onEyeComfortChange = viewModel::setEyeComfortLevel,
-                                                    onPressureUnitChange = viewModel::setTirePressureUnit,
-                                                    onSpeedLimitChange = viewModel::setSpeedLimitKmh,
-                                                    onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
-                                                    onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
-                                                    onEngineTempWarningChange = viewModel::setEngineTempWarningC,
-                                                    onGearboxTempWarningChange = viewModel::setGearboxTempWarningC,
-                                                    onTirePressureAlertPsiChange = viewModel::setTirePressureAlertPsi,
-                                                    onToggleTireTest = viewModel::toggleLowTirePressureDemo,
-                                                    obdSnapshot = state.obdSnapshot,
-                                                    onToggleObdAutoConnect = viewModel::setObdAutoConnect,
-                                                    onSelectObdAdapterType = viewModel::setObdAdapterType,
-                                                    onOpenObdDevicePicker = openObdPickerWithPermission,
-                                                    onAutoConnectObdNow = viewModel::autoConnectObdNow,
-                                                    onDisconnectObd = viewModel::disconnectObd
-                                                )
-                                            }
-                                        }
+                                    CockpitDestination.CUSTOMIZE -> {
+                                        CustomizationScreen(
+                                            settings = state.settings,
+                                            screenMetrics = metricsInfo,
+                                            selectedSection = customizationSection,
+                                            onSelectSection = { customizationSection = it },
+                                            isEditLayoutMode = isEditLayoutMode,
+                                            onToggleEditLayoutMode = {
+                                                isEditLayoutMode = it
+                                                if (it) currentDestination = CockpitDestination.COCKPIT
+                                            },
+                                            onSetDockTabVisible = viewModel::setDockTabVisible,
+                                            onMoveDockTab = viewModel::moveDockTab,
+                                            onSetHomeWidgetVisible = viewModel::setHomeWidgetVisible,
+                                            onMoveHomeBottomTile = viewModel::moveHomeBottomTile,
+                                            onSetTopIconVisible = viewModel::setTopIconVisible,
+                                            onMoveTopIcon = viewModel::moveTopIcon,
+                                            onResetLayoutToDefault = viewModel::resetLayoutToDefault,
+                                            onNavigate = {
+                                                isEditLayoutMode = false
+                                                customizationSection = CustomizationSection.ALL
+                                                currentDestination = it
+                                            },
+                                            onTripScaleChange = viewModel::setTripCustomScale,
+                                            onToggleTripBackgroundTracking = viewModel::setTripBackgroundTrackingEnabled,
+                                            onResetAllTrips = viewModel::resetAllTripMeters,
+                                            onApplyReadyThemePreset = viewModel::applyReadyThemePreset,
+                                            onSelectBackgroundScene = viewModel::selectBackgroundScene,
+                                            onSelectAccentTheme = viewModel::selectAccentTheme,
+                                            onSetTabColor = viewModel::setTabColor,
+                                            onSetAllTabsColor = viewModel::setAllTabsColor,
+                                            onSetCustomAccentColor = viewModel::setCustomAccentColor,
+                                            onSetTopIconsColor = viewModel::setTopIconsColor,
+                                            onSetMiddleIconsColor = viewModel::setMiddleIconsColor,
+                                            onSetBottomBarUnifiedColor = viewModel::setBottomBarUnifiedColor,
+                                            onSetUnifiedAllColors = viewModel::setUnifiedAllColors,
+                                            onResetCustomColorsToDefault = viewModel::resetCustomColorsToThemeDefault,
+                                            onHudBackgroundStyleChange = viewModel::setHudBackgroundStyle,
+                                            onAllTransparencyChange = viewModel::setAllTransparency,
+                                            onHudBackgroundAlphaChange = viewModel::setHudBackgroundAlpha,
+                                            onTabBackgroundAlphaChange = viewModel::setTabBackgroundAlpha,
+                                            onCompassScaleChange = viewModel::setCompassCustomScale,
+                                            onUpdateVehicleName = viewModel::setVehicleName,
+                                            onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
+                                            onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
+                                            onSpeedometerCustomScaleChange = viewModel::setSpeedometerCustomScale,
+                                            onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
+                                            onSelectScreenMode = viewModel::setScreenDimensionMode,
+                                            onToggleAutoUiScale = viewModel::setAutoUiScale,
+                                            onManualUiScaleChange = viewModel::setManualUiScale,
+                                            onCarSplitRatioChange = viewModel::setCarSplitRatio,
+                                            onScreenMarginChange = viewModel::setScreenMarginDp,
+                                            onLeftDockSafePaddingChange = viewModel::setLeftDockSafePaddingDp,
+                                            onToggleTopBarAutoMode = viewModel::setTopBarAutoMode,
+                                            onSelectTopBarAlignment = viewModel::setTopBarIconsAlignment,
+                                            onTopBarScaleChange = viewModel::setTopBarIconsScale,
+                                            onMiddleBarScaleChange = viewModel::setMiddleBarIconsScale,
+                                            onBottomBarScaleChange = viewModel::setBottomBarIconsScale,
+                                            onAllBarsScaleChange = viewModel::setAllBarsIconsScale,
+                                            onResetBarsScaleToDefault = viewModel::resetBarsIconsScaleToDefault,
+                                            onResetScreenDimensionsAuto = viewModel::resetScreenDimensionsToAuto,
+                                            onSelectFontFamily = viewModel::setFontFamilyPreset,
+                                            onFontScaleChange = viewModel::setFontScaleMultiplier,
+                                            onToggleBoldText = viewModel::setBoldTextEnabled,
+                                            onSelectFontColor = viewModel::setFontColorPreset,
+                                            onEyeComfortChange = viewModel::setEyeComfortLevel,
+                                            onPressureUnitChange = viewModel::setTirePressureUnit,
+                                            onSpeedLimitChange = viewModel::setSpeedLimitKmh,
+                                            onToggleGpsAutoSpeedLimit = viewModel::setGpsAutoSpeedLimit,
+                                            onToggleSpeedAlertSound = viewModel::setSpeedAlertSoundEnabled,
+                                            onEngineTempWarningChange = viewModel::setEngineTempWarningC,
+                                            onGearboxTempWarningChange = viewModel::setGearboxTempWarningC,
+                                            onTirePressureAlertPsiChange = viewModel::setTirePressureAlertPsi,
+                                            onToggleTireTest = viewModel::toggleLowTirePressureDemo,
+                                            obdSnapshot = state.obdSnapshot,
+                                            onToggleObdAutoConnect = viewModel::setObdAutoConnect,
+                                            onSelectObdAdapterType = viewModel::setObdAdapterType,
+                                            onOpenObdDevicePicker = openObdPickerWithPermission,
+                                            onAutoConnectObdNow = viewModel::autoConnectObdNow,
+                                            onDisconnectObd = viewModel::disconnectObd,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
 
-                                        CockpitDestination.PHONE -> {
-                                            PhoneDialerScreen(
-                                                connectivity = state.connectivity,
-                                                hudBackgroundStyle = state.settings.hudBackgroundStyle,
-                                                hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
-                                                preferredPhoneAppPackage = state.settings.preferredPhoneAppPackage,
-                                                onSelectPreferredPhoneApp = viewModel::setPreferredPhoneAppPackage,
-                                                onRequestBluetoothPermission = {
-                                                    bluetoothPermissionLauncher.launch(bluetoothPermissions)
-                                                },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
+                                    CockpitDestination.PHONE -> {
+                                        PhoneDialerScreen(
+                                            connectivity = state.connectivity,
+                                            hudBackgroundStyle = state.settings.hudBackgroundStyle,
+                                            hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
+                                            preferredPhoneAppPackage = state.settings.preferredPhoneAppPackage,
+                                            onSelectPreferredPhoneApp = viewModel::setPreferredPhoneAppPackage,
+                                            onRequestBluetoothPermission = {
+                                                bluetoothPermissionLauncher.launch(bluetoothPermissions)
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
+                            }
+
+                            val oilRemainingPercent = state.maintenanceCards
+                                .firstOrNull { it.entity.id == "engine_oil" }?.remainingPercent ?: 100
+                            val dockRenderState = remember(
+                                state.settings.tabColors,
+                                state.settings.bottomBarUnifiedColorArgb,
+                                state.settings.hudBackgroundStyle,
+                                state.settings.tabBackgroundAlpha,
+                                state.settings.bottomBarIconsScale,
+                                state.settings.visibleDockTabs,
+                                state.deviceApps.size,
+                                state.music.currentTrack.title,
+                                oilRemainingPercent,
+                                state.telemetry.engineTempC,
+                                state.telemetry.frontLeftTire.pressurePsi,
+                                state.connectivity.isBluetoothConnected,
+                                state.telemetry.latitude,
+                                state.telemetry.longitude
+                            ) {
+                                BottomDockRenderState(
+                                    tabColors = state.settings.tabColors,
+                                    bottomBarUnifiedColorArgb = state.settings.bottomBarUnifiedColorArgb,
+                                    hudBackgroundStyle = state.settings.hudBackgroundStyle,
+                                    tabBackgroundAlpha = state.settings.tabBackgroundAlpha,
+                                    bottomBarIconsScale = state.settings.bottomBarIconsScale,
+                                    visibleDockTabs = state.settings.visibleDockTabs,
+                                    deviceAppsCount = state.deviceApps.size,
+                                    currentTrackTitle = state.music.currentTrack.title,
+                                    oilRemainingPercent = oilRemainingPercent,
+                                    engineTempC = state.telemetry.engineTempC,
+                                    frontLeftTirePsi = state.telemetry.frontLeftTire.pressurePsi,
+                                    isBluetoothConnected = state.connectivity.isBluetoothConnected,
+                                    latitude = state.telemetry.latitude,
+                                    longitude = state.telemetry.longitude
+                                )
                             }
 
                             BottomCarbonDock(
                                 currentDestination = currentDestination,
-                                state = state,
+                                dockState = dockRenderState,
                                 isShortScreen = isShortScreen,
                                 isEditLayoutMode = isEditLayoutMode,
                                 onSelect = {
@@ -618,10 +636,6 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     currentDestination = it
                                 },
                                 onOpenLayoutEditor = { showLayoutEditorDialog = true },
-                                onToggleEditLayoutMode = {
-                                    isEditLayoutMode = it
-                                    if (it) currentDestination = CockpitDestination.COCKPIT
-                                },
                                 onMoveDockTab = viewModel::moveDockTab,
                                 onSwapDockTabs = viewModel::swapDockTabs,
                                 onSetDockTabVisible = viewModel::setDockTabVisible

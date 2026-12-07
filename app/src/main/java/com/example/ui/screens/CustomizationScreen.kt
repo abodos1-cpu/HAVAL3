@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,10 +67,12 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,6 +127,8 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.ThemeDecoratedIcon
 import com.example.ui.theme.fontFamilyForPreset
 import com.example.ui.theme.themeSurfaceDecorator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 enum class CustomizationSection {
@@ -215,23 +223,38 @@ fun CustomizationScreen(
     var showEditNameDialog by remember { mutableStateOf(false) }
     var draftVehicleName by remember(settings.vehicleName) { mutableStateOf(settings.vehicleName) }
 
-    val editableTabs = listOf(
-        CockpitDestination.APPS to "التطبيقات",
-        CockpitDestination.NAVIGATION to "الخرائط",
-        CockpitDestination.MEDIA to "القرآن",
-        CockpitDestination.MAINTENANCE to "الصيانة",
-        CockpitDestination.VEHICLE to "السيارة",
-        CockpitDestination.CUSTOMIZE to "الإعدادات",
-        CockpitDestination.PHONE to "الاتصال"
-    )
+    val editableTabs = remember {
+        listOf(
+            CockpitDestination.APPS to "التطبيقات",
+            CockpitDestination.NAVIGATION to "الخرائط",
+            CockpitDestination.MEDIA to "القرآن",
+            CockpitDestination.MAINTENANCE to "الصيانة",
+            CockpitDestination.VEHICLE to "السيارة",
+            CockpitDestination.CUSTOMIZE to "الإعدادات",
+            CockpitDestination.PHONE to "الاتصال"
+        )
+    }
+    val sceneRows = remember { CockpitBackgroundScene.entries.chunked(3) }
+    var themesSubFilter by remember { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
+    val isDefaultLauncher by produceState(initialValue = false, context) {
+        value = withContext(Dispatchers.IO) {
+            LauncherUtils.isDefaultHomeLauncher(context)
+        }
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedSection) {
+        listState.scrollToItem(0)
+    }
 
-    Column(
+    LazyColumn(
+        state = listState,
         modifier = modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .testTag("customization_screen"),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // Quick Top Section Switcher (Direct Themes vs All Settings)
+        item(key = "section_switcher") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -305,9 +328,11 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         if (selectedSection == CustomizationSection.ALL) {
         // Vehicle Hero Banner with Editable Vehicle Name
+        item(key = "vehicle_hero_banner") {
         Surface(
             color = CockpitCard,
             shape = RoundedCornerShape(24.dp),
@@ -396,61 +421,10 @@ fun CustomizationScreen(
                 }
             }
         }
-
-        if (showEditNameDialog) {
-            AlertDialog(
-                onDismissRequest = { showEditNameDialog = false },
-                containerColor = CockpitCard,
-                titleContentColor = textColors.heading,
-                textContentColor = textColors.secondary,
-                title = { Text("تعديل اسم السيارة", style = MaterialTheme.typography.titleLarge) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = draftVehicleName,
-                            onValueChange = { draftVehicleName = it },
-                            singleLine = true,
-                            label = { Text("اسم السيارة") },
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = accent.primary,
-                                unfocusedBorderColor = CockpitOutline,
-                                focusedTextColor = textColors.primary,
-                                unfocusedTextColor = textColors.primary
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        TextButton(onClick = { draftVehicleName = "هافال H9 بلاك إيديشن" }) {
-                            Text("استعادة الافتراضي", color = accent.primary)
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            onUpdateVehicleName(draftVehicleName)
-                            Toast.makeText(context, "تم حفظ اسم السيارة ✓", Toast.LENGTH_SHORT).show()
-                            showEditNameDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent.primary,
-                            contentColor = ObsidianBlack
-                        )
-                    ) {
-                        Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("حفظ", fontWeight = FontWeight.Bold)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showEditNameDialog = false }) {
-                        Text("إلغاء", color = TextSecondary)
-                    }
-                }
-            )
         }
 
         // 0. Android Car Home Launcher Mode & Instant Revert
-        val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(context)
+        item(key = "home_launcher_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -535,22 +509,28 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 0.05 In-App GitHub Release Auto-Updater (abodos1-cpu/HAVAL3)
-        AppUpdateCard(cardGlassColor = cardGlassColor)
+        item(key = "app_update_card") {
+            AppUpdateCard(cardGlassColor = cardGlassColor)
+        }
 
         // 0.1 OBD-II Multi-Adapter Connection (HAVAL H9 + Auto-Connect)
-        Obd2ConnectionCard(
-            settings = settings,
-            obdSnapshot = obdSnapshot,
-            onToggleAutoConnect = onToggleObdAutoConnect,
-            onSelectAdapterType = onSelectObdAdapterType,
-            onOpenDevicePicker = onOpenObdDevicePicker,
-            onAutoConnectNow = onAutoConnectObdNow,
-            onDisconnect = onDisconnectObd
-        )
+        item(key = "obd2_connection_card") {
+            Obd2ConnectionCard(
+                settings = settings,
+                obdSnapshot = obdSnapshot,
+                onToggleAutoConnect = onToggleObdAutoConnect,
+                onSelectAdapterType = onSelectObdAdapterType,
+                onOpenDevicePicker = onOpenObdDevicePicker,
+                onAutoConnectNow = onAutoConnectObdNow,
+                onDisconnect = onDisconnectObd
+            )
+        }
 
         // 0.2 Screen Dimensions, Top Bar Alignment/Size/Auto Mode & All-Screen Adaptation
+        item(key = "screen_dimensions_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -587,8 +567,10 @@ fun CustomizationScreen(
                 )
             }
         }
+        }
 
         // 0.5 Easy Tab & Icon Management + Quick Navigation
+        item(key = "settings_layout_editor_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -624,11 +606,11 @@ fun CustomizationScreen(
                 )
             }
         }
+        }
         } // end ALL pre-themes settings
 
-        var themesSubFilter by remember { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
-
         if (selectedSection == CustomizationSection.THEMES) {
+            item(key = "themes_subfilter_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -667,231 +649,240 @@ fun CustomizationScreen(
                     }
                 }
             }
+            }
         }
 
         // 1. 15 Full UI + Icon + Shape Themes (completely independent from background wallpaper photos)
         if (selectedSection == CustomizationSection.ALL || themesSubFilter != 2) {
-        Surface(
-            color = cardGlassColor,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, CockpitOutline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("themes_presets_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SectionHeaderWithSave(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "ثيمات كاملة بأشكال وتبويبات وأيقونات مختلفة (${ReadyThemePresets.presets.size} ثيماً)",
-                    saveTag = "save_themes_button",
-                    toastText = "تم حفظ الثيم المختار ✓"
-                )
-                Text(
-                    text = "يغيّر شكل التبويبات وحزمة الأيقونات والعداد والألوان والخط بالكامل — دون تغيير صورة الخلفية:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = textColors.secondary
-                )
+            item(key = "themes_presets_header") {
+                Surface(
+                    color = cardGlassColor,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, CockpitOutline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("themes_presets_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SectionHeaderWithSave(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = "ثيمات كاملة بأشكال وتبويبات وأيقونات مختلفة (${ReadyThemePresets.presets.size} ثيماً)",
+                            saveTag = "save_themes_button",
+                            toastText = "تم حفظ الثيم المختار ✓"
+                        )
+                        Text(
+                            text = "يغيّر شكل التبويبات وحزمة الأيقونات والعداد والألوان والخط بالكامل — دون تغيير صورة الخلفية:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColors.secondary
+                        )
+                    }
+                }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReadyThemePresets.presets.forEach { preset ->
-                        val active = preset.uiStylePreset == settings.uiStylePreset &&
-                            preset.accent == settings.accentTheme &&
-                            preset.speedometerStyle == settings.speedometerStyle &&
-                            preset.hudBackgroundStyle == settings.hudBackgroundStyle
-                        val presetCardShape = preset.uiStylePreset.cardShape(compact = false)
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 76.dp)
-                                .clip(presetCardShape)
-                                .clickable { onApplyReadyThemePreset(preset) }
-                                .testTag("preset_${preset.id}"),
-                            color = if (active) preset.accent.primarySoft else CockpitCardElevated,
-                            shape = presetCardShape,
-                            border = BorderStroke(
-                                if (active) 1.8.dp else preset.uiStylePreset.borderWidthDp.dp,
-                                if (active) preset.accent.primary else preset.accent.primary.copy(alpha = 0.28f)
+            items(ReadyThemePresets.presets, key = { "preset_${it.id}" }) { preset ->
+                val active = preset.uiStylePreset == settings.uiStylePreset &&
+                    preset.accent == settings.accentTheme &&
+                    preset.speedometerStyle == settings.speedometerStyle &&
+                    preset.hudBackgroundStyle == settings.hudBackgroundStyle
+                val presetCardShape = preset.uiStylePreset.cardShape(compact = false)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 76.dp)
+                        .clip(presetCardShape)
+                        .clickable { onApplyReadyThemePreset(preset) }
+                        .testTag("preset_${preset.id}"),
+                    color = if (active) preset.accent.primarySoft else CockpitCardElevated,
+                    shape = presetCardShape,
+                    border = BorderStroke(
+                        if (active) 1.8.dp else preset.uiStylePreset.borderWidthDp.dp,
+                        if (active) preset.accent.primary else preset.accent.primary.copy(alpha = 0.28f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .themeSurfaceDecorator(
+                                mode = preset.uiStylePreset.surfaceDecoratorMode,
+                                highlightColor = preset.accent.primary,
+                                isActive = active
                             )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .themeSurfaceDecorator(
-                                        mode = preset.uiStylePreset.surfaceDecoratorMode,
-                                        highlightColor = preset.accent.primary,
-                                        isActive = active
-                                    )
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    ThemeUiStyleMiniPreview(preset = preset)
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = preset.titleAr,
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontFamily = fontFamilyForPreset(preset.fontFamilyPreset)
-                                            ),
-                                            color = textColors.heading
-                                        )
-                                        Text(
-                                            text = "${preset.subtitleAr} • ${preset.uiStylePreset.shapeMode.labelAr}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = textColors.secondary
-                                        )
-                                    }
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    preset.tabColors.take(3).forEach { c ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(c)
-                                        )
-                                    }
-                                    if (active) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Icon(Icons.Rounded.Check, contentDescription = "مفعل", tint = preset.accent.primary)
-                                    }
-                                }
+                            ThemeUiStyleMiniPreview(preset = preset)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = preset.titleAr,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = fontFamilyForPreset(preset.fontFamilyPreset)
+                                    ),
+                                    color = textColors.heading
+                                )
+                                Text(
+                                    text = "${preset.subtitleAr} • ${preset.uiStylePreset.shapeMode.labelAr}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = textColors.secondary
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            preset.tabColors.take(3).forEach { c ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(c)
+                                )
+                            }
+                            if (active) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(Icons.Rounded.Check, contentDescription = "مفعل", tint = preset.accent.primary)
                             }
                         }
                     }
                 }
             }
-        }
 
-        // 1.1 Unified Color Customization for ALL 15 Themes + Top / Middle / Bottom Bars Together
-        UnifiedThemeAndBarsColorCard(
-            settings = settings,
-            cardGlassColor = cardGlassColor,
-            onSetCustomAccentColor = onSetCustomAccentColor,
-            onSetTopIconsColor = onSetTopIconsColor,
-            onSetMiddleIconsColor = onSetMiddleIconsColor,
-            onSetBottomBarUnifiedColor = onSetBottomBarUnifiedColor,
-            onSetUnifiedAllColors = onSetUnifiedAllColors,
-            onResetCustomColorsToDefault = onResetCustomColorsToDefault
-        )
+            // 1.1 Unified Color Customization for ALL 15 Themes + Top / Middle / Bottom Bars Together
+            item(key = "unified_theme_colors_card") {
+                UnifiedThemeAndBarsColorCard(
+                    settings = settings,
+                    cardGlassColor = cardGlassColor,
+                    onSetCustomAccentColor = onSetCustomAccentColor,
+                    onSetTopIconsColor = onSetTopIconsColor,
+                    onSetMiddleIconsColor = onSetMiddleIconsColor,
+                    onSetBottomBarUnifiedColor = onSetBottomBarUnifiedColor,
+                    onSetUnifiedAllColors = onSetUnifiedAllColors,
+                    onResetCustomColorsToDefault = onResetCustomColorsToDefault
+                )
+            }
 
-        // 1.15 Unified Icon & Tab Size Controls for ALL 15 Themes (Top / Middle / Bottom Bars + All Together)
-        UnifiedBarsIconAndTabSizeCard(
-            settings = settings,
-            cardGlassColor = cardGlassColor,
-            onTopBarScaleChange = onTopBarScaleChange,
-            onMiddleBarScaleChange = onMiddleBarScaleChange,
-            onBottomBarScaleChange = onBottomBarScaleChange,
-            onAllBarsScaleChange = onAllBarsScaleChange,
-            onResetBarsScaleToDefault = onResetBarsScaleToDefault
-        )
+            // 1.15 Unified Icon & Tab Size Controls for ALL 15 Themes (Top / Middle / Bottom Bars + All Together)
+            item(key = "unified_bars_size_card") {
+                UnifiedBarsIconAndTabSizeCard(
+                    settings = settings,
+                    cardGlassColor = cardGlassColor,
+                    onTopBarScaleChange = onTopBarScaleChange,
+                    onMiddleBarScaleChange = onMiddleBarScaleChange,
+                    onBottomBarScaleChange = onBottomBarScaleChange,
+                    onAllBarsScaleChange = onAllBarsScaleChange,
+                    onResetBarsScaleToDefault = onResetBarsScaleToDefault
+                )
+            }
         }
 
         // 1.2 Independent 15 Background Photos Switcher (changes background image only!)
         if (selectedSection == CustomizationSection.ALL || themesSubFilter != 1) {
-        Surface(
-            color = cardGlassColor,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("background_scenes_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                SectionHeaderWithSave(
-                    icon = Icons.Rounded.Wallpaper,
-                    title = "صور الخلفية فقط (${CockpitBackgroundScene.entries.size} صورة متنوعة)",
-                    saveTag = "save_background_scene_button",
-                    toastText = "تم حفظ صورة الخلفية ✓"
-                )
-                Text(
-                    text = "تغيّر صورة الخلفية فقط دون تغيير شكل التبويبات أو الأيقونات أو الألوان أو العداد:",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = textColors.secondary
-                )
-                CockpitBackgroundScene.entries.chunked(3).forEach { rowScenes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            item(key = "background_scenes_header") {
+                Surface(
+                    color = cardGlassColor,
+                    shape = RoundedCornerShape(24.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("background_scenes_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        rowScenes.forEach { scene ->
-                            val selected = scene == settings.backgroundScene
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectBackgroundScene(scene) }
-                                    .testTag("scene_option_${scene.id}"),
-                                color = if (selected) accent.primarySoft else CockpitCardElevated,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent.primary else CockpitOutline)
+                        SectionHeaderWithSave(
+                            icon = Icons.Rounded.Wallpaper,
+                            title = "صور الخلفية فقط (${CockpitBackgroundScene.entries.size} صورة متنوعة)",
+                            saveTag = "save_background_scene_button",
+                            toastText = "تم حفظ صورة الخلفية ✓"
+                        )
+                        Text(
+                            text = "تغيّر صورة الخلفية فقط دون تغيير شكل التبويبات أو الأيقونات أو الألوان أو العداد:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColors.secondary
+                        )
+                    }
+                }
+            }
+
+            itemsIndexed(sceneRows, key = { idx, _ -> "scene_row_$idx" }) { _, rowScenes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowScenes.forEach { scene ->
+                        val selected = scene == settings.backgroundScene
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectBackgroundScene(scene) }
+                                .testTag("scene_option_${scene.id}"),
+                            color = if (selected) accent.primarySoft else CockpitCardElevated,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) accent.primary else CockpitOutline)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(64.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(64.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                    ) {
-                                        ScenicBackgroundCanvas(
-                                            scene = scene,
-                                            subtleScrimAlpha = 0.05f,
-                                            isThumbnail = true
-                                        )
-                                        if (selected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.TopEnd)
-                                                    .padding(4.dp)
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .background(accent.primary),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = "مختارة",
-                                                    tint = ObsidianBlack,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
+                                    ScenicBackgroundCanvas(
+                                        scene = scene,
+                                        subtleScrimAlpha = 0.05f,
+                                        isThumbnail = true
+                                    )
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(4.dp)
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(accent.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "مختارة",
+                                                tint = ObsidianBlack,
+                                                modifier = Modifier.size(14.dp)
+                                            )
                                         }
                                     }
-                                    Text(
-                                        text = scene.titleAr,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = if (selected) accent.primary else textColors.heading,
-                                        maxLines = 1
-                                    )
                                 }
+                                Text(
+                                    text = scene.titleAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) accent.primary else textColors.heading,
+                                    maxLines = 1
+                                )
                             }
                         }
-                        repeat(3 - rowScenes.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                    }
+                    repeat(3 - rowScenes.size) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
         }
-        }
 
         if (selectedSection == CustomizationSection.THEMES) {
+            item(key = "open_all_settings_from_themes") {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -922,8 +913,10 @@ fun CustomizationScreen(
                     )
                 }
             }
+            }
         } else {
         // 1.5 Typography, Boldness & Font Color Customization
+        item(key = "typography_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1062,8 +1055,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 2. Customize Colors of All Tabs
+        item(key = "tab_colors_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1187,8 +1182,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 2.5 Transparency & HUD/Tab Glass Backgrounds
+        item(key = "transparency_card") {
         val combinedAlpha = ((settings.hudBackgroundAlpha + settings.tabBackgroundAlpha) / 2f).coerceIn(0.05f, 0.85f)
         Surface(
             color = cardGlassColor,
@@ -1323,8 +1320,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 3. General Accent Theme
+        item(key = "accent_theme_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1378,8 +1377,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 4. Speedometer Style & Size + Compass Size + Trip Scale
+        item(key = "speedometer_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1599,8 +1600,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 5. GPS Speed Limit Alert, 10s Alarm / 30s Banner, Eye Comfort & Units
+        item(key = "alerts_units_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1732,8 +1735,10 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
 
         // 5.5 Engine / Gearbox Temp & Tire Pressure Safety Alerts
+        item(key = "safety_thresholds_card") {
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(24.dp),
@@ -1861,7 +1866,60 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
         } // end ALL post-themes settings
+    }
+
+    if (showEditNameDialog) {
+        AlertDialog(
+            onDismissRequest = { showEditNameDialog = false },
+            containerColor = CockpitCard,
+            titleContentColor = textColors.heading,
+            textContentColor = textColors.secondary,
+            title = { Text("تعديل اسم السيارة", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = draftVehicleName,
+                        onValueChange = { draftVehicleName = it },
+                        singleLine = true,
+                        label = { Text("اسم السيارة") },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent.primary,
+                            unfocusedBorderColor = CockpitOutline,
+                            focusedTextColor = textColors.primary,
+                            unfocusedTextColor = textColors.primary
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    TextButton(onClick = { draftVehicleName = "هافال H9 بلاك إيديشن" }) {
+                        Text("استعادة الافتراضي", color = accent.primary)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onUpdateVehicleName(draftVehicleName)
+                        Toast.makeText(context, "تم حفظ اسم السيارة ✓", Toast.LENGTH_SHORT).show()
+                        showEditNameDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = ObsidianBlack
+                    )
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("حفظ", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditNameDialog = false }) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
     }
 }
 
