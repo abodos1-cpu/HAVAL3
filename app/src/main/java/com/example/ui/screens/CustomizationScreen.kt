@@ -1402,9 +1402,9 @@ fun CustomizationScreen(
 
                 Text("الحجم المرن لعداد السرعة: ${(settings.speedometerCustomScale * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 Slider(
-                    value = settings.speedometerCustomScale.coerceIn(0.75f, 1.65f),
+                    value = settings.speedometerCustomScale.coerceIn(0.40f, 5.00f),
                     onValueChange = onSpeedometerCustomScaleChange,
-                    valueRange = 0.75f..1.65f,
+                    valueRange = 0.40f..5.00f,
                     colors = SliderDefaults.colors(
                         thumbColor = accent.primary,
                         activeTrackColor = accent.primary,

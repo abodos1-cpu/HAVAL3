@@ -633,8 +633,10 @@ class ExampleUnitTest {
             broughtFront
         )
 
-        assertEquals(0.40f, clampMiddleWidgetScale(0.20f), 0.001f)
-        assertEquals(2.80f, clampMiddleWidgetScale(3.50f), 0.001f)
+        assertEquals(0.40f, clampMiddleWidgetScale(0.20f, "speedometer"), 0.001f)
+        assertEquals(5.00f, clampMiddleWidgetScale(6.50f, "speedometer"), 0.001f)
+        assertEquals(5.00f, clampMiddleWidgetScale(6.50f, "vehicle_hero"), 0.001f)
+        assertEquals(2.80f, clampMiddleWidgetScale(6.50f, "prayer_qibla"), 0.001f)
         assertEquals(-0.65f, clampFreeWidgetOffsetFrac(-1.2f), 0.001f)
         assertEquals(1.65f, clampFreeWidgetOffsetFrac(2.4f), 0.001f)
 

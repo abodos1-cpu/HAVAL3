@@ -238,7 +238,13 @@ val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
 fun clampMiniMapWidthFraction(value: Float): Float = value.coerceIn(0.32f, 0.96f)
 fun clampMiniMapHeightFraction(value: Float): Float = value.coerceIn(0.40f, 0.92f)
 fun clampBarIconScale(value: Float): Float = value.coerceIn(0.75f, 1.45f)
-fun clampMiddleWidgetScale(value: Float): Float = value.coerceIn(0.40f, 2.80f)
+fun maxScaleForMiddleWidget(widgetKey: String): Float = when (widgetKey) {
+    "speedometer", "vehicle_hero" -> 5.00f
+    else -> 2.80f
+}
+
+fun clampMiddleWidgetScale(value: Float, widgetKey: String? = null): Float =
+    value.coerceIn(0.40f, if (widgetKey.isNullOrEmpty()) 5.00f else maxScaleForMiddleWidget(widgetKey))
 fun clampFreeWidgetOffsetFrac(value: Float): Float = value.coerceIn(-0.65f, 1.65f)
 
 fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair<Float, Float> {
@@ -631,7 +637,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 0).coerceIn(0, 24),
             leftDockSafePaddingDp = (prefs[Keys.LEFT_DOCK_SAFE_PADDING_DP] ?: 0).coerceIn(0, 110),
             vehicleName = prefs[Keys.VEHICLE_NAME]?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
-            speedometerCustomScale = clampMiddleWidgetScale(prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.18f),
+            speedometerCustomScale = clampMiddleWidgetScale(prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.18f, "speedometer"),
             hudBackgroundStyle = HudBackgroundStyle.fromId(
                 prefs[Keys.HUD_BG_STYLE] ?: HudBackgroundStyle.THEME_HARMONY.id
             ),
@@ -650,11 +656,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             showHomeVehicleBadge = prefs[Keys.SHOW_HOME_VEHICLE_BADGE] ?: true,
             showHomeThemesShortcut = prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] ?: true,
             showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
-            homeCarScale = clampMiddleWidgetScale(prefs[Keys.HOME_CAR_SCALE] ?: 1.04f),
-            homePrayerScale = clampMiddleWidgetScale(prefs[Keys.HOME_PRAYER_SCALE] ?: 0.88f),
-            homeWeatherScale = clampMiddleWidgetScale(prefs[Keys.HOME_WEATHER_SCALE] ?: 1.0f),
-            homeVehicleBadgeScale = clampMiddleWidgetScale(prefs[Keys.HOME_VEHICLE_BADGE_SCALE] ?: 1.0f),
-            homeThemesShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] ?: 1.0f),
+            homeCarScale = clampMiddleWidgetScale(prefs[Keys.HOME_CAR_SCALE] ?: 1.04f, "vehicle_hero"),
+            homePrayerScale = clampMiddleWidgetScale(prefs[Keys.HOME_PRAYER_SCALE] ?: 0.88f, "prayer_qibla"),
+            homeWeatherScale = clampMiddleWidgetScale(prefs[Keys.HOME_WEATHER_SCALE] ?: 1.0f, "weather_widget"),
+            homeVehicleBadgeScale = clampMiddleWidgetScale(prefs[Keys.HOME_VEHICLE_BADGE_SCALE] ?: 1.0f, "vehicle_badge"),
+            homeThemesShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] ?: 1.0f, "themes_4k"),
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
             showTileGearboxTemp = prefs[Keys.SHOW_TILE_GEARBOX_TEMP] ?: true,
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
@@ -909,11 +915,11 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setHomeMiddleWidgetScale(widgetKey: String, scale: Float) {
         when (widgetKey) {
             "speedometer" -> setSpeedometerCustomScale(scale)
-            "vehicle_hero" -> updatePrefs { it[Keys.HOME_CAR_SCALE] = clampMiddleWidgetScale(scale) }
-            "prayer_qibla" -> updatePrefs { it[Keys.HOME_PRAYER_SCALE] = clampMiddleWidgetScale(scale) }
-            "weather_widget" -> updatePrefs { it[Keys.HOME_WEATHER_SCALE] = clampMiddleWidgetScale(scale) }
-            "vehicle_badge" -> updatePrefs { it[Keys.HOME_VEHICLE_BADGE_SCALE] = clampMiddleWidgetScale(scale) }
-            "themes_4k" -> updatePrefs { it[Keys.HOME_THEMES_SHORTCUT_SCALE] = clampMiddleWidgetScale(scale) }
+            "vehicle_hero" -> updatePrefs { it[Keys.HOME_CAR_SCALE] = clampMiddleWidgetScale(scale, "vehicle_hero") }
+            "prayer_qibla" -> updatePrefs { it[Keys.HOME_PRAYER_SCALE] = clampMiddleWidgetScale(scale, "prayer_qibla") }
+            "weather_widget" -> updatePrefs { it[Keys.HOME_WEATHER_SCALE] = clampMiddleWidgetScale(scale, "weather_widget") }
+            "vehicle_badge" -> updatePrefs { it[Keys.HOME_VEHICLE_BADGE_SCALE] = clampMiddleWidgetScale(scale, "vehicle_badge") }
+            "themes_4k" -> updatePrefs { it[Keys.HOME_THEMES_SHORTCUT_SCALE] = clampMiddleWidgetScale(scale, "themes_4k") }
         }
     }
 
@@ -1234,7 +1240,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setSpeedometerCustomScale(scale: Float) {
-        val clamped = clampMiddleWidgetScale(scale)
+        val clamped = clampMiddleWidgetScale(scale, "speedometer")
         val nearestSize = when {
             clamped < 1.05f -> SpeedometerSize.SMALL
             clamped > 1.38f -> SpeedometerSize.LARGE

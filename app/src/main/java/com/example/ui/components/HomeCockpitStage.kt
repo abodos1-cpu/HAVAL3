@@ -131,6 +131,7 @@ import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.clampFreeWidgetOffsetFrac
 import com.example.data.preferences.clampMiddleWidgetScale
+import com.example.data.preferences.maxScaleForMiddleWidget
 import com.example.data.preferences.normalizeOrderedKeys
 import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
 import com.example.data.preferences.resolveHudGlassColor
@@ -319,7 +320,7 @@ fun HomeCockpitStage(
                                     )
                                     val savedPos = settings.middleWidgetPositions[key]
                                         ?: resolveDefaultMiddleWidgetPosition(key, useWideFreeDefaults)
-                                    val persistedScale = clampMiddleWidgetScale(scaleForMiddleKey(key))
+                                    val persistedScale = clampMiddleWidgetScale(scaleForMiddleKey(key), key)
 
                                     FreeMiddleWidgetSlot(
                                         slotKey = key,
@@ -387,7 +388,7 @@ fun HomeCockpitStage(
                                                 onSelectSpeedometerBarColor = onSelectSpeedometerBarColor,
                                                 onLiveScalePreview = updateSlotLiveScale,
                                                 onSetSpeedometerScale = { newScale ->
-                                                    onSetSpeedometerScale(clampMiddleWidgetScale(newScale))
+                                                    onSetSpeedometerScale(clampMiddleWidgetScale(newScale, "speedometer"))
                                                 },
                                                 onSelectHudBackgroundStyle = onSelectHudBackgroundStyle,
                                                 onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
@@ -635,7 +636,7 @@ private fun FreeMiddleWidgetSlot(
     var liveXFrac by remember(slotKey, centerXFrac) { mutableFloatStateOf(centerXFrac) }
     var liveYFrac by remember(slotKey, centerYFrac) { mutableFloatStateOf(centerYFrac) }
     var liveScale by remember(slotKey, persistedScale) {
-        mutableFloatStateOf(clampMiddleWidgetScale(persistedScale))
+        mutableFloatStateOf(clampMiddleWidgetScale(persistedScale, slotKey))
     }
     var isDraggingPos by remember(slotKey, isEditMode) { mutableStateOf(false) }
     var isResizingLive by remember(slotKey) { mutableStateOf(false) }
@@ -672,7 +673,7 @@ private fun FreeMiddleWidgetSlot(
                                     pinchActive = true
                                     isResizingLive = true
                                 }
-                                liveScale = clampMiddleWidgetScale(liveScale * zoom)
+                                liveScale = clampMiddleWidgetScale(liveScale * zoom, slotKey)
                                 event.changes.forEach { it.consume() }
                             }
                         }
@@ -697,7 +698,7 @@ private fun FreeMiddleWidgetSlot(
             )
     ) {
         content(liveScale) { newPreviewScale ->
-            liveScale = clampMiddleWidgetScale(newPreviewScale)
+            liveScale = clampMiddleWidgetScale(newPreviewScale, slotKey)
         }
 
         if (isEditMode) {
@@ -792,8 +793,9 @@ private fun FreeMiddleWidgetSlot(
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                val deltaScale = (dragAmount.x + dragAmount.y) / 220f
-                                liveScale = clampMiddleWidgetScale(liveScale + deltaScale)
+                                val sensitivityDivisor = if (liveScale >= 2.0f) 140f else 200f
+                                val deltaScale = (dragAmount.x + dragAmount.y) / sensitivityDivisor
+                                liveScale = clampMiddleWidgetScale(liveScale + deltaScale, slotKey)
                             }
                         )
                     }
@@ -834,7 +836,8 @@ private fun FreeMiddleWidgetSlot(
                                 .size(24.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    val next = clampMiddleWidgetScale(liveScale - 0.10f)
+                                    val step = if (liveScale > 2.2f) 0.25f else 0.10f
+                                    val next = clampMiddleWidgetScale(liveScale - step, slotKey)
                                     liveScale = next
                                     onSelectActive()
                                     onCommitScale(next)
@@ -861,7 +864,8 @@ private fun FreeMiddleWidgetSlot(
                                 .size(24.dp)
                                 .clip(CircleShape)
                                 .clickable {
-                                    val next = clampMiddleWidgetScale(liveScale + 0.10f)
+                                    val step = if (liveScale >= 2.0f) 0.25f else 0.10f
+                                    val next = clampMiddleWidgetScale(liveScale + step, slotKey)
                                     liveScale = next
                                     onSelectActive()
                                     onCommitScale(next)
@@ -1281,7 +1285,8 @@ private fun HomeEditModeBar(
                 }
 
                 if (selectedKey != null && orderedVisibleMiddleKeys.isNotEmpty()) {
-                    val activeScale = clampMiddleWidgetScale(currentScaleFor(selectedKey))
+                    val maxKeyScale = maxScaleForMiddleWidget(selectedKey)
+                    val activeScale = clampMiddleWidgetScale(currentScaleFor(selectedKey), selectedKey)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1337,9 +1342,10 @@ private fun HomeEditModeBar(
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .clickable {
+                                    val step = if (activeScale > 2.2f) 0.25f else 0.12f
                                     onMiddleWidgetScaleChange(
                                         selectedKey,
-                                        clampMiddleWidgetScale(activeScale - 0.12f)
+                                        clampMiddleWidgetScale(activeScale - step, selectedKey)
                                     )
                                 }
                                 .testTag("edit_bar_shrink_active"),
@@ -1353,8 +1359,8 @@ private fun HomeEditModeBar(
                         }
                         Slider(
                             value = activeScale,
-                            onValueChange = { onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(it)) },
-                            valueRange = 0.40f..2.80f,
+                            onValueChange = { onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(it, selectedKey)) },
+                            valueRange = 0.40f..maxKeyScale,
                             colors = SliderDefaults.colors(
                                 thumbColor = accentColor,
                                 activeTrackColor = accentColor,
@@ -1369,9 +1375,10 @@ private fun HomeEditModeBar(
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .clickable {
+                                    val step = if (activeScale >= 2.0f) 0.25f else 0.12f
                                     onMiddleWidgetScaleChange(
                                         selectedKey,
-                                        clampMiddleWidgetScale(activeScale + 0.12f)
+                                        clampMiddleWidgetScale(activeScale + step, selectedKey)
                                     )
                                 }
                                 .testTag("edit_bar_enlarge_active"),
@@ -2553,9 +2560,9 @@ private fun HomeSpeedometerWidget(
     modifier: Modifier = Modifier
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
-    var dragScale by remember(customScale) { mutableFloatStateOf(clampMiddleWidgetScale(customScale)) }
+    var dragScale by remember(customScale) { mutableFloatStateOf(clampMiddleWidgetScale(customScale, "speedometer")) }
     var isResizing by remember { mutableStateOf(false) }
-    val activeScale = clampMiddleWidgetScale(dragScale)
+    val activeScale = clampMiddleWidgetScale(dragScale, "speedometer")
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val animatedSpeed by animateFloatAsState(
@@ -2574,7 +2581,7 @@ private fun HomeSpeedometerWidget(
         )
     }
 
-    // Borderless, Open-Canvas Speedometer seamlessly scaling to the slot bounds
+    // Borderless, Open-Canvas Speedometer seamlessly scaling to the slot bounds (up to 500%)
     BoxWithConstraints(
         modifier = modifier.testTag("floating_speedometer_overlay"),
         contentAlignment = Alignment.Center
@@ -2586,8 +2593,8 @@ private fun HomeSpeedometerWidget(
             animationSpec = spring(stiffness = if (isResizing) Spring.StiffnessHigh else Spring.StiffnessMediumLow),
             label = "borderless_dial_size"
         )
-        val speedFontSp = (dialSize.value * 0.30f).coerceIn(32f, 96f).sp
-        val unitFontSp = (dialSize.value * 0.058f).coerceIn(9.5f, 18f).sp
+        val speedFontSp = (dialSize.value * 0.30f).coerceIn(28f, 260f).sp
+        val unitFontSp = (dialSize.value * 0.058f).coerceIn(9.5f, 44f).sp
 
         // Wide ambient radial halo fading cleanly to transparent (zero borders or rectangular box)
         Box(
@@ -2630,8 +2637,9 @@ private fun HomeSpeedometerWidget(
                             onDrag = { change, dragAmount ->
                                 change.consume()
                                 val horizontalDir = if (isRtl) -1f else 1f
-                                val delta = (-dragAmount.y + dragAmount.x * horizontalDir) / 220f
-                                dragScale = clampMiddleWidgetScale(dragScale + delta)
+                                val divisor = if (dragScale >= 2.0f) 140f else 200f
+                                val delta = (-dragAmount.y + dragAmount.x * horizontalDir) / divisor
+                                dragScale = clampMiddleWidgetScale(dragScale + delta, "speedometer")
                                 onLiveScalePreview(dragScale)
                             }
                         )
@@ -2741,7 +2749,7 @@ private fun HomeSpeedometerWidget(
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontFamily = ChakraPetchFontFamily,
                             fontWeight = FontWeight.ExtraBold,
-                            fontSize = (11.5f * activeScale.coerceIn(0.85f, 1.25f)).sp,
+                            fontSize = (11.5f * activeScale.coerceIn(0.85f, 2.80f)).sp,
                             fontFeatureSettings = "tnum"
                         ),
                         color = accentColor,
