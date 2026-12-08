@@ -49,6 +49,8 @@ fun VehicleTelemetryScreen(
                 yawDeg = state.settings.carYawDeg,
                 pitchDeg = state.settings.carPitchDeg,
                 isWide = true,
+                vehicleModelId = state.settings.selectedVehicleModelId,
+                vehicleColorId = state.settings.selectedVehicleColorId,
                 onOrientationChange = onSetCarOrientation
             )
             Obd2ConnectionCard(
@@ -113,6 +115,8 @@ fun VehicleTelemetryScreen(
                 yawDeg = state.settings.carYawDeg,
                 pitchDeg = state.settings.carPitchDeg,
                 isWide = false,
+                vehicleModelId = state.settings.selectedVehicleModelId,
+                vehicleColorId = state.settings.selectedVehicleColorId,
                 onOrientationChange = onSetCarOrientation
             )
             Obd2ConnectionCard(

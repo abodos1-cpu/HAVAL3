@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -173,6 +174,7 @@ fun CustomizationScreen(
     onTabBackgroundAlphaChange: (Float) -> Unit,
     onCompassScaleChange: (Float) -> Unit,
     onUpdateVehicleName: (String) -> Unit,
+    onOpenVehicleSelector: () -> Unit = {},
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onSpeedometerCustomScaleChange: (Float) -> Unit,
@@ -359,6 +361,8 @@ fun CustomizationScreen(
                     pitchDeg = settings.carPitchDeg,
                     accentColor = accent.middleIconColor,
                     contentDescription = settings.vehicleName,
+                    vehicleModelId = settings.selectedVehicleModelId,
+                    vehicleColorId = settings.selectedVehicleColorId,
                     enableDragRotation = false,
                     showTurntableRing = true,
                     modifier = Modifier
@@ -383,39 +387,72 @@ fun CustomizationScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                draftVehicleName = settings.vehicleName
-                                showEditNameDialog = true
-                            }
-                            .testTag("settings_edit_vehicle_name"),
-                        color = CockpitCardElevated.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    draftVehicleName = settings.vehicleName
+                                    showEditNameDialog = true
+                                }
+                                .testTag("settings_edit_vehicle_name"),
+                            color = CockpitCardElevated.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
                         ) {
-                            Text(
-                                text = settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
-                                style = MaterialTheme.typography.titleLarge,
-                                color = accent.primary
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = "تعديل اسم السيارة",
-                                tint = accent.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = settings.vehicleName.ifBlank { "هافال H9 بلاك إيديشن" },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = accent.primary
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "تعديل اسم السيارة",
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onOpenVehicleSelector)
+                                .testTag("settings_open_vehicle_selector"),
+                            color = accent.primary.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.75f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DirectionsCar,
+                                    contentDescription = "تغيير السيارة واللون",
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "تغيير السيارة",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = textColors.primary
+                                )
+                            }
                         }
                     }
                     Text(
-                        text = "خصّص الثيم والخطوط والألوان وأبعاد الشاشة والتنبيهات مع حفظ فوري",
+                        text = "اضغط ثانيتين على الشعار العلوي لتغيير الشركة والموديل واللون، أو خصّص الواجهة أدناه",
                         style = MaterialTheme.typography.bodyMedium,
                         color = textColors.primary
                     )

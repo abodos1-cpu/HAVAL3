@@ -3,6 +3,10 @@ package com.example.data.update
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +47,22 @@ sealed interface UpdateCheckState {
     ) : UpdateCheckState
 }
 
+sealed interface ApkDownloadResult {
+    data class ReadyToInstall(
+        val apkFile: File,
+        val packageName: String,
+        val versionName: String,
+        val versionCode: Int,
+        val installedSigPrefix: String?,
+        val archiveSigPrefix: String?,
+        val isSignatureCompatible: Boolean
+    ) : ApkDownloadResult
+
+    data class Failed(
+        val messageAr: String
+    ) : ApkDownloadResult
+}
+
 object AppUpdateChecker {
     const val GITHUB_OWNER = "abodos1-cpu"
     const val GITHUB_REPO = "HAVAL3"
@@ -51,10 +71,21 @@ object AppUpdateChecker {
     const val RELEASES_PAGE_URL = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
     const val EXPECTED_SIGNING_SHA256_PREFIX = "F0:75:A6:B4"
 
+    private const val MIN_VALID_APK_BYTES = 1_000_000L
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .build()
+    }
+
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .build()
     }
 
@@ -93,6 +124,181 @@ object AppUpdateChecker {
             UpdateCheckState.Error("تعذر فحص التحديثات. تحقق من اتصال الإنترنت في شاشة السيارة.")
         }
     }
+
+    suspend fun downloadAndVerifyApk(
+        context: Context,
+        preferredUrl: String?,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
+    ): ApkDownloadResult = withContext(Dispatchers.IO) {
+        val targetUrl = resolveDownloadTargetUrl(preferredUrl)
+        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        updatesDir.listFiles()?.forEach { oldFile ->
+            runCatching { oldFile.delete() }
+        }
+
+        val partFile = File(updatesDir, "car-launcher.apk.part")
+        val finalApkFile = File(updatesDir, "car-launcher.apk")
+
+        try {
+            val request = Request.Builder()
+                .url(targetUrl)
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                .header("User-Agent", "car-launcher-haval-h9")
+                .build()
+
+            downloadClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext ApkDownloadResult.Failed(
+                        "تعذر تحميل ملف التحديث (رمز ${response.code}). تأكد من وجود إصدار منشور واتصال الإنترنت."
+                    )
+                }
+                val body = response.body ?: return@withContext ApkDownloadResult.Failed(
+                    "خادم التحميل أعاد ملفاً فارغاً."
+                )
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                if (contentType.contains("text/html")) {
+                    return@withContext ApkDownloadResult.Failed(
+                        "الرابط أعاد صفحة ويب بدلاً من ملف APK. تأكد من رفع الملف في GitHub Releases."
+                    )
+                }
+
+                val totalBytes = body.contentLength().coerceAtLeast(-1L)
+                var downloadedBytes = 0L
+                var lastReportedBytes = 0L
+
+                body.byteStream().use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            if (downloadedBytes - lastReportedBytes >= 131_072L ||
+                                (totalBytes > 0L && downloadedBytes >= totalBytes)
+                            ) {
+                                lastReportedBytes = downloadedBytes
+                                onProgress(downloadedBytes, totalBytes)
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                onProgress(downloadedBytes, totalBytes)
+            }
+
+            if (!partFile.exists() || partFile.length() < MIN_VALID_APK_BYTES) {
+                runCatching { partFile.delete() }
+                return@withContext ApkDownloadResult.Failed(
+                    "الملف المحمّل غير مكتمل (${partFile.length()} بايت). أعد المحاولة عند استقرار الإنترنت."
+                )
+            }
+
+            val magicHeader = ByteArray(4)
+            val headerRead = FileInputStream(partFile).use { it.read(magicHeader) }
+            if (headerRead < 4 || !isValidApkMagicHeader(magicHeader)) {
+                runCatching { partFile.delete() }
+                return@withContext ApkDownloadResult.Failed(
+                    "الملف المحمّل ليس حزمة APK صالحة (ترويسة الملف غير مدعومة)."
+                )
+            }
+
+            if (finalApkFile.exists()) {
+                runCatching { finalApkFile.delete() }
+            }
+            if (!partFile.renameTo(finalApkFile)) {
+                partFile.copyTo(finalApkFile, overwrite = true)
+                runCatching { partFile.delete() }
+            }
+
+            verifyApkArchive(context, finalApkFile)
+        } catch (e: Exception) {
+            runCatching { partFile.delete() }
+            ApkDownloadResult.Failed(
+                "فشل تنزيل التحديث: ${e.localizedMessage ?: "خطأ في الاتصال"}."
+            )
+        }
+    }
+
+    private fun resolveDownloadTargetUrl(preferredUrl: String?): String {
+        val sanitized = preferredUrl?.let(::sanitizeRepoUrl)
+        if (sanitized != null && !sanitized.equals(DIRECT_LATEST_APK_URL, ignoreCase = true)) {
+            return sanitized
+        }
+        // Try resolving the direct tag download asset URL once to minimize redirects
+        val resolvedFromApi = runCatching {
+            val request = Request.Builder()
+                .url(LATEST_RELEASE_API_URL)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "car-launcher-haval-h9")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@runCatching null
+                val raw = response.body?.string().orEmpty()
+                if (raw.isBlank()) return@runCatching null
+                val assets = JSONObject(raw).optJSONArray("assets") ?: return@runCatching null
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    val name = asset.optString("name", "")
+                    val url = asset.optString("browser_download_url", "")
+                    if (name.endsWith(".apk", ignoreCase = true)) {
+                        return@runCatching sanitizeRepoUrl(url)
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+
+        return resolvedFromApi ?: sanitized ?: DIRECT_LATEST_APK_URL
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyApkArchive(context: Context, apkFile: File): ApkDownloadResult {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            ?: return ApkDownloadResult.Failed(
+                "تعذر قراءة بيانات حزمة التحديث (ملف APK تالف أو غير مدعوم على هذا الإصدار)."
+            )
+
+        if (archiveInfo.packageName != context.packageName) {
+            runCatching { apkFile.delete() }
+            return ApkDownloadResult.Failed(
+                "معرّف الحزمة (${archiveInfo.packageName}) لا يطابق التطبيق المثبت (${context.packageName})."
+            )
+        }
+
+        val archiveSigPrefix = extractSigningPrefixFromPackageInfo(archiveInfo)
+        val installedSigPrefix = getInstalledSigningSha256Prefix(context)
+        val isSigCompatible =
+            installedSigPrefix == null ||
+                archiveSigPrefix == null ||
+                installedSigPrefix.equals(archiveSigPrefix, ignoreCase = true)
+
+        return ApkDownloadResult.ReadyToInstall(
+            apkFile = apkFile,
+            packageName = archiveInfo.packageName,
+            versionName = archiveInfo.versionName ?: BuildConfigVersionFallback(archiveInfo),
+            versionCode = PackageInfoCompat.getLongVersionCode(archiveInfo).toInt(),
+            installedSigPrefix = installedSigPrefix,
+            archiveSigPrefix = archiveSigPrefix,
+            isSignatureCompatible = isSigCompatible
+        )
+    }
+
+    private fun BuildConfigVersionFallback(info: android.content.pm.PackageInfo): String =
+        PackageInfoCompat.getLongVersionCode(info).toString()
+
+    internal fun isValidApkMagicHeader(firstFourBytes: ByteArray): Boolean =
+        firstFourBytes.size >= 4 &&
+            firstFourBytes[0] == 0x50.toByte() &&
+            firstFourBytes[1] == 0x4B.toByte() &&
+            firstFourBytes[2] == 0x03.toByte() &&
+            firstFourBytes[3] == 0x04.toByte()
 
     internal fun parseReleaseJson(
         rawJson: String,
@@ -187,21 +393,36 @@ object AppUpdateChecker {
     }
 
     @Suppress("DEPRECATION")
+    private fun extractSigningPrefixFromPackageInfo(info: android.content.pm.PackageInfo): String? {
+        val rawBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            val sigs = signingInfo?.apkContentsSigners
+                ?: signingInfo?.signingCertificateHistory
+                ?: info.signatures
+            sigs?.firstOrNull()?.toByteArray()
+        } else {
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+        val bytes = rawBytes ?: return null
+        return computeSha256Prefix(bytes)
+    }
+
+    internal fun computeSha256Prefix(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.take(4).joinToString(":") { b -> "%02X".format(b) }
+    }
+
+    @Suppress("DEPRECATION")
     fun getInstalledSigningSha256Prefix(context: Context): String? {
         return try {
             val pm = context.packageManager
-            val rawBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-                val signingInfo = info.signingInfo
-                val sigs = signingInfo?.apkContentsSigners ?: signingInfo?.signingCertificateHistory
-                sigs?.firstOrNull()?.toByteArray()
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
             } else {
-                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
-                info.signatures?.firstOrNull()?.toByteArray()
+                PackageManager.GET_SIGNATURES
             }
-            val bytes = rawBytes ?: return null
-            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-            digest.take(4).joinToString(":") { b -> "%02X".format(b) }
+            val info = pm.getPackageInfo(context.packageName, flags)
+            extractSigningPrefixFromPackageInfo(info)
         } catch (_: Exception) {
             null
         }

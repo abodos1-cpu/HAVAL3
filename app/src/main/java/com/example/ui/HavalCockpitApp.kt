@@ -59,6 +59,7 @@ import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
 import com.example.ui.components.TopStatusBar
+import com.example.ui.components.VehicleSelectorDialog
 import com.example.ui.screens.CustomizationScreen
 import com.example.ui.screens.CustomizationSection
 import com.example.ui.screens.DeviceAppsScreen
@@ -81,6 +82,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var isEditLayoutMode by remember { mutableStateOf(false) }
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
     var showObdDeviceDialog by remember { mutableStateOf(false) }
+    var showVehicleSelectorDialog by remember { mutableStateOf(false) }
 
     val bluetoothPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -323,11 +325,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 topBarAutoMode = state.settings.topBarAutoMode,
                                 topBarIconsAlignment = state.settings.topBarIconsAlignment,
                                 topBarIconsScale = state.settings.topBarIconsScale,
+                                selectedVehicleBrandId = state.settings.selectedVehicleBrandId,
                                 onBackToHome = {
                                     isEditLayoutMode = false
                                     customizationSection = CustomizationSection.ALL
                                     currentDestination = CockpitDestination.COCKPIT
                                 },
+                                onOpenVehicleSelector = { showVehicleSelectorDialog = true },
                                 onOpenLayoutEditor = { showLayoutEditorDialog = true },
                                 onToggleDirectEditMode = {
                                     isEditLayoutMode = !isEditLayoutMode
@@ -538,6 +542,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onTabBackgroundAlphaChange = viewModel::setTabBackgroundAlpha,
                                             onCompassScaleChange = viewModel::setCompassCustomScale,
                                             onUpdateVehicleName = viewModel::setVehicleName,
+                                            onOpenVehicleSelector = { showVehicleSelectorDialog = true },
                                             onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
                                             onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
                                             onSpeedometerCustomScaleChange = viewModel::setSpeedometerCustomScale,
@@ -749,6 +754,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onToggleAutoConnect = viewModel::setObdAutoConnect,
                                 onDisconnect = viewModel::disconnectObd,
                                 onDismiss = { showObdDeviceDialog = false }
+                            )
+                        }
+
+                        if (showVehicleSelectorDialog) {
+                            VehicleSelectorDialog(
+                                settings = state.settings,
+                                onConfirmSelection = viewModel::setSelectedVehicleProfile,
+                                onDismiss = { showVehicleSelectorDialog = false }
                             )
                         }
                     }

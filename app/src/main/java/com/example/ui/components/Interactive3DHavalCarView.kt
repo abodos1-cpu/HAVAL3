@@ -77,7 +77,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import com.example.R
+import com.example.data.preferences.VehicleColorOption
+import com.example.data.preferences.resolveVehicleModel
+import com.example.data.preferences.resolveVehicleTurntableDrawables
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
@@ -113,31 +115,33 @@ private data class CarKeyframeSpec(
     val baseScale: Float
 )
 
-private val CAR_TURNTABLE_KEYFRAMES = listOf(
-    CarKeyframeSpec(0f, R.drawable.img_h9_angle_front, false, "أمامي مباشر", 0.90f),
-    CarKeyframeSpec(45f, R.drawable.img_h9_angle_front_side, true, "أمامي مائل يمين", 0.95f),
-    CarKeyframeSpec(90f, R.drawable.img_h9_angle_side, false, "الجانب الأيمن", 0.98f),
-    CarKeyframeSpec(135f, R.drawable.img_user_haval_h9, false, "خلفي مائل يمين", 0.96f),
-    CarKeyframeSpec(180f, R.drawable.img_h9_angle_rear, false, "خلفي مباشر", 0.90f),
-    CarKeyframeSpec(225f, R.drawable.img_user_haval_h9, true, "خلفي مائل يسار", 0.96f),
-    CarKeyframeSpec(270f, R.drawable.img_h9_angle_side, true, "الجانب الأيسر", 0.98f),
-    CarKeyframeSpec(315f, R.drawable.img_h9_angle_front_side, false, "أمامي مائل يسار", 0.95f)
-)
+private fun buildKeyframesFor(
+    modelId: String,
+    color: VehicleColorOption
+): List<CarKeyframeSpec> {
+    val drawables = resolveVehicleTurntableDrawables(modelId, color)
+    return listOf(
+        CarKeyframeSpec(0f, drawables.front, false, "أمامي مباشر", 0.90f),
+        CarKeyframeSpec(45f, drawables.frontSide, true, "أمامي مائل يمين", 0.95f),
+        CarKeyframeSpec(90f, drawables.side, false, "الجانب الأيمن", 0.98f),
+        CarKeyframeSpec(135f, drawables.rearSide, false, "خلفي مائل يمين", 0.96f),
+        CarKeyframeSpec(180f, drawables.rear, false, "خلفي مباشر", 0.90f),
+        CarKeyframeSpec(225f, drawables.rearSide, true, "خلفي مائل يسار", 0.96f),
+        CarKeyframeSpec(270f, drawables.side, true, "الجانب الأيسر", 0.98f),
+        CarKeyframeSpec(315f, drawables.frontSide, false, "أمامي مائل يسار", 0.95f)
+    )
+}
 
-private val CAR_UNIQUE_DRAWABLES = listOf(
-    R.drawable.img_h9_angle_front,
-    R.drawable.img_h9_angle_front_side,
-    R.drawable.img_h9_angle_side,
-    R.drawable.img_user_haval_h9,
-    R.drawable.img_h9_angle_rear
-)
+private val DEFAULT_KEYFRAMES = buildKeyframesFor("haval_h9_2022", VehicleColorOption.BLACK)
 
 /**
- * In-memory pre-warmed GPU texture cache for the 5 Haval H9 turntable keyframes.
- * Pre-decodes on Dispatchers.IO once per app process so 360° drag/fling never hits
- * Coil async decode latency, disk I/O, or frame drops on car head units.
+ * In-memory LRU-bounded pre-warmed GPU texture cache for multi-model 360° turntable keyframes.
+ * Pre-decodes the active vehicle/color's 5 studio cutouts on Dispatchers.IO so drag/fling
+ * runs at native 60fps with zero disk latency or frame drops while bounding heap usage.
  */
 private object CarTurntableBitmapCache {
+    private const val MAX_CACHED_PAINTERS = 18
+    private val lruMap = LinkedHashMap<Int, BitmapPainter>(MAX_CACHED_PAINTERS + 4, 0.75f, true)
     private val painters = ConcurrentHashMap<Int, BitmapPainter>()
     private val readyCount = mutableIntStateOf(0)
     private val mutex = Mutex()
@@ -181,28 +185,43 @@ private object CarTurntableBitmapCache {
         }.getOrNull()
     }
 
-    suspend fun ensurePrewarmed(context: Context, @DrawableRes priorityResId: Int) {
-        if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
+    suspend fun ensureModelColorPrewarmed(
+        context: Context,
+        drawables: List<Int>,
+        @DrawableRes priorityResId: Int
+    ) {
+        val orderedIds = buildList {
+            if (priorityResId in drawables) add(priorityResId)
+            drawables.forEach { if (it != priorityResId) add(it) }
+        }
+        if (orderedIds.all { painters.containsKey(it) }) return
         val appCtx = context.applicationContext
         mutex.withLock {
-            if (painters.size >= CAR_UNIQUE_DRAWABLES.size) return
-            val orderedIds = buildList {
-                if (priorityResId in CAR_UNIQUE_DRAWABLES) add(priorityResId)
-                CAR_UNIQUE_DRAWABLES.forEach { if (it != priorityResId) add(it) }
-            }
+            if (orderedIds.all { painters.containsKey(it) }) return
             for ((index, resId) in orderedIds.withIndex()) {
-                if (!painters.containsKey(resId)) {
-                    val decoded = withContext(Dispatchers.IO) {
-                        decodeResampledPainter(appCtx, resId)
-                    }
-                    if (decoded != null) {
+                val existing = synchronized(lruMap) { lruMap[resId] }
+                if (existing != null) {
+                    painters[resId] = existing
+                    continue
+                }
+                val decoded = withContext(Dispatchers.IO) {
+                    decodeResampledPainter(appCtx, resId)
+                }
+                if (decoded != null) {
+                    synchronized(lruMap) {
+                        lruMap[resId] = decoded
                         painters[resId] = decoded
-                        readyCount.intValue = painters.size
+                        while (lruMap.size > MAX_CACHED_PAINTERS) {
+                            val evictKey = lruMap.keys.firstOrNull { it !in orderedIds } ?: break
+                            lruMap.remove(evictKey)
+                            painters.remove(evictKey)
+                        }
                     }
-                    if (index == 0) {
-                        // Let the first visible frame render immediately before decoding remaining angles
-                        yield()
-                    }
+                    readyCount.intValue += 1
+                }
+                if (index == 0) {
+                    // Let the first visible frame render immediately before decoding remaining angles
+                    yield()
                 }
             }
         }
@@ -222,12 +241,17 @@ fun normalizeCarYawDeg(yawDeg: Float): Float {
 
 fun clampCarPitchDeg(pitchDeg: Float): Float = pitchDeg.coerceIn(-12f, 14f)
 
-fun resolveCarTurntableFrames(yawDeg: Float): Pair<CarKeyframeFrame, CarKeyframeFrame> {
+fun resolveCarTurntableFrames(
+    yawDeg: Float,
+    modelId: String = "haval_h9_2022",
+    colorId: String = "black"
+): Pair<CarKeyframeFrame, CarKeyframeFrame> {
+    val keyframes = buildKeyframesFor(modelId, VehicleColorOption.fromId(colorId))
     val norm = normalizeCarYawDeg(yawDeg)
     val sectorIndex = ((norm / 45f).toInt()).coerceIn(0, 7)
     val nextIndex = (sectorIndex + 1) % 8
-    val lower = CAR_TURNTABLE_KEYFRAMES[sectorIndex]
-    val upper = CAR_TURNTABLE_KEYFRAMES[nextIndex]
+    val lower = keyframes[sectorIndex]
+    val upper = keyframes[nextIndex]
     val t = ((norm - lower.yawDeg) / 45f).coerceIn(0f, 1f)
     return Pair(
         CarKeyframeFrame(
@@ -245,10 +269,15 @@ fun resolveCarTurntableFrames(yawDeg: Float): Pair<CarKeyframeFrame, CarKeyframe
     )
 }
 
-fun resolveNearestCarKeyframe(yawDeg: Float): CarKeyframeFrame {
+fun resolveNearestCarKeyframe(
+    yawDeg: Float,
+    modelId: String = "haval_h9_2022",
+    colorId: String = "black"
+): CarKeyframeFrame {
+    val keyframes = buildKeyframesFor(modelId, VehicleColorOption.fromId(colorId))
     val norm = normalizeCarYawDeg(yawDeg)
-    val nearestIndex = (((norm + 22.5f) / 45f).toInt()) % CAR_TURNTABLE_KEYFRAMES.size
-    val spec = CAR_TURNTABLE_KEYFRAMES[nearestIndex]
+    val nearestIndex = (((norm + 22.5f) / 45f).toInt()) % keyframes.size
+    val spec = keyframes[nearestIndex]
     return CarKeyframeFrame(
         drawableRes = spec.drawableRes,
         flipX = spec.flipX,
@@ -259,7 +288,7 @@ fun resolveNearestCarKeyframe(yawDeg: Float): CarKeyframeFrame {
 
 fun resolveCarDirectionLabelAr(yawDeg: Float): String {
     val norm = normalizeCarYawDeg(yawDeg)
-    val nearest = CAR_TURNTABLE_KEYFRAMES.minByOrNull { spec ->
+    val nearest = DEFAULT_KEYFRAMES.minByOrNull { spec ->
         val diff = abs(norm - spec.yawDeg)
         minOf(diff, 360f - diff)
     }
@@ -277,6 +306,8 @@ fun Interactive3DHavalCarView(
     accentColor: Color,
     contentDescription: String,
     modifier: Modifier = Modifier,
+    vehicleModelId: String = "haval_h9_2022",
+    vehicleColorId: String = "black",
     enableDragRotation: Boolean = true,
     showTurntableRing: Boolean = true,
     autoSpinActive: Boolean = false,
@@ -285,12 +316,21 @@ fun Interactive3DHavalCarView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-
-    val initialPriorityResId = remember(yawDeg) {
-        resolveNearestCarKeyframe(yawDeg).drawableRes
+    val modelSpec = remember(vehicleModelId) { resolveVehicleModel(vehicleModelId) }
+    val targetColorOption = remember(vehicleColorId) { VehicleColorOption.fromId(vehicleColorId) }
+    val activeKeyframes = remember(modelSpec.id, targetColorOption) {
+        buildKeyframesFor(modelSpec.id, targetColorOption)
     }
-    LaunchedEffect(initialPriorityResId) {
-        CarTurntableBitmapCache.ensurePrewarmed(context, initialPriorityResId)
+
+    val initialPriorityResId = remember(yawDeg, modelSpec.id, targetColorOption) {
+        resolveNearestCarKeyframe(yawDeg, modelSpec.id, targetColorOption.id).drawableRes
+    }
+    LaunchedEffect(modelSpec.id, targetColorOption, initialPriorityResId) {
+        CarTurntableBitmapCache.ensureModelColorPrewarmed(
+            context = context,
+            drawables = activeKeyframes.map { it.drawableRes }.distinct(),
+            priorityResId = initialPriorityResId
+        )
     }
 
     val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
@@ -354,13 +394,13 @@ fun Interactive3DHavalCarView(
         }
     }
 
-    // Strictly ONE nearest crisp keyframe (zero double-exposure / ghosting across all 360°)
+    // Strictly ONE nearest crisp keyframe across all 8 angles & authentic color cutouts
     val nearestIndex by remember {
         derivedStateOf {
-            (((normalizeCarYawDeg(yawState.floatValue) + 22.5f) / 45f).toInt()) % CAR_TURNTABLE_KEYFRAMES.size
+            (((normalizeCarYawDeg(yawState.floatValue) + 22.5f) / 45f).toInt()) % activeKeyframes.size
         }
     }
-    val activeSpec = CAR_TURNTABLE_KEYFRAMES[nearestIndex]
+    val activeSpec = activeKeyframes[nearestIndex]
     val activePainter = CarTurntableBitmapCache.painterFor(activeSpec.drawableRes)
 
     Box(
@@ -500,7 +540,7 @@ fun Interactive3DHavalCarView(
             }
         }
 
-        // Single crisp opaque Haval H9 frame with continuous 3D RenderNode perspective rotation
+        // Single crisp opaque vehicle frame with continuous 3D RenderNode perspective rotation
         if (activePainter != null) {
             Image(
                 painter = activePainter,
@@ -512,12 +552,12 @@ fun Interactive3DHavalCarView(
                     .padding(horizontal = 4.dp, vertical = 2.dp)
                     .graphicsLayer {
                         val norm = normalizeCarYawDeg(yawState.floatValue)
+                        cameraDistance = 14f * density
+                        alpha = 1f
                         val delta = shortestYawDelta(activeSpec.yawDeg, norm).coerceIn(-22.5f, 22.5f)
                         val sectorFrac = (delta / 22.5f).coerceIn(-1f, 1f)
                         val foreshorten = 1f - 0.045f * abs(sectorFrac)
                         val sign = if (activeSpec.flipX) -1f else 1f
-                        cameraDistance = 14f * density
-                        alpha = 1f
                         scaleX = sign * activeSpec.baseScale * foreshorten
                         scaleY = activeSpec.baseScale * (1f - 0.02f * abs(sectorFrac))
                         translationX = sectorFrac * size.width * 0.024f
@@ -555,6 +595,8 @@ fun Car3DStudioCard(
     yawDeg: Float,
     pitchDeg: Float,
     isWide: Boolean,
+    vehicleModelId: String = "haval_h9_2022",
+    vehicleColorId: String = "black",
     onOrientationChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -719,6 +761,8 @@ fun Car3DStudioCard(
                             pitchDeg = committedPitch,
                             accentColor = accent.middleIconColor,
                             contentDescription = vehicleName,
+                            vehicleModelId = vehicleModelId,
+                            vehicleColorId = vehicleColorId,
                             enableDragRotation = true,
                             showTurntableRing = true,
                             autoSpinActive = autoSpinEnabled,

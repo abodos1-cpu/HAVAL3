@@ -1422,6 +1422,8 @@ private fun VehicleHeroPanel(
                 pitchDeg = state.settings.carPitchDeg,
                 accentColor = middleAccent,
                 contentDescription = "سيارتي ${state.settings.vehicleName}",
+                vehicleModelId = state.settings.selectedVehicleModelId,
+                vehicleColorId = state.settings.selectedVehicleColorId,
                 enableDragRotation = enableCarDragRotation,
                 showTurntableRing = true,
                 onOrientationChanged = onSetCarOrientation,

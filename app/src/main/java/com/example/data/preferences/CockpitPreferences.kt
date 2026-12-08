@@ -396,7 +396,11 @@ data class CockpitSettings(
     val topIconsColorArgb: Long? = null,
     val middleIconsColorArgb: Long? = null,
     val bottomBarUnifiedColorArgb: Long? = null,
-    val preferredPhoneAppPackage: String = ""
+    val preferredPhoneAppPackage: String = "",
+    val selectedVehicleBrandId: String = "haval",
+    val selectedVehicleModelId: String = "haval_h9_2022",
+    val selectedVehicleVariantAr: String = "بلاك إيديشن",
+    val selectedVehicleColorId: String = "black"
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -511,6 +515,10 @@ class CockpitPreferencesRepository(private val context: Context) {
         val MIDDLE_ICONS_COLOR_ARGB = longPreferencesKey("middle_icons_color_argb")
         val BOTTOM_BAR_UNIFIED_COLOR_ARGB = longPreferencesKey("bottom_bar_unified_color_argb")
         val PREFERRED_PHONE_APP_PACKAGE = stringPreferencesKey("preferred_phone_app_package")
+        val SELECTED_VEHICLE_BRAND_ID = stringPreferencesKey("selected_vehicle_brand_id")
+        val SELECTED_VEHICLE_MODEL_ID = stringPreferencesKey("selected_vehicle_model_id")
+        val SELECTED_VEHICLE_VARIANT_AR = stringPreferencesKey("selected_vehicle_variant_ar")
+        val SELECTED_VEHICLE_COLOR_ID = stringPreferencesKey("selected_vehicle_color_id")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -710,7 +718,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             topIconsColorArgb = topIconsColorArgb,
             middleIconsColorArgb = middleIconsColorArgb,
             bottomBarUnifiedColorArgb = bottomUnifiedColorArgb,
-            preferredPhoneAppPackage = prefs[Keys.PREFERRED_PHONE_APP_PACKAGE].orEmpty().trim()
+            preferredPhoneAppPackage = prefs[Keys.PREFERRED_PHONE_APP_PACKAGE].orEmpty().trim(),
+            selectedVehicleBrandId = VehicleBrand.fromId(prefs[Keys.SELECTED_VEHICLE_BRAND_ID] ?: "haval").id,
+            selectedVehicleModelId = resolveVehicleModel(prefs[Keys.SELECTED_VEHICLE_MODEL_ID] ?: "haval_h9_2022").id,
+            selectedVehicleVariantAr = prefs[Keys.SELECTED_VEHICLE_VARIANT_AR]?.takeIf { it.isNotBlank() } ?: "بلاك إيديشن",
+            selectedVehicleColorId = VehicleColorOption.fromId(prefs[Keys.SELECTED_VEHICLE_COLOR_ID] ?: "black").id
         )
     }
 
@@ -1468,5 +1480,26 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setPreferredPhoneAppPackage(packageName: String) {
         updatePrefs { it[Keys.PREFERRED_PHONE_APP_PACKAGE] = packageName.trim() }
+    }
+
+    suspend fun setSelectedVehicleProfile(
+        brandId: String,
+        modelId: String,
+        variantAr: String,
+        colorId: String,
+        displayName: String
+    ) {
+        val brand = VehicleBrand.fromId(brandId)
+        val model = resolveVehicleModel(modelId)
+        val color = VehicleColorOption.fromId(colorId)
+        val safeVariant = variantAr.trim().ifBlank { model.variantsAr.firstOrNull() ?: "بلاك إيديشن" }
+        val safeDisplayName = displayName.trim().ifBlank { buildVehicleDisplayName(model, safeVariant, color) }
+        updatePrefs {
+            it[Keys.SELECTED_VEHICLE_BRAND_ID] = brand.id
+            it[Keys.SELECTED_VEHICLE_MODEL_ID] = model.id
+            it[Keys.SELECTED_VEHICLE_VARIANT_AR] = safeVariant
+            it[Keys.SELECTED_VEHICLE_COLOR_ID] = color.id
+            it[Keys.VEHICLE_NAME] = safeDisplayName
+        }
     }
 }

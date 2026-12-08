@@ -18,7 +18,11 @@ import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.VEHICLE_CATALOG_MODELS
+import com.example.data.preferences.VehicleBrand
+import com.example.data.preferences.VehicleColorOption
 import com.example.data.preferences.bringKeyToEnd
+import com.example.data.preferences.buildVehicleDisplayName
 import com.example.data.preferences.clampBarIconScale
 import com.example.data.preferences.clampFreeWidgetOffsetFrac
 import com.example.data.preferences.clampMiddleWidgetScale
@@ -27,6 +31,9 @@ import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.preferences.moveOrderedKey
 import com.example.data.preferences.normalizeOrderedKeys
 import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
+import com.example.data.preferences.resolveModelsForBrand
+import com.example.data.preferences.resolveVehicleModel
+import com.example.data.preferences.resolveVehicleTurntableDrawables
 import com.example.data.preferences.swapOrderedKeys
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.TireInfo
@@ -46,7 +53,9 @@ import com.example.data.telemetry.parseOsmMaxSpeedKmh
 import com.example.data.telemetry.parseTpmsQuadFrame
 import com.example.data.telemetry.parseVehicleSpeedKmh
 import com.example.data.telemetry.resolveEffectiveOsmSpeedLimit
+import android.content.pm.PackageInstaller
 import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateInstaller
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.components.LiveMapStyleMode
@@ -298,6 +307,29 @@ class ExampleUnitTest {
         assertNull(AppUpdateChecker.sanitizeRepoUrl("https://evil.example.com/fake.apk"))
         assertTrue(AppUpdateChecker.isMatchingExpectedSignature("F0:75:A6:B4"))
         assertTrue(!AppUpdateChecker.isMatchingExpectedSignature("11:22:33:44"))
+
+        // Verify APK ZIP magic header check catches non-APK HTML/corrupt payloads
+        assertTrue(AppUpdateChecker.isValidApkMagicHeader(byteArrayOf(0x50, 0x4B, 0x03, 0x04)))
+        assertTrue(!AppUpdateChecker.isValidApkMagicHeader("<htm".toByteArray()))
+        assertTrue(!AppUpdateChecker.isValidApkMagicHeader(byteArrayOf(0x50, 0x4B)))
+
+        // Verify SHA-256 prefix formatting (4 uppercase hex pairs)
+        val shaPrefix = AppUpdateChecker.computeSha256Prefix("haval-h9-test-cert".toByteArray())
+        assertTrue(Regex("^[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}$").matches(shaPrefix))
+
+        // Verify PackageInstaller error messages map cleanly to actionable Arabic copy
+        assertTrue(
+            AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(
+                PackageInstaller.STATUS_FAILURE_CONFLICT,
+                "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
+            ).contains("التوقيع")
+        )
+        assertTrue(
+            AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(
+                PackageInstaller.STATUS_FAILURE_STORAGE,
+                null
+            ).contains("مساحة")
+        )
     }
 
     @Test
@@ -654,5 +686,57 @@ class ExampleUnitTest {
         val compactThemesDefault = resolveDefaultMiddleWidgetPosition("themes_4k", isWide = false)
         assertTrue(compactBadgeDefault.first < 0.30f)
         assertTrue(compactThemesDefault.second > compactBadgeDefault.second)
+    }
+
+    @Test
+    fun vehicleCatalogSelectionAndColorMatrixWork() {
+        assertEquals(2, VehicleBrand.entries.size)
+        assertEquals(VehicleBrand.HAVAL, VehicleBrand.fromId("haval"))
+        assertEquals(VehicleBrand.TOYOTA, VehicleBrand.fromId("toyota"))
+        assertEquals(VehicleBrand.HAVAL, VehicleBrand.fromId("unknown_brand"))
+
+        val havalModels = resolveModelsForBrand(VehicleBrand.HAVAL)
+        assertTrue(havalModels.any { it.id == "haval_h9_2026" && it.supports360Turntable })
+        assertTrue(havalModels.any { it.id == "haval_h9_2022" && it.supports360Turntable })
+
+        val toyotaModels = resolveModelsForBrand(VehicleBrand.TOYOTA)
+        assertEquals(1, toyotaModels.size)
+        assertEquals("toyota_prado_2012", toyotaModels.first().id)
+        assertTrue(toyotaModels.first().supports360Turntable)
+
+        assertEquals(
+            listOf(VehicleColorOption.BLACK, VehicleColorOption.WHITE, VehicleColorOption.GREY),
+            VehicleColorOption.entries
+        )
+        assertEquals(VehicleColorOption.WHITE, VehicleColorOption.fromId("white"))
+        assertEquals(VehicleColorOption.GREY, VehicleColorOption.fromId("grey"))
+        assertEquals(VehicleColorOption.BLACK, VehicleColorOption.fromId("unknown"))
+
+        val prado = resolveVehicleModel("toyota_prado_2012")
+        assertEquals("تويوتا برادو 2012 TXL", buildVehicleDisplayName(prado, "TXL", VehicleColorOption.WHITE))
+        val h92026 = resolveVehicleModel("haval_h9_2026")
+        assertEquals("هافال H9 2026 بلاك إيديشن", buildVehicleDisplayName(h92026, "بلاك إيديشن", VehicleColorOption.GREY))
+
+        for (model in VEHICLE_CATALOG_MODELS) {
+            val byColor = VehicleColorOption.entries.map { color ->
+                val set = resolveVehicleTurntableDrawables(model.id, color)
+                assertEquals(5, set.uniqueDrawables.size)
+                set
+            }
+            assertEquals(3, byColor.map { it.front }.distinct().size)
+            assertEquals(3, byColor.map { it.frontSide }.distinct().size)
+            assertEquals(3, byColor.map { it.side }.distinct().size)
+            assertEquals(3, byColor.map { it.rearSide }.distinct().size)
+            assertEquals(3, byColor.map { it.rear }.distinct().size)
+
+            val frontKey = resolveNearestCarKeyframe(0f, model.id, "white")
+            val sideRightKey = resolveNearestCarKeyframe(90f, model.id, "black")
+            val rearKey = resolveNearestCarKeyframe(180f, model.id, "grey")
+            val sideLeftKey = resolveNearestCarKeyframe(270f, model.id, "black")
+            assertTrue(!sideRightKey.flipX)
+            assertTrue(sideLeftKey.flipX)
+            assertTrue(frontKey.drawableRes != rearKey.drawableRes)
+        }
+        assertTrue(VEHICLE_CATALOG_MODELS.all { it.variantsAr.size >= 3 })
     }
 }

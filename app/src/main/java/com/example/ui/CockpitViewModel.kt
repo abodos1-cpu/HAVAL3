@@ -1072,6 +1072,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setVehicleName(name) }
     }
 
+    fun setSelectedVehicleProfile(
+        brandId: String,
+        modelId: String,
+        variantAr: String,
+        colorId: String,
+        displayName: String
+    ) {
+        viewModelScope.launch {
+            prefsRepo.setSelectedVehicleProfile(
+                brandId = brandId,
+                modelId = modelId,
+                variantAr = variantAr,
+                colorId = colorId,
+                displayName = displayName
+            )
+        }
+    }
+
     fun setHudBackgroundStyle(style: HudBackgroundStyle) {
         viewModelScope.launch { prefsRepo.setHudBackgroundStyle(style) }
     }

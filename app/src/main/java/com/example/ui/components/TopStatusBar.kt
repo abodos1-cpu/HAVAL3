@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,8 +29,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,8 +71,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,9 +88,11 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -103,11 +110,15 @@ import com.example.R
 import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.VehicleBrand
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.formatCoordinatesCompact
 import com.example.data.weather.WeatherPresets
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import com.example.data.weather.WeatherUiState
 import com.example.ui.ClockDateState
 import com.example.ui.theme.ChakraPetchFontFamily
@@ -159,7 +170,9 @@ fun TopStatusBar(
     topBarAutoMode: Boolean = true,
     topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
     topBarIconsScale: Float = 1.08f,
+    selectedVehicleBrandId: String = "haval",
     onBackToHome: () -> Unit,
+    onOpenVehicleSelector: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit = {},
     onToggleDirectEditMode: () -> Unit = {},
     onSwapTopIcons: (String, String) -> Unit = { _, _ -> },
@@ -226,8 +239,10 @@ fun TopStatusBar(
                         HavalLogoHeader(
                             canNavigateBack = canNavigateBack,
                             accentColor = accent.topIconColor,
+                            brandId = selectedVehicleBrandId,
                             compact = true,
-                            onClick = onBackToHome
+                            onClick = onBackToHome,
+                            onFiveSecondHold = onOpenVehicleSelector
                         )
                         TopClockAndDateBlock(
                             clockDate = clockDate,
@@ -296,8 +311,10 @@ fun TopStatusBar(
                     HavalLogoHeader(
                         canNavigateBack = canNavigateBack,
                         accentColor = accent.topIconColor,
+                        brandId = selectedVehicleBrandId,
                         compact = false,
-                        onClick = onBackToHome
+                        onClick = onBackToHome,
+                        onFiveSecondHold = onOpenVehicleSelector
                     )
 
                     Spacer(modifier = Modifier.width(6.dp))
@@ -809,44 +826,124 @@ fun LiveCompassIndicator(
 private fun HavalLogoHeader(
     canNavigateBack: Boolean,
     accentColor: Color,
+    brandId: String = "haval",
     compact: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onFiveSecondHold: () -> Unit = {}
 ) {
     val logoWidth = if (compact) 148.dp else 192.dp
     val logoHeight = if (compact) 30.dp else 36.dp
     val context = LocalContext.current
-    val logoRequest = remember(context) {
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val brand = remember(brandId) { VehicleBrand.fromId(brandId) }
+    val logoRequest = remember(context, brand.logoRes) {
         ImageRequest.Builder(context)
-            .data(R.drawable.img_haval_new_logo)
+            .data(brand.logoRes)
             .size(384, 96)
             .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
     }
-    Row(
+    var holdElapsedMs by remember { mutableLongStateOf(0L) }
+    val holdProgress = (holdElapsedMs / 2000f).coerceIn(0f, 1f)
+    val showHoldBar = holdElapsedMs >= 180L
+
+    Column(
         modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+            .pointerInput(onClick, onFiveSecondHold) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    val downTime = System.currentTimeMillis()
+                    var openedByHold = false
+                    val holdJob = scope.launch {
+                        while (isActive) {
+                            val elapsed = System.currentTimeMillis() - downTime
+                            holdElapsedMs = elapsed
+                            if (elapsed >= 2000L) {
+                                openedByHold = true
+                                holdElapsedMs = 0L
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onFiveSecondHold()
+                                break
+                            }
+                            delay(40L)
+                        }
+                    }
+                    try {
+                        var releasedCleanly = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            if (event.changes.none { it.pressed }) {
+                                releasedCleanly = event.changes.all { !it.isConsumed }
+                                break
+                            }
+                        }
+                        val totalHeld = System.currentTimeMillis() - downTime
+                        if (!openedByHold && releasedCleanly && totalHeld < 450L) {
+                            onClick()
+                        }
+                    } finally {
+                        holdJob.cancel()
+                        holdElapsedMs = 0L
+                    }
+                }
+            }
             .padding(horizontal = 4.dp, vertical = 3.dp)
             .testTag("haval_header_logo"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.Center
     ) {
-        if (canNavigateBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                contentDescription = "العودة للشاشة الرئيسية",
-                tint = accentColor,
-                modifier = Modifier.size(22.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (canNavigateBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                    contentDescription = "العودة للشاشة الرئيسية",
+                    tint = accentColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            AsyncImage(
+                model = logoRequest,
+                contentDescription = "شعار ${brand.nameEn} — اضغط مطولاً ثانيتين لتغيير السيارة",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(width = logoWidth, height = logoHeight)
             )
         }
-        AsyncImage(
-            model = logoRequest,
-            contentDescription = "شعار هافال الجديد",
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(width = logoWidth, height = logoHeight)
-        )
+        if (showHoldBar) {
+            val remainingSec = ((2000L - holdElapsedMs).coerceAtLeast(0L) / 1000f)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .width(logoWidth)
+                    .padding(top = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color.White.copy(alpha = 0.22f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(holdProgress)
+                            .fillMaxHeight()
+                            .background(accentColor)
+                    )
+                }
+                Text(
+                    text = String.format(java.util.Locale.US, "%.1fث", remainingSec),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                    color = accentColor
+                )
+            }
+        }
     }
 }
 
