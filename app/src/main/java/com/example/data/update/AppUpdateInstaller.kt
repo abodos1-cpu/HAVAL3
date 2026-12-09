@@ -33,6 +33,12 @@ object AppUpdateInstaller {
         if (runCatching { context.startActivity(primaryIntent) }.isSuccess) {
             return true
         }
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appPackageUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (runCatching { context.startActivity(appDetailsIntent) }.isSuccess) {
+            return true
+        }
         val fallbackIntent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

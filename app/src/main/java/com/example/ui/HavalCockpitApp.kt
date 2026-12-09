@@ -1,7 +1,10 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -27,6 +30,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +49,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.imageLoader
 import kotlinx.coroutines.Dispatchers
@@ -95,6 +102,38 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             context.imageLoader
         }
         isPostFirstFrame = true
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val apkStatusAction = remember(context) { "${context.packageName}.ACTION_APK_INSTALL_STATUS" }
+
+    DisposableEffect(context, apkStatusAction) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context, intent: Intent) {
+                viewModel.onPackageInstallerStatusBroadcast(intent)
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(apkStatusAction),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.resumePendingInstallIfPermitted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     val bluetoothPermissions = remember {
@@ -418,6 +457,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onStopAlertTone = viewModel::stopAlertTone,
                                             onDismissAlerts = viewModel::dismissActiveAlerts,
                                             onDismissTireAlert = viewModel::dismissTirePressureAlert,
+                                            onTriggerOneTapUpdate = { url ->
+                                                viewModel.triggerOneTapAppUpdate(
+                                                    preferredUrl = url,
+                                                    checkFirstIfNeeded = (url == null)
+                                                )
+                                            },
+                                            onInstallUpdateFallback = viewModel::installPendingApkViaSystemChooser,
+                                            onDismissUpdateBanner = viewModel::dismissHomeUpdateBanner,
                                             onNavigate = {
                                                 isEditLayoutMode = false
                                                 customizationSection = CustomizationSection.ALL
@@ -598,6 +645,24 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onOpenObdDevicePicker = openObdPickerWithPermission,
                                             onAutoConnectObdNow = viewModel::autoConnectObdNow,
                                             onDisconnectObd = viewModel::disconnectObd,
+                                            appUpdateState = state.appUpdate.checkState,
+                                            apkInstallState = state.appUpdate.installState,
+                                            onCheckAndInstallOneTap = {
+                                                viewModel.triggerOneTapAppUpdate(
+                                                    preferredUrl = null,
+                                                    checkFirstIfNeeded = true
+                                                )
+                                            },
+                                            onCheckUpdatesOnly = {
+                                                viewModel.checkForAppUpdates(silentIfError = false)
+                                            },
+                                            onDirectDownloadUpdate = { url ->
+                                                viewModel.triggerOneTapAppUpdate(
+                                                    preferredUrl = url,
+                                                    checkFirstIfNeeded = false
+                                                )
+                                            },
+                                            onInstallUpdateFallback = viewModel::installPendingApkViaSystemChooser,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }

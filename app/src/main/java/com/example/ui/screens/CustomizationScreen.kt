@@ -100,6 +100,9 @@ import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.update.ApkDownloadResult
+import com.example.data.update.ApkInstallUiState
+import com.example.data.update.UpdateCheckState
 import com.example.ui.CockpitDestination
 import com.example.ui.components.AppUpdateCard
 import com.example.ui.components.CockpitLayoutEditorContent
@@ -212,6 +215,12 @@ fun CustomizationScreen(
     onOpenObdDevicePicker: () -> Unit = {},
     onAutoConnectObdNow: () -> Unit = {},
     onDisconnectObd: () -> Unit = {},
+    appUpdateState: UpdateCheckState = UpdateCheckState.Idle,
+    apkInstallState: ApkInstallUiState = ApkInstallUiState.Idle,
+    onCheckAndInstallOneTap: () -> Unit = {},
+    onCheckUpdatesOnly: () -> Unit = {},
+    onDirectDownloadUpdate: (String?) -> Unit = {},
+    onInstallUpdateFallback: (ApkDownloadResult.ReadyToInstall) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -549,9 +558,17 @@ fun CustomizationScreen(
         }
         }
 
-        // 0.05 In-App GitHub Release Auto-Updater (abodos1-cpu/HAVAL3)
+        // 0.05 In-App Auto-Updater (one-tap download & install)
         item(key = "app_update_card") {
-            AppUpdateCard(cardGlassColor = cardGlassColor)
+            AppUpdateCard(
+                cardGlassColor = cardGlassColor,
+                updateState = appUpdateState,
+                installUiState = apkInstallState,
+                onCheckAndInstallOneTap = onCheckAndInstallOneTap,
+                onCheckOnly = onCheckUpdatesOnly,
+                onDirectDownloadAndInstall = onDirectDownloadUpdate,
+                onInstallViaFallback = onInstallUpdateFallback
+            )
         }
 
         // 0.1 OBD-II Multi-Adapter Connection (HAVAL H9 + Auto-Connect)

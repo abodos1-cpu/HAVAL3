@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -63,6 +64,18 @@ sealed interface ApkDownloadResult {
     ) : ApkDownloadResult
 }
 
+sealed interface ApkInstallUiState {
+    data object Idle : ApkInstallUiState
+    data class Downloading(val downloadedBytes: Long, val totalBytes: Long) : ApkInstallUiState
+    data class NeedsInstallPermission(val readyApk: ApkDownloadResult.ReadyToInstall) : ApkInstallUiState
+    data class Installing(val readyApk: ApkDownloadResult.ReadyToInstall) : ApkInstallUiState
+    data object Success : ApkInstallUiState
+    data class Failed(
+        val messageAr: String,
+        val readyApk: ApkDownloadResult.ReadyToInstall? = null
+    ) : ApkInstallUiState
+}
+
 object AppUpdateChecker {
     const val GITHUB_OWNER = "abodos1-cpu"
     const val GITHUB_REPO = "HAVAL3"
@@ -96,6 +109,9 @@ object AppUpdateChecker {
         try {
             val request = Request.Builder()
                 .url(LATEST_RELEASE_API_URL)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Pragma", "no-cache")
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "car-launcher-haval-h9")
                 .build()
@@ -142,6 +158,8 @@ object AppUpdateChecker {
         try {
             val request = Request.Builder()
                 .url(targetUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
                 .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
                 .header("User-Agent", "car-launcher-haval-h9")
                 .build()
@@ -229,6 +247,8 @@ object AppUpdateChecker {
         val resolvedFromApi = runCatching {
             val request = Request.Builder()
                 .url(LATEST_RELEASE_API_URL)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
                 .header("Accept", "application/vnd.github+json")
                 .header("User-Agent", "car-launcher-haval-h9")
                 .build()

@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VolumeOff
@@ -136,6 +137,11 @@ import com.example.data.preferences.normalizeOrderedKeys
 import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.weather.WeatherUiState
+import com.example.data.update.ApkDownloadResult
+import com.example.data.update.ApkInstallUiState
+import com.example.data.update.AppUpdateInstaller
+import com.example.data.update.UpdateCheckState
+import com.example.ui.AppUpdateUiBundle
 import com.example.ui.CockpitDestination
 import com.example.ui.CockpitUiState
 import com.example.ui.MaintenanceReminderBanner
@@ -203,6 +209,9 @@ fun HomeCockpitStage(
     onStopAlertTone: () -> Unit = {},
     onDismissAlerts: () -> Unit = {},
     onDismissTireAlert: () -> Unit = {},
+    onTriggerOneTapUpdate: (String?) -> Unit = {},
+    onInstallUpdateFallback: (ApkDownloadResult.ReadyToInstall) -> Unit = {},
+    onDismissUpdateBanner: () -> Unit = {},
     onNavigate: (CockpitDestination) -> Unit,
     onOpenThemes: () -> Unit = { onNavigate(CockpitDestination.CUSTOMIZE) },
     availableStageHeightDp: Dp = 420.dp,
@@ -544,11 +553,15 @@ fun HomeCockpitStage(
                     isGpsLimitActive = isGpsLimitActive,
                     maintenanceAlert = state.activeMaintenanceAlert,
                     isAlertTonePlaying = state.isAlertTonePlaying,
+                    appUpdate = state.appUpdate,
                     accentColor = accent.primary,
                     glassColor = glassColor,
                     onStopAlertTone = onStopAlertTone,
                     onDismissAlerts = onDismissAlerts,
                     onDismissTireAlert = onDismissTireAlert,
+                    onTriggerOneTapUpdate = onTriggerOneTapUpdate,
+                    onInstallUpdateFallback = onInstallUpdateFallback,
+                    onDismissUpdateBanner = onDismissUpdateBanner,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .zIndex(90f)
@@ -2198,18 +2211,32 @@ private fun SpeedAndStreetAlertOverlay(
     isGpsLimitActive: Boolean,
     maintenanceAlert: MaintenanceReminderBanner?,
     isAlertTonePlaying: Boolean,
+    appUpdate: AppUpdateUiBundle,
     accentColor: Color,
     glassColor: Color,
     onStopAlertTone: () -> Unit,
     onDismissAlerts: () -> Unit,
     onDismissTireAlert: () -> Unit,
+    onTriggerOneTapUpdate: (String?) -> Unit,
+    onInstallUpdateFallback: (ApkDownloadResult.ReadyToInstall) -> Unit,
+    onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val showAppUpdateBanner = when (appUpdate.installState) {
+        is ApkInstallUiState.Downloading,
+        is ApkInstallUiState.NeedsInstallPermission,
+        is ApkInstallUiState.Installing,
+        is ApkInstallUiState.Failed -> true
+        ApkInstallUiState.Idle,
+        ApkInstallUiState.Success ->
+            appUpdate.checkState is UpdateCheckState.UpdateAvailable && !appUpdate.isBannerDismissed
+    }
     val showAny = tirePressureAlertActive ||
         engineTempAlertActive ||
         gearboxTempAlertActive ||
         isOverSpeedLimit ||
         maintenanceAlert != null ||
+        showAppUpdateBanner ||
         (showStreetEntryAlert && !currentStreetName.isNullOrBlank())
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -2550,6 +2577,262 @@ private fun SpeedAndStreetAlertOverlay(
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showAppUpdateBanner) {
+                    val bannerContext = LocalContext.current
+                    val dlState = appUpdate.installState
+                    val available = appUpdate.checkState as? UpdateCheckState.UpdateAvailable
+                    val borderColor = when (dlState) {
+                        is ApkInstallUiState.Failed -> StatusCritical
+                        is ApkInstallUiState.NeedsInstallPermission -> Color(0xFFF59E0B)
+                        else -> StatusOptimal
+                    }
+                    Surface(
+                        color = glassColor.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.4.dp, borderColor),
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.testTag("home_app_update_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = "تنبيه تحديث التطبيق",
+                                tint = borderColor,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f, fill = false),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                when (dlState) {
+                                    is ApkInstallUiState.Downloading -> {
+                                        val pctText = if (dlState.totalBytes > 0L) {
+                                            val pct = ((dlState.downloadedBytes * 100f) / dlState.totalBytes)
+                                                .roundToInt()
+                                                .coerceIn(0, 100)
+                                            "$pct%"
+                                        } else {
+                                            "${(dlState.downloadedBytes / (1024 * 1024f)).roundToInt()} MB"
+                                        }
+                                        Text(
+                                            text = "جارٍ تنزيل التحديث الجديد ($pctText)...",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "سيتم تشغيل التثبيت تلقائياً فور اكتمال التحقق",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = StatusOptimal
+                                        )
+                                    }
+
+                                    is ApkInstallUiState.NeedsInstallPermission -> {
+                                        Text(
+                                            text = "تم تنزيل التحديث (v${dlState.readyApk.versionName} #${dlState.readyApk.versionCode})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "اضغط تثبيت مباشر أو فعّل إذن المصادر غير المعروفة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFFBBF24)
+                                        )
+                                    }
+
+                                    is ApkInstallUiState.Installing -> {
+                                        Text(
+                                            text = "جاهز للتثبيت (v${dlState.readyApk.versionName} #${dlState.readyApk.versionCode})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = "وافق على نافذة التثبيت الظاهرة على الشاشة",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accentColor
+                                        )
+                                    }
+
+                                    is ApkInstallUiState.Failed -> {
+                                        Text(
+                                            text = "تعذر إكمال التحديث",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = StatusCritical
+                                        )
+                                        Text(
+                                            text = dlState.messageAr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    else -> {
+                                        val verText = available?.let {
+                                            "v${it.latestVersionName}" + (it.latestVersionCode?.let { c -> " #$c" } ?: "")
+                                        } ?: ""
+                                        Text(
+                                            text = "يتوفر تحديث جديد ($verText) ✓",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = StatusOptimal
+                                        )
+                                        Text(
+                                            text = "اضغط تحديث الآن للتنزيل والتثبيت بضغطة زر",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            when (dlState) {
+                                is ApkInstallUiState.Downloading -> Unit
+
+                                is ApkInstallUiState.NeedsInstallPermission -> {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onInstallUpdateFallback(dlState.readyApk) }
+                                            .testTag("home_install_fallback_button"),
+                                        color = StatusOptimal,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "تثبيت الآن",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = ObsidianBlack
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { AppUpdateInstaller.openUnknownSourcesSettings(bannerContext) },
+                                        color = Color(0xFFF59E0B),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "الإذن",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = ObsidianBlack
+                                            )
+                                        }
+                                    }
+                                }
+
+                                is ApkInstallUiState.Installing -> {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onInstallUpdateFallback(dlState.readyApk) },
+                                        color = accentColor,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "فتح المثبّت",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = ObsidianBlack
+                                            )
+                                        }
+                                    }
+                                }
+
+                                is ApkInstallUiState.Failed -> {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                val ready = dlState.readyApk
+                                                if (ready != null) {
+                                                    onInstallUpdateFallback(ready)
+                                                } else {
+                                                    onTriggerOneTapUpdate(available?.apkDownloadUrl)
+                                                }
+                                            },
+                                        color = accentColor,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (dlState.readyApk != null) "تثبيت بديل" else "إعادة المحاولة",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = ObsidianBlack
+                                            )
+                                        }
+                                    }
+                                }
+
+                                else -> {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onTriggerOneTapUpdate(available?.apkDownloadUrl) }
+                                            .testTag("home_update_now_button"),
+                                        color = StatusOptimal,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "تحديث الآن",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = ObsidianBlack
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (dlState !is ApkInstallUiState.Downloading) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onDismissUpdateBanner)
+                                        .testTag("dismiss_home_update_banner_button"),
+                                    color = Color.Black.copy(alpha = 0.25f),
+                                    shape = CircleShape
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            Icons.Rounded.Close,
+                                            contentDescription = "إغلاق تنبيه التحديث",
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
                                 }
                             }

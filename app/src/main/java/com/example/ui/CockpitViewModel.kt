@@ -1,12 +1,16 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.audio.CarAudioEngine
@@ -41,6 +45,11 @@ import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
+import com.example.data.update.ApkDownloadResult
+import com.example.data.update.ApkInstallUiState
+import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateInstaller
+import com.example.data.update.UpdateCheckState
 import java.util.TimeZone
 import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
@@ -131,6 +140,12 @@ data class MaintenanceReminderBanner(
     val isCritical: Boolean
 )
 
+data class AppUpdateUiBundle(
+    val checkState: UpdateCheckState = UpdateCheckState.Idle,
+    val installState: ApkInstallUiState = ApkInstallUiState.Idle,
+    val isBannerDismissed: Boolean = false
+)
+
 data class CockpitUiState(
     val settings: CockpitSettings = CockpitSettings(),
     val telemetry: VehicleTelemetryState = VehicleTelemetryState(),
@@ -154,7 +169,8 @@ data class CockpitUiState(
     val liveTripElapsedSeconds: Long = 0L,
     val isBackgroundTripTrackerRunning: Boolean = false,
     val obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
-    val obdDevices: List<ObdDeviceCandidate> = emptyList()
+    val obdDevices: List<ObdDeviceCandidate> = emptyList(),
+    val appUpdate: AppUpdateUiBundle = AppUpdateUiBundle()
 )
 
 class CockpitViewModel(application: Application) : AndroidViewModel(application) {
@@ -194,6 +210,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val activeMaintenanceAlertFlow = MutableStateFlow<MaintenanceReminderBanner?>(null)
     private val isAlertTonePlayingFlow = MutableStateFlow(false)
     private val liveTripExtraSecondsFlow = MutableStateFlow(0L)
+    private val appUpdateCheckStateFlow = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
+    private val apkInstallStateFlow = MutableStateFlow<ApkInstallUiState>(ApkInstallUiState.Idle)
+    private val dismissedUpdateBannerTagFlow = MutableStateFlow<String?>(null)
+
+    private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
     private var toneGenerator: ToneGenerator? = null
     private var alertToneJob: Job? = null
@@ -310,6 +331,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    private val appUpdateBundleFlow = combine(
+        appUpdateCheckStateFlow,
+        apkInstallStateFlow,
+        dismissedUpdateBannerTagFlow
+    ) { checkState, installState, dismissedTag ->
+        val availableTag = (checkState as? UpdateCheckState.UpdateAvailable)?.releaseTag
+        AppUpdateUiBundle(
+            checkState = checkState,
+            installState = installState,
+            isBannerDismissed = availableTag != null && availableTag == dismissedTag
+        )
+    }
+
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
         telemetryManager.state,
@@ -322,7 +356,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         locationPermissionFlow,
         deviceAppsFlow,
         deviceAppsLoadingFlow,
-        alertsFlow
+        alertsFlow,
+        appUpdateBundleFlow
     ) { values ->
         val settings = values[0] as CockpitSettings
         val telemetry = values[1] as VehicleTelemetryState
@@ -339,6 +374,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val apps = values[9] as List<InstalledAppInfo>
         val appsLoading = values[10] as Boolean
         val alertBundle = values[11] as AlertUiBundle
+        val appUpdateBundle = values[12] as AppUpdateUiBundle
 
         val cards = items.map { item ->
             val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
@@ -384,7 +420,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             liveTripElapsedSeconds = settings.tripElapsedSeconds + alertBundle.liveTripExtraSec,
             isBackgroundTripTrackerRunning = alertBundle.isTrackerRunning,
             obdSnapshot = alertBundle.obdSnapshot,
-            obdDevices = alertBundle.obdDevices
+            obdDevices = alertBundle.obdDevices,
+            appUpdate = appUpdateBundle
         )
     }
         .flowOn(Dispatchers.Default)
@@ -421,6 +458,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             refreshWeather()
             delay(400L)
             refreshDeviceApps()
+            delay(3_200L)
+            checkForAppUpdates(silentIfError = true)
         }
     }
 
@@ -1292,6 +1331,181 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun addLocalAudioFile(uri: Uri) = audioEngine.addLocalAudioUri(uri)
     fun setPreferredPhoneAppPackage(packageName: String) {
         viewModelScope.launch { prefsRepo.setPreferredPhoneAppPackage(packageName) }
+    }
+
+    // In-App GitHub Auto-Updater (shared between Home Cockpit alert banner & Settings card)
+    fun checkForAppUpdates(silentIfError: Boolean = false) {
+        if (appUpdateCheckStateFlow.value is UpdateCheckState.Checking) return
+        if (!silentIfError) {
+            appUpdateCheckStateFlow.value = UpdateCheckState.Checking
+        }
+        viewModelScope.launch {
+            val result = AppUpdateChecker.checkLatestRelease(
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
+            if (silentIfError && result is UpdateCheckState.Error && appUpdateCheckStateFlow.value is UpdateCheckState.Idle) {
+                return@launch
+            }
+            appUpdateCheckStateFlow.value = result
+        }
+    }
+
+    fun triggerOneTapAppUpdate(
+        preferredUrl: String? = null,
+        checkFirstIfNeeded: Boolean = false
+    ) {
+        if (apkInstallStateFlow.value is ApkInstallUiState.Downloading) return
+        viewModelScope.launch {
+            var targetUrl = preferredUrl
+            if (checkFirstIfNeeded && targetUrl == null) {
+                val existing = appUpdateCheckStateFlow.value
+                if (existing is UpdateCheckState.UpdateAvailable) {
+                    targetUrl = existing.apkDownloadUrl
+                } else {
+                    appUpdateCheckStateFlow.value = UpdateCheckState.Checking
+                    val checked = AppUpdateChecker.checkLatestRelease(
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        currentVersionCode = BuildConfig.VERSION_CODE
+                    )
+                    appUpdateCheckStateFlow.value = checked
+                    when (checked) {
+                        is UpdateCheckState.UpdateAvailable -> {
+                            targetUrl = checked.apkDownloadUrl
+                        }
+                        else -> return@launch
+                    }
+                }
+            } else if (targetUrl == null) {
+                targetUrl = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.apkDownloadUrl
+                    ?: (appUpdateCheckStateFlow.value as? UpdateCheckState.UpToDate)?.apkDownloadUrl
+            }
+
+            apkInstallStateFlow.value = ApkInstallUiState.Downloading(0L, -1L)
+            val appCtx = getApplication<Application>()
+            when (
+                val result = AppUpdateChecker.downloadAndVerifyApk(
+                    context = appCtx,
+                    preferredUrl = targetUrl,
+                    onProgress = { downloaded, total ->
+                        if (apkInstallStateFlow.value is ApkInstallUiState.Downloading) {
+                            apkInstallStateFlow.value = ApkInstallUiState.Downloading(downloaded, total)
+                        }
+                    }
+                )
+            ) {
+                is ApkDownloadResult.Failed -> {
+                    apkInstallStateFlow.value = ApkInstallUiState.Failed(result.messageAr, readyApk = null)
+                }
+                is ApkDownloadResult.ReadyToInstall -> {
+                    launchReadyApkInstall(result)
+                }
+            }
+        }
+    }
+
+    fun launchReadyApkInstall(readyApk: ApkDownloadResult.ReadyToInstall) {
+        val appCtx = getApplication<Application>()
+        if (!AppUpdateInstaller.canRequestPackageInstalls(appCtx)) {
+            apkInstallStateFlow.value = ApkInstallUiState.NeedsInstallPermission(readyApk)
+            return
+        }
+        apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
+        viewModelScope.launch {
+            val sessionResult = AppUpdateInstaller.installViaPackageInstallerSession(
+                context = appCtx,
+                apkFile = readyApk.apkFile,
+                statusAction = apkStatusAction
+            )
+            if (sessionResult.isFailure) {
+                val intentFallback = AppUpdateInstaller.installViaFileProviderIntent(appCtx, readyApk.apkFile)
+                if (intentFallback.isFailure) {
+                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                        messageAr = "تعذر تشغيل مثبّت التطبيق على الشاشة: ${intentFallback.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"}",
+                        readyApk = readyApk
+                    )
+                }
+            }
+        }
+    }
+
+    fun installPendingApkViaSystemChooser(readyApk: ApkDownloadResult.ReadyToInstall) {
+        val appCtx = getApplication<Application>()
+        apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
+        val res = AppUpdateInstaller.installViaFileProviderIntent(appCtx, readyApk.apkFile)
+        if (res.isFailure) {
+            apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                messageAr = "تعذر فتح المثبّت البديل: ${res.exceptionOrNull()?.localizedMessage ?: "خطأ"}",
+                readyApk = readyApk
+            )
+        }
+    }
+
+    fun resumePendingInstallIfPermitted() {
+        val appCtx = getApplication<Application>()
+        val pending = apkInstallStateFlow.value as? ApkInstallUiState.NeedsInstallPermission ?: return
+        if (AppUpdateInstaller.canRequestPackageInstalls(appCtx)) {
+            launchReadyApkInstall(pending.readyApk)
+        }
+    }
+
+    fun onPackageInstallerStatusBroadcast(intent: Intent) {
+        val appCtx = getApplication<Application>()
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val currentApk = when (val cur = apkInstallStateFlow.value) {
+            is ApkInstallUiState.Installing -> cur.readyApk
+            is ApkInstallUiState.NeedsInstallPermission -> cur.readyApk
+            is ApkInstallUiState.Failed -> cur.readyApk
+            else -> null
+        }
+
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirmIntent = IntentCompat.getParcelableExtra(
+                    intent,
+                    Intent.EXTRA_INTENT,
+                    Intent::class.java
+                )
+                if (confirmIntent != null) {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val launched = runCatching { appCtx.startActivity(confirmIntent) }
+                    if (launched.isFailure && currentApk != null) {
+                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(appCtx, currentApk.apkFile)
+                        if (fallback.isFailure) {
+                            apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                                messageAr = "تعذر فتح نافذة تأكيد التثبيت على الشاشة.",
+                                readyApk = currentApk
+                            )
+                        }
+                    }
+                } else if (currentApk != null) {
+                    AppUpdateInstaller.installViaFileProviderIntent(appCtx, currentApk.apkFile)
+                }
+            }
+
+            PackageInstaller.STATUS_SUCCESS -> {
+                apkInstallStateFlow.value = ApkInstallUiState.Success
+            }
+
+            else -> {
+                apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                    messageAr = AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage),
+                    readyApk = currentApk
+                )
+            }
+        }
+    }
+
+    fun dismissHomeUpdateBanner() {
+        val avail = appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable
+        if (avail != null) {
+            dismissedUpdateBannerTagFlow.value = avail.releaseTag
+        }
+        val curInstall = apkInstallStateFlow.value
+        if (curInstall is ApkInstallUiState.Failed || curInstall is ApkInstallUiState.Success) {
+            apkInstallStateFlow.value = ApkInstallUiState.Idle
+        }
     }
 
     override fun onCleared() {
