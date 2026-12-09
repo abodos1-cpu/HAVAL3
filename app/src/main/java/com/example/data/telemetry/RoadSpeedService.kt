@@ -357,10 +357,12 @@ internal fun resolveEffectiveOsmSpeedLimit(
 }
 
 class RoadSpeedService(private val context: Context) {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .build()
+    }
 
     private data class OsmRoadCandidate(
         val streetName: String?,

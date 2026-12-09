@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,6 +51,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -110,7 +110,8 @@ fun BottomCarbonDock(
     onSetDockTabVisible: (String, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     isShortScreen: Boolean = false,
-    isEditLayoutMode: Boolean = false
+    isEditLayoutMode: Boolean = false,
+    availableWidthDp: Dp = 900.dp
 ) {
     val context = LocalContext.current
     val accent = LocalCockpitAccent.current
@@ -237,12 +238,12 @@ fun BottomCarbonDock(
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        BoxWithConstraints(
+        Box(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = if (isShortScreen) 2.dp else 4.dp)
         ) {
-            val fitAllTabs = maxWidth >= 560.dp || tabs.size <= 3
+            val fitAllTabs = availableWidthDp >= 560.dp || tabs.size <= 3
 
             if (tabs.isEmpty()) {
                 Surface(

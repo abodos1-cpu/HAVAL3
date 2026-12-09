@@ -396,18 +396,21 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         startClockTicker()
-        observeSpeedAndStreetAlerts()
-        observeVehicleSafetyAlerts()
-        observeMaintenanceReminders()
-        observeObd2Connection()
-        observeBackgroundTripTracker()
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(200L)
+            observeSpeedAndStreetAlerts()
+            observeVehicleSafetyAlerts()
+            observeMaintenanceReminders()
+            observeObd2Connection()
+            observeBackgroundTripTracker()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
-            delay(500L)
+            delay(650L)
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
-            delay(900L)
+            delay(750L)
             obd2Manager.startMonitoring(
                 autoConnect = initialSettings.obdAutoConnect,
                 adapterType = initialSettings.obdAdapterType,
@@ -757,6 +760,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.Default) {
             var secondTicks = 0
             while (isActive) {
+                delay(1000L)
                 val next = buildClockDateState()
                 if (next != clockFlow.value) {
                     clockFlow.value = next
@@ -780,7 +784,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 }
-                delay(1000L)
             }
         }
     }

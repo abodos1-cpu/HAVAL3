@@ -32,14 +32,17 @@ class SystemConnectivityMonitor(private val context: Context) {
     private val _state = MutableStateFlow(SystemConnectivityState())
     val state: StateFlow<SystemConnectivityState> = _state.asStateFlow()
 
-    private val connectivityManager =
+    private val connectivityManager: ConnectivityManager? by lazy {
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private val audioManager =
+    }
+    private val audioManager: AudioManager? by lazy {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    private val bluetoothManager =
+    }
+    private val bluetoothManager: BluetoothManager? by lazy {
         context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    }
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) = refreshNetworkState()
@@ -163,7 +166,8 @@ class SystemConnectivityMonitor(private val context: Context) {
         }
 
         val hasPanBtNetwork = try {
-            val caps = connectivityManager?.activeNetwork?.let { connectivityManager.getNetworkCapabilities(it) }
+            val cm = connectivityManager
+            val caps = cm?.activeNetwork?.let { cm.getNetworkCapabilities(it) }
             caps?.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) == true
         } catch (_: Exception) {
             false

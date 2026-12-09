@@ -89,11 +89,11 @@ import com.example.ui.theme.ObsidianBlack
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -220,8 +220,10 @@ private object CarTurntableBitmapCache {
                     readyCount.intValue += 1
                 }
                 if (index == 0) {
-                    // Let the first visible frame render immediately before decoding remaining angles
-                    yield()
+                    // Let Frame-1 SurfaceSyncGroup finish before prewarming remaining angles
+                    delay(450L)
+                } else {
+                    delay(30L)
                 }
             }
         }
@@ -229,8 +231,8 @@ private object CarTurntableBitmapCache {
 
     @Composable
     fun painterFor(@DrawableRes resId: Int): Painter? {
-        val count = readyCount.intValue
-        return remember(resId, count) { painters[resId] }
+        val cachedSnapshot = if (painters.containsKey(resId)) -1 else readyCount.intValue
+        return remember(resId, cachedSnapshot) { painters[resId] }
     }
 }
 

@@ -117,11 +117,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.CacheDrawScope
+import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -749,79 +752,89 @@ fun Modifier.themeSurfaceDecorator(
     highlightColor: Color,
     isActive: Boolean = false
 ): Modifier = composed {
-    drawBehind {
-        val alphaBoost = if (isActive) 0.72f else 0.34f
-        when (mode) {
-            SurfaceDecoratorMode.TOP_NEON -> {
-                drawLine(
-                    brush = Brush.horizontalGradient(
+    val drawBlock: CacheDrawScope.() -> DrawResult = remember(mode, highlightColor, isActive) {
+        {
+            val alphaBoost = if (isActive) 0.72f else 0.34f
+            when (mode) {
+                SurfaceDecoratorMode.TOP_NEON -> {
+                    val brush = Brush.horizontalGradient(
                         listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost), Color.Transparent)
-                    ),
-                    start = Offset(0f, 1.2.dp.toPx()),
-                    end = Offset(size.width, 1.2.dp.toPx()),
-                    strokeWidth = if (isActive) 2.dp.toPx() else 1.4.dp.toPx()
-                )
-            }
-            SurfaceDecoratorMode.BOTTOM_LASER -> {
-                val y = size.height - 1.2.dp.toPx()
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost), Color.Transparent)
-                    ),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = if (isActive) 2.2.dp.toPx() else 1.5.dp.toPx()
-                )
-            }
-            SurfaceDecoratorMode.SIDE_STRIPE -> {
-                val x = size.width - 2.dp.toPx()
-                drawLine(
-                    color = highlightColor.copy(alpha = alphaBoost),
-                    start = Offset(x, size.height * 0.22f),
-                    end = Offset(x, size.height * 0.78f),
-                    strokeWidth = 2.4.dp.toPx()
-                )
-            }
-            SurfaceDecoratorMode.DOUBLE_FRAME -> {
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost * 0.85f), Color.Transparent)
-                    ),
-                    start = Offset(0f, 1.dp.toPx()),
-                    end = Offset(size.width, 1.dp.toPx()),
-                    strokeWidth = 1.4.dp.toPx()
-                )
-                drawLine(
-                    brush = Brush.horizontalGradient(
-                        listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost * 0.85f), Color.Transparent)
-                    ),
-                    start = Offset(0f, size.height - 1.dp.toPx()),
-                    end = Offset(size.width, size.height - 1.dp.toPx()),
-                    strokeWidth = 1.4.dp.toPx()
-                )
-            }
-            SurfaceDecoratorMode.DIAGONAL_SHEEN -> {
-                drawLine(
-                    brush = Brush.linearGradient(
-                        colors = listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost * 0.55f), Color.Transparent)
-                    ),
-                    start = Offset(0f, size.height * 0.22f),
-                    end = Offset(size.width, 0f),
-                    strokeWidth = 1.5.dp.toPx()
-                )
-            }
-            SurfaceDecoratorMode.MINIMAL_HAIRLINE -> {
-                if (isActive) {
-                    drawLine(
-                        color = highlightColor.copy(alpha = 0.65f),
-                        start = Offset(size.width * 0.30f, size.height - 1.5.dp.toPx()),
-                        end = Offset(size.width * 0.70f, size.height - 1.5.dp.toPx()),
-                        strokeWidth = 1.6.dp.toPx()
                     )
+                    val y = 1.2.dp.toPx()
+                    val stroke = if (isActive) 2.dp.toPx() else 1.4.dp.toPx()
+                    val start = Offset(0f, y)
+                    val end = Offset(size.width, y)
+                    onDrawBehind {
+                        drawLine(brush = brush, start = start, end = end, strokeWidth = stroke)
+                    }
+                }
+                SurfaceDecoratorMode.BOTTOM_LASER -> {
+                    val brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost), Color.Transparent)
+                    )
+                    val y = size.height - 1.2.dp.toPx()
+                    val stroke = if (isActive) 2.2.dp.toPx() else 1.5.dp.toPx()
+                    val start = Offset(0f, y)
+                    val end = Offset(size.width, y)
+                    onDrawBehind {
+                        drawLine(brush = brush, start = start, end = end, strokeWidth = stroke)
+                    }
+                }
+                SurfaceDecoratorMode.SIDE_STRIPE -> {
+                    val color = highlightColor.copy(alpha = alphaBoost)
+                    val x = size.width - 2.dp.toPx()
+                    val stroke = 2.4.dp.toPx()
+                    val start = Offset(x, size.height * 0.22f)
+                    val end = Offset(x, size.height * 0.78f)
+                    onDrawBehind {
+                        drawLine(color = color, start = start, end = end, strokeWidth = stroke)
+                    }
+                }
+                SurfaceDecoratorMode.DOUBLE_FRAME -> {
+                    val brush = Brush.horizontalGradient(
+                        listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost * 0.85f), Color.Transparent)
+                    )
+                    val topY = 1.dp.toPx()
+                    val bottomY = size.height - 1.dp.toPx()
+                    val stroke = 1.4.dp.toPx()
+                    val topStart = Offset(0f, topY)
+                    val topEnd = Offset(size.width, topY)
+                    val bottomStart = Offset(0f, bottomY)
+                    val bottomEnd = Offset(size.width, bottomY)
+                    onDrawBehind {
+                        drawLine(brush = brush, start = topStart, end = topEnd, strokeWidth = stroke)
+                        drawLine(brush = brush, start = bottomStart, end = bottomEnd, strokeWidth = stroke)
+                    }
+                }
+                SurfaceDecoratorMode.DIAGONAL_SHEEN -> {
+                    val brush = Brush.linearGradient(
+                        colors = listOf(Color.Transparent, highlightColor.copy(alpha = alphaBoost * 0.55f), Color.Transparent)
+                    )
+                    val start = Offset(0f, size.height * 0.22f)
+                    val end = Offset(size.width, 0f)
+                    val stroke = 1.5.dp.toPx()
+                    onDrawBehind {
+                        drawLine(brush = brush, start = start, end = end, strokeWidth = stroke)
+                    }
+                }
+                SurfaceDecoratorMode.MINIMAL_HAIRLINE -> {
+                    if (isActive) {
+                        val color = highlightColor.copy(alpha = 0.65f)
+                        val y = size.height - 1.5.dp.toPx()
+                        val start = Offset(size.width * 0.30f, y)
+                        val end = Offset(size.width * 0.70f, y)
+                        val stroke = 1.6.dp.toPx()
+                        onDrawBehind {
+                            drawLine(color = color, start = start, end = end, strokeWidth = stroke)
+                        }
+                    } else {
+                        onDrawBehind { }
+                    }
                 }
             }
         }
     }
+    drawWithCache(drawBlock)
 }
 
 @Composable

@@ -48,34 +48,45 @@ fun ScenicBackgroundCanvas(
     scene: CockpitBackgroundScene,
     modifier: Modifier = Modifier,
     subtleScrimAlpha: Float = 0.34f,
-    isThumbnail: Boolean = false
+    isThumbnail: Boolean = false,
+    enableImageLoad: Boolean = true
 ) {
     val drawableRes = scene.drawableResOrNull()
     val context = LocalContext.current
 
-    Box(modifier = modifier.fillMaxSize()) {
-        if (drawableRes != null) {
-            val imageRequest = remember(drawableRes, context, isThumbnail) {
-                ImageRequest.Builder(context)
-                    .data(drawableRes)
-                    .precision(Precision.INEXACT)
-                    .allowRgb565(true)
-                    .crossfade(false)
-                    .apply {
-                        if (isThumbnail) {
-                            size(240, 150)
-                        } else {
-                            size(1280, 720)
-                        }
-                    }
-                    .build()
-            }
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = scene.titleAr,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(scene.skyTop, scene.skyBottom, scene.terrainDark)
+                )
             )
+    ) {
+        if (drawableRes != null) {
+            if (enableImageLoad) {
+                val imageRequest = remember(drawableRes, context, isThumbnail) {
+                    ImageRequest.Builder(context)
+                        .data(drawableRes)
+                        .precision(Precision.INEXACT)
+                        .allowRgb565(true)
+                        .crossfade(false)
+                        .apply {
+                            if (isThumbnail) {
+                                size(240, 150)
+                            } else {
+                                size(1280, 720)
+                            }
+                        }
+                        .build()
+                }
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = scene.titleAr,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             ProceduralLuxurySceneCanvas(
                 scene = scene,

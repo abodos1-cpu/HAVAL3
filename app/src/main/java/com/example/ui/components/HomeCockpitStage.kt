@@ -26,7 +26,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -106,6 +105,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -205,6 +205,9 @@ fun HomeCockpitStage(
     onDismissTireAlert: () -> Unit = {},
     onNavigate: (CockpitDestination) -> Unit,
     onOpenThemes: () -> Unit = { onNavigate(CockpitDestination.CUSTOMIZE) },
+    availableStageHeightDp: Dp = 420.dp,
+    availableStageWidthDp: Dp = 900.dp,
+    isPostFirstFrame: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -276,11 +279,10 @@ fun HomeCockpitStage(
         else -> 1.0f
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier.fillMaxSize()
     ) {
-        val stageWidth = maxWidth
-        val stageHeight = maxHeight
+        val stageHeight = availableStageHeightDp
         val stagePadding = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
         val verticalGap = if (isShortScreen || stageHeight < 420.dp) 4.dp else 6.dp
         val fitFactor = if (isWide) {
@@ -292,23 +294,39 @@ fun HomeCockpitStage(
         val middleScale = settings.middleBarIconsScale.coerceIn(0.75f, 1.45f)
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Unbounded Free 2D Middle Canvas (supports overlapping, free placement past borders, and direct pinch/handle scaling)
+            // Unbounded Free 2D Middle Canvas (single-pass layout without nested SubcomposeLayout)
+            val density = LocalDensity.current
+            val estimatedMiddleW = (availableStageWidthDp - stagePadding * 2).coerceAtLeast(240.dp)
+            val estimatedMiddleH = (stageHeight - if (hasAnyBottomTile) 88.dp else 8.dp).coerceAtLeast(180.dp)
+            var measuredCanvasW by remember { mutableStateOf(estimatedMiddleW) }
+            var measuredCanvasH by remember { mutableStateOf(estimatedMiddleH) }
+
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .zIndex(2f)
             ) {
-                BoxWithConstraints(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = stagePadding, vertical = 2.dp)
+                        .onSizeChanged { intSize ->
+                            val wDp = with(density) { intSize.width.toDp() }
+                            val hDp = with(density) { intSize.height.toDp() }
+                            if (wDp > 0.dp && abs(wDp.value - measuredCanvasW.value) > 0.5f) {
+                                measuredCanvasW = wDp
+                            }
+                            if (hDp > 0.dp && abs(hDp.value - measuredCanvasH.value) > 0.5f) {
+                                measuredCanvasH = hDp
+                            }
+                        }
                 ) {
-                    val canvasW = maxWidth
-                    val canvasH = maxHeight
+                    val canvasW = if (measuredCanvasW.value > 0f) measuredCanvasW else estimatedMiddleW
+                    val canvasH = if (measuredCanvasH.value > 0f) measuredCanvasH else estimatedMiddleH
                     val useWideFreeDefaults = isWide && canvasW >= 560.dp
 
-                    if (orderedVisibleMiddleKeys.isNotEmpty()) {
+                    if (isPostFirstFrame && orderedVisibleMiddleKeys.isNotEmpty()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 orderedVisibleMiddleKeys.forEachIndexed { idx, key ->
@@ -351,7 +369,7 @@ fun HomeCockpitStage(
                                             onSetHomeMiddleWidgetScale(key, newScale)
                                         },
                                         onRemove = { onToggleHomeWidget(key, false) }
-                                    ) { liveSlotScale, updateSlotLiveScale ->
+                                    ) { liveSlotScale, slotW, slotH, updateSlotLiveScale ->
                                         when (key) {
                                             "vehicle_hero" -> VehicleHeroPanel(
                                                 state = state,
@@ -395,6 +413,8 @@ fun HomeCockpitStage(
                                                 onCycleStreetSpeedLimit = onCycleStreetSpeedLimit,
                                                 onToggleGpsAutoSpeedLimit = onToggleGpsAutoSpeedLimit,
                                                 onToggleSpeedAlertSound = onToggleSpeedAlertSound,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
@@ -413,6 +433,8 @@ fun HomeCockpitStage(
                                                     onEnterEditLayoutMode()
                                                 },
                                                 onSelectCity = onSelectWeatherCity,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
@@ -430,6 +452,8 @@ fun HomeCockpitStage(
                                                 },
                                                 onSelectWeatherCity = onSelectWeatherCity,
                                                 onRefreshWeather = onRefreshWeather,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
@@ -445,6 +469,8 @@ fun HomeCockpitStage(
                                                     onEnterEditLayoutMode()
                                                 },
                                                 onUpdateVehicleName = onUpdateVehicleName,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
@@ -460,6 +486,8 @@ fun HomeCockpitStage(
                                                     onEnterEditLayoutMode()
                                                 },
                                                 onOpenThemes = onOpenThemes,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -627,7 +655,7 @@ private fun FreeMiddleWidgetSlot(
     onCommitPosition: (Float, Float) -> Unit,
     onCommitScale: (Float) -> Unit,
     onRemove: () -> Unit,
-    content: @Composable (liveScale: Float, updateLiveScale: (Float) -> Unit) -> Unit
+    content: @Composable (liveScale: Float, slotWidth: Dp, slotHeight: Dp, updateLiveScale: (Float) -> Unit) -> Unit
 ) {
     val density = LocalDensity.current
     val canvasWpx = with(density) { canvasWidth.toPx() }.coerceAtLeast(1f)
@@ -697,7 +725,7 @@ private fun FreeMiddleWidgetSlot(
                 }
             )
     ) {
-        content(liveScale) { newPreviewScale ->
+        content(liveScale, slotWidth, slotHeight) { newPreviewScale ->
             liveScale = clampMiddleWidgetScale(newPreviewScale, slotKey)
         }
 
@@ -1466,6 +1494,8 @@ private fun VehicleNameBadgeWidget(
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onUpdateVehicleName: (String) -> Unit,
+    availableWidth: Dp = 172.dp,
+    availableHeight: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -1478,7 +1508,7 @@ private fun VehicleNameBadgeWidget(
     val resolvedName = vehicleName.ifBlank { "هافال H9 بلاك إيديشن" }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        BoxWithConstraints(
+        Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .clip(cardShape)
@@ -1497,7 +1527,7 @@ private fun VehicleNameBadgeWidget(
                 )
                 .testTag("edit_vehicle_name_button")
         ) {
-            val fitScale = minOf(maxWidth.value / 172f, maxHeight.value / 42f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 172f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, badgeScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
             val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
@@ -1622,6 +1652,8 @@ private fun ThemesShortcutWidget(
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onOpenThemes: () -> Unit,
+    availableWidth: Dp = 140.dp,
+    availableHeight: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -1632,7 +1664,7 @@ private fun ThemesShortcutWidget(
     val mScale = middleBarScale.coerceIn(0.80f, 1.30f)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        BoxWithConstraints(
+        Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .clip(cardShape)
@@ -1648,7 +1680,7 @@ private fun ThemesShortcutWidget(
                 )
                 .testTag("open_themes_shortcut")
         ) {
-            val fitScale = minOf(maxWidth.value / 140f, maxHeight.value / 44f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 140f, availableHeight.value / 44f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, tScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
             val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
@@ -1711,6 +1743,8 @@ private fun WeatherMiddleWidget(
     onLongPressEdit: (() -> Unit)? = null,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
+    availableWidth: Dp = 248.dp,
+    availableHeight: Dp = 78.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -1721,7 +1755,7 @@ private fun WeatherMiddleWidget(
     var showWeatherCityDialog by remember { mutableStateOf(false) }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        BoxWithConstraints(
+        Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .clip(uiStyle.cardShape(compact = false))
@@ -1747,7 +1781,7 @@ private fun WeatherMiddleWidget(
                 .padding(horizontal = 6.dp, vertical = 3.dp)
                 .testTag("weather_pill")
         ) {
-            val boxScale = minOf(maxWidth.value / 248f, maxHeight.value / 78f).coerceIn(0.60f, 1.95f)
+            val boxScale = minOf(availableWidth.value / 248f, availableHeight.value / 78f).coerceIn(0.60f, 1.95f)
             val effectiveScale = maxOf(boxScale, wScale * 0.88f).coerceIn(0.60f, 1.85f)
             // Enlarged animated weather icon while keeping temperature compact & crisp like the classic sky widget
             val iconWidth = (84.dp * effectiveScale).coerceIn(48.dp, 155.dp)
@@ -1770,7 +1804,7 @@ private fun WeatherMiddleWidget(
                             text = "جاري تحديث الطقس...",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontSize = (11.5f * effectiveScale).sp,
-                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
                             ),
                             color = textColors.primary
                         )
@@ -1830,7 +1864,7 @@ private fun WeatherMiddleWidget(
                                         shadow = Shadow(
                                             color = Color.Black.copy(alpha = 0.90f),
                                             offset = Offset(0f, 1.5f),
-                                            blurRadius = 10f
+                                            blurRadius = 4f
                                         )
                                     ),
                                     color = Color.White,
@@ -1842,7 +1876,7 @@ private fun WeatherMiddleWidget(
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = (13f * effectiveScale).sp,
-                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
                                     ),
                                     color = cityTextColor,
                                     modifier = Modifier.padding(bottom = 2.dp),
@@ -1861,7 +1895,7 @@ private fun WeatherMiddleWidget(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = (11f * effectiveScale).sp,
-                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 8f)
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 4f)
                                     ),
                                     color = Color.White.copy(alpha = 0.94f),
                                     maxLines = 1,
@@ -1884,7 +1918,7 @@ private fun WeatherMiddleWidget(
                                             fontFamily = ChakraPetchFontFamily,
                                             fontSize = (10.5f * effectiveScale).sp,
                                             fontFeatureSettings = "tnum",
-                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 6f)
+                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 3f)
                                         ),
                                         color = Color.White.copy(alpha = 0.88f),
                                         maxLines = 1,
@@ -1913,7 +1947,7 @@ private fun WeatherMiddleWidget(
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = (12.5f * effectiveScale).sp,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
                                 ),
                                 color = Color(0xFFBAE6FD)
                             )
@@ -1921,7 +1955,7 @@ private fun WeatherMiddleWidget(
                                 text = "اضغط لتحديث الطقس",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = (10.5f * effectiveScale).sp,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 6f)
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 3f)
                                 ),
                                 color = Color.White.copy(alpha = 0.85f)
                             )
@@ -2559,6 +2593,8 @@ private fun HomeSpeedometerWidget(
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit,
     onToggleSpeedAlertSound: (Boolean) -> Unit,
+    availableWidth: Dp = 180.dp,
+    availableHeight: Dp = 180.dp,
     modifier: Modifier = Modifier
 ) {
     var showCustomizeDialog by remember { mutableStateOf(false) }
@@ -2584,11 +2620,11 @@ private fun HomeSpeedometerWidget(
     }
 
     // Borderless, Open-Canvas Speedometer seamlessly scaling to the slot bounds (up to 500%)
-    BoxWithConstraints(
+    Box(
         modifier = modifier.testTag("floating_speedometer_overlay"),
         contentAlignment = Alignment.Center
     ) {
-        val maxAvail = min(maxWidth * 0.92f, maxHeight * 0.90f).coerceAtLeast(106.dp)
+        val maxAvail = min(availableWidth * 0.92f, availableHeight * 0.90f).coerceAtLeast(106.dp)
         val rawTargetDial = (maxAvail * 0.90f).coerceIn(104.dp, maxAvail)
         val dialSize by animateDpAsState(
             targetValue = rawTargetDial,
@@ -2713,8 +2749,8 @@ private fun HomeSpeedometerWidget(
                         fontFeatureSettings = "tnum",
                         shadow = Shadow(
                             color = Color.Black.copy(alpha = 0.80f),
-                            offset = Offset(0f, 3f),
-                            blurRadius = 18f
+                            offset = Offset(0f, 2.5f),
+                            blurRadius = 6f
                         )
                     ),
                     color = if (isOverLimit) StatusCritical else Color.White
@@ -2727,7 +2763,7 @@ private fun HomeSpeedometerWidget(
                         shadow = Shadow(
                             color = Color.Black.copy(alpha = 0.85f),
                             offset = Offset(0f, 1.5f),
-                            blurRadius = 8f
+                            blurRadius = 4f
                         )
                     ),
                     color = accentColor

@@ -33,6 +33,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -45,6 +46,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.imageLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.data.preferences.ScreenDimensionMode
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.components.BottomCarbonDock
@@ -83,6 +87,15 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
     var showObdDeviceDialog by remember { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
+    var isPostFirstFrame by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withContext(Dispatchers.IO) {
+            context.imageLoader
+        }
+        isPostFirstFrame = true
+    }
 
     val bluetoothPermissions = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -126,7 +139,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(150L)
+        kotlinx.coroutines.delay(650L)
         val fineGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -242,6 +255,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 ScenicBackgroundCanvas(
                     scene = state.settings.backgroundScene,
                     subtleScrimAlpha = if (currentDestination == CockpitDestination.COCKPIT) 0.20f else 0.56f,
+                    enableImageLoad = isPostFirstFrame,
                     modifier = Modifier.fillMaxSize()
                 )
                 val rawWidthDp = maxWidth.value.roundToInt()
@@ -326,6 +340,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 topBarIconsAlignment = state.settings.topBarIconsAlignment,
                                 topBarIconsScale = state.settings.topBarIconsScale,
                                 selectedVehicleBrandId = state.settings.selectedVehicleBrandId,
+                                enableLogoBitmap = isPostFirstFrame,
                                 onBackToHome = {
                                     isEditLayoutMode = false
                                     customizationSection = CustomizationSection.ALL
@@ -413,6 +428,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 customizationSection = CustomizationSection.THEMES
                                                 currentDestination = CockpitDestination.CUSTOMIZE
                                             },
+                                            availableStageHeightDp = (scaledMaxHeight - 132.dp).coerceAtLeast(220.dp),
+                                            availableStageWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp - marginDp * 2).coerceAtLeast(280.dp),
+                                            isPostFirstFrame = isPostFirstFrame,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -641,6 +659,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 dockState = dockRenderState,
                                 isShortScreen = isShortScreen,
                                 isEditLayoutMode = isEditLayoutMode,
+                                availableWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp).coerceAtLeast(240.dp),
                                 onSelect = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false

@@ -35,14 +35,14 @@ class MainActivity : ComponentActivity() {
             if (!isFinishing && !isDestroyed) {
                 hideSystemBars()
             }
-        }, 280L)
+        }, 300L)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !isDestroyed) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 1200L) return
+            if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 1500L) return
             window.decorView.post {
                 if (!isFinishing && !isDestroyed) {
                     val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)

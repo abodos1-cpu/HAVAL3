@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,6 +52,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +86,8 @@ fun PrayerQiblaWidget(
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onSelectCity: (String) -> Unit = {},
+    availableWidth: Dp = 200.dp,
+    availableHeight: Dp = 96.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -110,11 +112,11 @@ fun PrayerQiblaWidget(
     val legibilityShadow = Shadow(
         color = Color.Black.copy(alpha = 0.88f),
         offset = Offset(0f, 1.5f),
-        blurRadius = 10f
+        blurRadius = 4f
     )
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        BoxWithConstraints(
+        Box(
             modifier = modifier
                 .clip(uiStyle.cardShape(compact = false))
                 .then(
@@ -139,9 +141,9 @@ fun PrayerQiblaWidget(
                 .padding(horizontal = 6.dp, vertical = 4.dp)
                 .testTag("prayer_qibla_widget")
         ) {
-            val boxFactor = minOf(maxWidth.value / 196f, maxHeight.value / 96f).coerceIn(0.62f, 2.00f)
+            val boxFactor = minOf(availableWidth.value / 196f, availableHeight.value / 96f).coerceIn(0.62f, 2.00f)
             val fontScale = maxOf(boxFactor, safeScale * 0.88f).coerceIn(0.64f, 1.85f)
-            val dialSize = (minOf(maxHeight * 0.74f, maxWidth * 0.42f)).coerceIn(42.dp, 150.dp)
+            val dialSize = (minOf(availableHeight * 0.74f, availableWidth * 0.42f)).coerceIn(42.dp, 150.dp)
 
             val next = prayerTimes.nextPrayer
             val remainingClean = remember(prayerTimes.remainingTextAr) {

@@ -570,7 +570,9 @@ class Obd2Manager(
     private val _discoveredDevices = MutableStateFlow<List<ObdDeviceCandidate>>(emptyList())
     val discoveredDevices: StateFlow<List<ObdDeviceCandidate>> = _discoveredDevices.asStateFlow()
 
-    private val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    private val bluetoothManager: BluetoothManager? by lazy {
+        context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    }
     private val bluetoothAdapter: BluetoothAdapter? get() = bluetoothManager?.adapter
 
     private var connectionJob: Job? = null

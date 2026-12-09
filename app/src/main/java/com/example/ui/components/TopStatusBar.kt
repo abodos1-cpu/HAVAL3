@@ -171,6 +171,7 @@ fun TopStatusBar(
     topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
     topBarIconsScale: Float = 1.08f,
     selectedVehicleBrandId: String = "haval",
+    enableLogoBitmap: Boolean = true,
     onBackToHome: () -> Unit,
     onOpenVehicleSelector: () -> Unit = {},
     onOpenLayoutEditor: () -> Unit = {},
@@ -241,6 +242,7 @@ fun TopStatusBar(
                             accentColor = accent.topIconColor,
                             brandId = selectedVehicleBrandId,
                             compact = true,
+                            enableLogoBitmap = enableLogoBitmap,
                             onClick = onBackToHome,
                             onFiveSecondHold = onOpenVehicleSelector
                         )
@@ -313,6 +315,7 @@ fun TopStatusBar(
                         accentColor = accent.topIconColor,
                         brandId = selectedVehicleBrandId,
                         compact = false,
+                        enableLogoBitmap = enableLogoBitmap,
                         onClick = onBackToHome,
                         onFiveSecondHold = onOpenVehicleSelector
                     )
@@ -828,6 +831,7 @@ private fun HavalLogoHeader(
     accentColor: Color,
     brandId: String = "haval",
     compact: Boolean = false,
+    enableLogoBitmap: Boolean = true,
     onClick: () -> Unit,
     onFiveSecondHold: () -> Unit = {}
 ) {
@@ -907,12 +911,30 @@ private fun HavalLogoHeader(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            AsyncImage(
-                model = logoRequest,
-                contentDescription = "شعار ${brand.nameEn} — اضغط مطولاً ثانيتين لتغيير السيارة",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.size(width = logoWidth, height = logoHeight)
-            )
+            if (enableLogoBitmap) {
+                AsyncImage(
+                    model = logoRequest,
+                    contentDescription = "شعار ${brand.nameEn} — اضغط مطولاً ثانيتين لتغيير السيارة",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(width = logoWidth, height = logoHeight)
+                )
+            } else {
+                Box(
+                    modifier = Modifier.size(width = logoWidth, height = logoHeight),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = brand.nameEn,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 2.sp
+                        ),
+                        color = TextPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
         }
         if (showHoldBar) {
             val remainingSec = ((2000L - holdElapsedMs).coerceAtLeast(0L) / 1000f)
