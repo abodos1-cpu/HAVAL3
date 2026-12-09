@@ -1,0 +1,26 @@
+package com.example.data.update
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+
+object ApkInstallStatusBus {
+    private val _events = MutableSharedFlow<Intent>(
+        replay = 2,
+        extraBufferCapacity = 16
+    )
+    val events: SharedFlow<Intent> = _events.asSharedFlow()
+
+    fun emit(intent: Intent) {
+        _events.tryEmit(Intent(intent))
+    }
+}
+
+class ApkInstallStatusReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        ApkInstallStatusBus.emit(intent)
+    }
+}

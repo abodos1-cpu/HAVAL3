@@ -275,15 +275,26 @@ object AppUpdateChecker {
     @Suppress("DEPRECATION")
     private fun verifyApkArchive(context: Context, apkFile: File): ApkDownloadResult {
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+                }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                }.getOrNull()
         } else {
-            PackageManager.GET_SIGNATURES
-        }
-        val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
-            ?: return ApkDownloadResult.Failed(
-                "تعذر قراءة بيانات حزمة التحديث (ملف APK تالف أو غير مدعوم على هذا الإصدار)."
-            )
+            runCatching {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
+            }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+                }.getOrNull()
+        } ?: return ApkDownloadResult.Failed(
+            "تعذر قراءة بيانات حزمة التحديث (ملف APK تالف أو غير مدعوم على هذا الإصدار)."
+        )
 
         if (archiveInfo.packageName != context.packageName) {
             runCatching { apkFile.delete() }

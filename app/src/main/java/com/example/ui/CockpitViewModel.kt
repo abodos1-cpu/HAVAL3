@@ -1,6 +1,8 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.media.AudioManager
@@ -46,10 +48,12 @@ import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
 import com.example.data.update.ApkDownloadResult
+import com.example.data.update.ApkInstallStatusBus
 import com.example.data.update.ApkInstallUiState
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.AppUpdateInstaller
 import com.example.data.update.UpdateCheckState
+import java.lang.ref.WeakReference
 import java.util.TimeZone
 import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
@@ -223,6 +227,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var engineAlertJob: Job? = null
     private var gearboxAlertJob: Job? = null
     private var maintenanceBannerJob: Job? = null
+    private var installSessionWatchdogJob: Job? = null
+    private var foregroundActivityRef: WeakReference<Activity>? = null
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
@@ -433,6 +439,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         startClockTicker()
+        viewModelScope.launch {
+            ApkInstallStatusBus.events.collect { statusIntent ->
+                onPackageInstallerStatusBroadcast(statusIntent)
+            }
+        }
         viewModelScope.launch(Dispatchers.Default) {
             delay(200L)
             observeSpeedAndStreetAlerts()
@@ -1351,11 +1362,38 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun setForegroundActivity(activity: Activity?) {
+        foregroundActivityRef = activity?.let(::WeakReference)
+    }
+
+    private fun resolveLaunchContext(): Context {
+        val act = foregroundActivityRef?.get()
+        return if (act != null && !act.isFinishing && !act.isDestroyed) {
+            act
+        } else {
+            getApplication<Application>()
+        }
+    }
+
     fun triggerOneTapAppUpdate(
         preferredUrl: String? = null,
         checkFirstIfNeeded: Boolean = false
     ) {
         if (apkInstallStateFlow.value is ApkInstallUiState.Downloading) return
+        val cachedReady = when (val cur = apkInstallStateFlow.value) {
+            is ApkInstallUiState.NeedsInstallPermission -> cur.readyApk
+            is ApkInstallUiState.Installing -> cur.readyApk
+            is ApkInstallUiState.Failed -> cur.readyApk
+            else -> null
+        }
+        if (preferredUrl == null && cachedReady != null && cachedReady.apkFile.exists() && cachedReady.apkFile.length() > 1_000_000L) {
+            val latestAvailableCode = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.latestVersionCode
+            if (latestAvailableCode == null || cachedReady.versionCode >= latestAvailableCode) {
+                launchReadyApkInstall(cachedReady)
+                return
+            }
+        }
+
         viewModelScope.launch {
             var targetUrl = preferredUrl
             if (checkFirstIfNeeded && targetUrl == null) {
@@ -1411,6 +1449,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
+        installSessionWatchdogJob?.cancel()
+        installSessionWatchdogJob = viewModelScope.launch {
+            delay(3_500L)
+            val cur = apkInstallStateFlow.value
+            if (cur is ApkInstallUiState.Installing && cur.readyApk.apkFile == readyApk.apkFile) {
+                val fallback = AppUpdateInstaller.installViaFileProviderIntent(
+                    context = appCtx,
+                    apkFile = readyApk.apkFile,
+                    launchContext = resolveLaunchContext()
+                )
+                if (fallback.isFailure) {
+                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                        messageAr = "تعذر فتح نافذة تثبيت التطبيق على الشاشة.",
+                        readyApk = readyApk
+                    )
+                }
+            }
+        }
         viewModelScope.launch {
             val sessionResult = AppUpdateInstaller.installViaPackageInstallerSession(
                 context = appCtx,
@@ -1418,7 +1474,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 statusAction = apkStatusAction
             )
             if (sessionResult.isFailure) {
-                val intentFallback = AppUpdateInstaller.installViaFileProviderIntent(appCtx, readyApk.apkFile)
+                installSessionWatchdogJob?.cancel()
+                val intentFallback = AppUpdateInstaller.installViaFileProviderIntent(
+                    context = appCtx,
+                    apkFile = readyApk.apkFile,
+                    launchContext = resolveLaunchContext()
+                )
                 if (intentFallback.isFailure) {
                     apkInstallStateFlow.value = ApkInstallUiState.Failed(
                         messageAr = "تعذر تشغيل مثبّت التطبيق على الشاشة: ${intentFallback.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"}",
@@ -1430,9 +1491,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun installPendingApkViaSystemChooser(readyApk: ApkDownloadResult.ReadyToInstall) {
+        installSessionWatchdogJob?.cancel()
         val appCtx = getApplication<Application>()
         apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
-        val res = AppUpdateInstaller.installViaFileProviderIntent(appCtx, readyApk.apkFile)
+        val res = AppUpdateInstaller.installViaFileProviderIntent(
+            context = appCtx,
+            apkFile = readyApk.apkFile,
+            launchContext = resolveLaunchContext()
+        )
         if (res.isFailure) {
             apkInstallStateFlow.value = ApkInstallUiState.Failed(
                 messageAr = "تعذر فتح المثبّت البديل: ${res.exceptionOrNull()?.localizedMessage ?: "خطأ"}",
@@ -1450,6 +1516,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onPackageInstallerStatusBroadcast(intent: Intent) {
+        installSessionWatchdogJob?.cancel()
         val appCtx = getApplication<Application>()
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
@@ -1468,10 +1535,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     Intent::class.java
                 )
                 if (confirmIntent != null) {
-                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    val launched = runCatching { appCtx.startActivity(confirmIntent) }
-                    if (launched.isFailure && currentApk != null) {
-                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(appCtx, currentApk.apkFile)
+                    val fgActivity = foregroundActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+                    val launched = if (fgActivity != null) {
+                        runCatching { fgActivity.startActivity(Intent(confirmIntent)) }
+                    } else {
+                        Result.failure(IllegalStateException("no_foreground_activity"))
+                    }
+                    val finalLaunched = if (launched.isSuccess) {
+                        launched
+                    } else {
+                        val newTaskIntent = Intent(confirmIntent).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        runCatching { appCtx.startActivity(newTaskIntent) }
+                    }
+                    if (finalLaunched.isFailure && currentApk != null) {
+                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(
+                            context = appCtx,
+                            apkFile = currentApk.apkFile,
+                            launchContext = resolveLaunchContext()
+                        )
                         if (fallback.isFailure) {
                             apkInstallStateFlow.value = ApkInstallUiState.Failed(
                                 messageAr = "تعذر فتح نافذة تأكيد التثبيت على الشاشة.",
@@ -1480,7 +1563,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 } else if (currentApk != null) {
-                    AppUpdateInstaller.installViaFileProviderIntent(appCtx, currentApk.apkFile)
+                    AppUpdateInstaller.installViaFileProviderIntent(
+                        context = appCtx,
+                        apkFile = currentApk.apkFile,
+                        launchContext = resolveLaunchContext()
+                    )
                 }
             }
 
@@ -1516,6 +1603,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         engineAlertJob?.cancel()
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
+        installSessionWatchdogJob?.cancel()
         obd2Manager.release()
         audioEngine.release()
         telemetryManager.release()

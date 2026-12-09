@@ -1,6 +1,8 @@
 package com.example.data.update
 
+import android.app.Activity
 import android.app.PendingIntent
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
@@ -27,20 +29,21 @@ object AppUpdateInstaller {
     fun openUnknownSourcesSettings(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
         val appPackageUri = Uri.parse("package:${context.packageName}")
+        val needsNewTask = context !is Activity
         val primaryIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, appPackageUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (runCatching { context.startActivity(primaryIntent) }.isSuccess) {
             return true
         }
         val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appPackageUri).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         if (runCatching { context.startActivity(appDetailsIntent) }.isSuccess) {
             return true
         }
         val fallbackIntent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching { context.startActivity(fallbackIntent) }.isSuccess
     }
@@ -54,7 +57,8 @@ object AppUpdateInstaller {
             require(apkFile.exists() && apkFile.length() > 0L) {
                 "ملف التحديث غير موجود"
             }
-            val packageInstaller = context.packageManager.packageInstaller
+            val appContext = context.applicationContext
+            val packageInstaller = appContext.packageManager.packageInstaller
 
             // Clean up any stale abandoned sessions owned by this app
             runCatching {
@@ -68,7 +72,7 @@ object AppUpdateInstaller {
             val params = PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL
             ).apply {
-                setAppPackageName(context.packageName)
+                setAppPackageName(appContext.packageName)
                 setSize(apkFile.length())
             }
 
@@ -81,13 +85,13 @@ object AppUpdateInstaller {
                         session.fsync(out)
                     }
                 }
-                val callbackIntent = Intent(statusAction).apply {
-                    setPackage(context.packageName)
+                val callbackIntent = Intent(appContext, ApkInstallStatusReceiver::class.java).apply {
+                    action = statusAction
                 }
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                 val pendingIntent = PendingIntent.getBroadcast(
-                    context,
+                    appContext,
                     sessionId,
                     callbackIntent,
                     flags
@@ -101,27 +105,50 @@ object AppUpdateInstaller {
     }
 
     @Suppress("DEPRECATION")
-    fun installViaFileProviderIntent(context: Context, apkFile: File): Result<Unit> {
+    fun installViaFileProviderIntent(
+        context: Context,
+        apkFile: File,
+        launchContext: Context = context
+    ): Result<Unit> {
         return runCatching {
-            val authority = "${context.packageName}.fileprovider"
-            val contentUri = FileProvider.getUriForFile(context, authority, apkFile)
-
-            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, APK_MIME_TYPE)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            require(apkFile.exists() && apkFile.length() > 0L) {
+                "ملف التحديث غير موجود في الذاكرة المؤقتة"
             }
-            if (runCatching { context.startActivity(viewIntent) }.isSuccess) {
+            val appContext = context.applicationContext
+            val authority = "${appContext.packageName}.fileprovider"
+            val contentUri = FileProvider.getUriForFile(appContext, authority, apkFile)
+            val uriClipData = ClipData.newRawUri("car-launcher.apk", contentUri)
+
+            fun buildViewIntent(newTask: Boolean): Intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, APK_MIME_TYPE)
+                clipData = uriClipData
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            if (launchContext is Activity) {
+                if (runCatching { launchContext.startActivity(buildViewIntent(newTask = false)) }.isSuccess) {
+                    return@runCatching
+                }
+            }
+            if (runCatching { appContext.startActivity(buildViewIntent(newTask = true)) }.isSuccess) {
                 return@runCatching
             }
 
-            val legacyInstallIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            fun buildLegacyIntent(newTask: Boolean): Intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
                 data = contentUri
+                clipData = uriClipData
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
             }
-            context.startActivity(legacyInstallIntent)
+
+            if (launchContext is Activity) {
+                if (runCatching { launchContext.startActivity(buildLegacyIntent(newTask = false)) }.isSuccess) {
+                    return@runCatching
+                }
+            }
+            appContext.startActivity(buildLegacyIntent(newTask = true))
         }
     }
 

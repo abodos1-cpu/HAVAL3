@@ -56,4 +56,30 @@ class ExampleRobolectricTest {
         val upToDate = AppUpdateChecker.parseReleaseJson(sameReleaseJson, "3.3", 15)
         assertTrue(upToDate is UpdateCheckState.UpToDate)
     }
+
+    @Test
+    fun apkFileProviderUriAndInstallStatusReceiverWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val updatesDir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+        val dummyApk = java.io.File(updatesDir, "car-launcher.apk").apply {
+            writeText("PK\u0003\u0004dummy-apk")
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            dummyApk
+        )
+        assertTrue(uri.toString().contains("apk_updates/car-launcher.apk"))
+
+        val receiver = com.example.data.update.ApkInstallStatusReceiver()
+        val testIntent = android.content.Intent("${context.packageName}.ACTION_APK_INSTALL_STATUS").apply {
+            putExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, android.content.pm.PackageInstaller.STATUS_SUCCESS)
+        }
+        receiver.onReceive(context, testIntent)
+        val emitted = com.example.data.update.ApkInstallStatusBus.events.replayCache.lastOrNull()
+        assertEquals(
+            android.content.pm.PackageInstaller.STATUS_SUCCESS,
+            emitted?.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -1)
+        )
+    }
 }

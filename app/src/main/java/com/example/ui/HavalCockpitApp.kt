@@ -1,10 +1,8 @@
 package com.example.ui
 
 import android.Manifest
-import android.content.BroadcastReceiver
-import android.content.Context
+import android.app.Activity
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -105,34 +103,28 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    val apkStatusAction = remember(context) { "${context.packageName}.ACTION_APK_INSTALL_STATUS" }
+    val hostActivity = context as? Activity
 
-    DisposableEffect(context, apkStatusAction) {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context, intent: Intent) {
-                viewModel.onPackageInstallerStatusBroadcast(intent)
-            }
+    DisposableEffect(lifecycleOwner, hostActivity) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            viewModel.setForegroundActivity(hostActivity)
         }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            IntentFilter(apkStatusAction),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose {
-            runCatching { context.unregisterReceiver(receiver) }
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.resumePendingInstallIfPermitted()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.setForegroundActivity(hostActivity)
+                    viewModel.resumePendingInstallIfPermitted()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.setForegroundActivity(null)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setForegroundActivity(null)
         }
     }
 

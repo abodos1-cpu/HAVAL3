@@ -2673,7 +2673,7 @@ private fun SpeedAndStreetAlertOverlay(
                                             text = dlState.messageAr,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextPrimary,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
