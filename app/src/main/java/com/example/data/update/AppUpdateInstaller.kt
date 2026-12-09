@@ -3,11 +3,14 @@ package com.example.data.update
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
@@ -152,13 +155,61 @@ object AppUpdateInstaller {
         }
     }
 
+    fun isSignatureConflictStatus(status: Int, rawMessage: String?): Boolean {
+        val msgLower = rawMessage.orEmpty().lowercase()
+        return status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
+            msgLower.contains("signatures do not match") ||
+            msgLower.contains("update_incompatible") ||
+            msgLower.contains("conflict")
+    }
+
+    suspend fun exportApkToDownloads(
+        context: Context,
+        apkFile: File,
+        displayFileName: String
+    ): String? = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
+        if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext null
+        runCatching {
+            val resolver = context.applicationContext.contentResolver
+            val safeName = if (displayFileName.endsWith(".apk", ignoreCase = true)) {
+                displayFileName
+            } else {
+                "$displayFileName.apk"
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(MediaStore.Downloads.MIME_TYPE, APK_MIME_TYPE)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return@runCatching null
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(apkFile).use { input ->
+                    input.copyTo(out, bufferSize = 32 * 1024)
+                }
+            }
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            safeName
+        }.getOrNull()
+    }
+
+    fun requestAppUninstall(context: Context): Boolean {
+        val needsNewTask = context !is Activity
+        val uninstallIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
+            if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(uninstallIntent) }.isSuccess
+    }
+
     fun mapPackageInstallerStatusToMessageAr(status: Int, rawMessage: String?): String {
         val msgLower = rawMessage.orEmpty().lowercase()
         return when {
-            status == PackageInstaller.STATUS_FAILURE_CONFLICT ||
-                msgLower.contains("signatures do not match") ||
-                msgLower.contains("conflict") ->
-                "تعارض في التوقيع الرقمي: النسخة المثبتة على الشاشة موقّعة بمفتاح مختلف عن نسخة GitHub. احذف التطبيق المثبت حالياً مرة واحدة فقط وثبّت النسخة الجديدة، وبعدها سيتثبت كل تحديث مباشرة بدون حذف."
+            isSignatureConflictStatus(status, rawMessage) ->
+                "تعارض في التوقيع الرقمي: النسخة المثبتة على الشاشة موقّعة بمفتاح مختلف عن التحديث. احذف التطبيق المثبت حالياً مرة واحدة ثم ثبّت الملف المحفوظ في التنزيلات، وبعدها سيتثبت كل تحديث مباشرة بدون حذف."
 
             status == PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ||
                 msgLower.contains("downgrade") ||

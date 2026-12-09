@@ -1444,6 +1444,34 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun launchReadyApkInstall(readyApk: ApkDownloadResult.ReadyToInstall) {
         val appCtx = getApplication<Application>()
+        if (!readyApk.isSignatureCompatible) {
+            installSessionWatchdogJob?.cancel()
+            viewModelScope.launch {
+                val savedName = AppUpdateInstaller.exportApkToDownloads(
+                    context = appCtx,
+                    apkFile = readyApk.apkFile,
+                    displayFileName = "car-launcher-v${readyApk.versionName}-b${readyApk.versionCode}.apk"
+                )
+                val sigDetails = buildString {
+                    append("تعارض في التوقيع الرقمي")
+                    if (!readyApk.installedSigPrefix.isNullOrBlank() && !readyApk.archiveSigPrefix.isNullOrBlank()) {
+                        append(" (المثبّت: ${readyApk.installedSigPrefix} ≠ التحديث: ${readyApk.archiveSigPrefix})")
+                    }
+                    append(". ")
+                    if (savedName != null) {
+                        append("تم حفظ ملف التحديث ($savedName) في مجلد التنزيلات (Downloads) — احذف النسخة الحالية مرة واحدة ثم ثبّته من التنزيلات، وبعدها تتثبت التحديثات القادمة تلقائياً بدون حذف.")
+                    } else {
+                        append("احذف النسخة الحالية مرة واحدة فقط ثم ثبّت النسخة الجديدة، وبعدها تتثبت التحديثات القادمة تلقائياً بدون حذف.")
+                    }
+                }
+                apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                    messageAr = sigDetails,
+                    readyApk = readyApk,
+                    isSignatureConflict = true
+                )
+            }
+            return
+        }
         if (!AppUpdateInstaller.canRequestPackageInstalls(appCtx)) {
             apkInstallStateFlow.value = ApkInstallUiState.NeedsInstallPermission(readyApk)
             return
@@ -1576,10 +1604,32 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
 
             else -> {
-                apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                    messageAr = AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage),
-                    readyApk = currentApk
-                )
+                val isConflict = AppUpdateInstaller.isSignatureConflictStatus(status, statusMessage)
+                if (isConflict && currentApk != null) {
+                    viewModelScope.launch {
+                        val savedName = AppUpdateInstaller.exportApkToDownloads(
+                            context = appCtx,
+                            apkFile = currentApk.apkFile,
+                            displayFileName = "car-launcher-v${currentApk.versionName}-b${currentApk.versionCode}.apk"
+                        )
+                        val msg = if (savedName != null) {
+                            "تعارض في التوقيع الرقمي: تم حفظ التحديث ($savedName) في مجلد التنزيلات (Downloads). احذف النسخة الحالية مرة واحدة ثم ثبّت الملف المحفوظ، وبعدها تتثبت التحديثات القادمة مباشرة بدون حذف."
+                        } else {
+                            AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage)
+                        }
+                        apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                            messageAr = msg,
+                            readyApk = currentApk,
+                            isSignatureConflict = true
+                        )
+                    }
+                } else {
+                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                        messageAr = AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage),
+                        readyApk = currentApk,
+                        isSignatureConflict = isConflict
+                    )
+                }
             }
         }
     }

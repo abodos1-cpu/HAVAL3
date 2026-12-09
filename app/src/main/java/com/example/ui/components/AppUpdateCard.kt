@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -581,6 +582,37 @@ fun AppUpdateCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = textColors.primary
                             )
+                            if (dlState.isSignatureConflict) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { AppUpdateInstaller.requestAppUninstall(context) }
+                                        .testTag("uninstall_for_clean_update_button"),
+                                    color = StatusCaution,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "حذف النسخة القديمة",
+                                            tint = ObsidianBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "حذف النسخة الحالية (لتثبيت الجديدة من التنزيلات)",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = ObsidianBlack
+                                        )
+                                    }
+                                }
+                            }
                             if (dlState.readyApk != null) {
                                 Surface(
                                     modifier = Modifier
@@ -605,7 +637,11 @@ fun AppUpdateCard(
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = "تثبيت عبر مثبّت النظام (FileProvider)",
+                                            text = if (dlState.isSignatureConflict) {
+                                                "محاولة التثبيت بالمثبّت البديل على أي حال"
+                                            } else {
+                                                "تثبيت عبر مثبّت النظام (FileProvider)"
+                                            },
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                             color = accent.primary
                                         )

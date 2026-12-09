@@ -72,7 +72,8 @@ sealed interface ApkInstallUiState {
     data object Success : ApkInstallUiState
     data class Failed(
         val messageAr: String,
-        val readyApk: ApkDownloadResult.ReadyToInstall? = null
+        val readyApk: ApkDownloadResult.ReadyToInstall? = null,
+        val isSignatureConflict: Boolean = false
     ) : ApkInstallUiState
 }
 

@@ -330,6 +330,24 @@ class ExampleUnitTest {
                 null
             ).contains("مساحة")
         )
+        assertTrue(
+            AppUpdateInstaller.isSignatureConflictStatus(
+                PackageInstaller.STATUS_FAILURE_CONFLICT,
+                null
+            )
+        )
+        assertTrue(
+            AppUpdateInstaller.isSignatureConflictStatus(
+                PackageInstaller.STATUS_FAILURE,
+                "INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match"
+            )
+        )
+        assertTrue(
+            !AppUpdateInstaller.isSignatureConflictStatus(
+                PackageInstaller.STATUS_FAILURE_STORAGE,
+                null
+            )
+        )
     }
 
     @Test

@@ -2764,30 +2764,53 @@ private fun SpeedAndStreetAlertOverlay(
                                 }
 
                                 is ApkInstallUiState.Failed -> {
-                                    Surface(
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable {
-                                                val ready = dlState.readyApk
-                                                if (ready != null) {
-                                                    onInstallUpdateFallback(ready)
-                                                } else {
-                                                    onTriggerOneTapUpdate(available?.apkDownloadUrl)
-                                                }
-                                            },
-                                        color = accentColor,
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            contentAlignment = Alignment.Center
+                                    if (dlState.isSignatureConflict) {
+                                        Surface(
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { AppUpdateInstaller.requestAppUninstall(bannerContext) }
+                                                .testTag("home_uninstall_conflict_button"),
+                                            color = Color(0xFFF59E0B),
+                                            shape = RoundedCornerShape(10.dp)
                                         ) {
-                                            Text(
-                                                text = if (dlState.readyApk != null) "تثبيت بديل" else "إعادة المحاولة",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = ObsidianBlack
-                                            )
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "حذف القديمة",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = ObsidianBlack
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Surface(
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    val ready = dlState.readyApk
+                                                    if (ready != null) {
+                                                        onInstallUpdateFallback(ready)
+                                                    } else {
+                                                        onTriggerOneTapUpdate(available?.apkDownloadUrl)
+                                                    }
+                                                },
+                                            color = accentColor,
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (dlState.readyApk != null) "تثبيت بديل" else "إعادة المحاولة",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = ObsidianBlack
+                                                )
+                                            }
                                         }
                                     }
                                 }
