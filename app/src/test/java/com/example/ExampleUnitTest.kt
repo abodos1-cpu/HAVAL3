@@ -700,9 +700,9 @@ class ExampleUnitTest {
         assertTrue(havalModels.any { it.id == "haval_h9_2022" && it.supports360Turntable })
 
         val toyotaModels = resolveModelsForBrand(VehicleBrand.TOYOTA)
-        assertEquals(1, toyotaModels.size)
-        assertEquals("toyota_prado_2012", toyotaModels.first().id)
-        assertTrue(toyotaModels.first().supports360Turntable)
+        assertEquals(2, toyotaModels.size)
+        assertTrue(toyotaModels.any { it.id == "toyota_prado_2014" && it.supports360Turntable })
+        assertTrue(toyotaModels.any { it.id == "toyota_prado_2012" && it.supports360Turntable })
 
         assertEquals(
             listOf(VehicleColorOption.BLACK, VehicleColorOption.WHITE, VehicleColorOption.GREY),
@@ -712,6 +712,8 @@ class ExampleUnitTest {
         assertEquals(VehicleColorOption.GREY, VehicleColorOption.fromId("grey"))
         assertEquals(VehicleColorOption.BLACK, VehicleColorOption.fromId("unknown"))
 
+        val prado2014 = resolveVehicleModel("toyota_prado_2014")
+        assertEquals("تويوتا برادو 2014–2018 TXL", buildVehicleDisplayName(prado2014, "TXL", VehicleColorOption.GREY))
         val prado = resolveVehicleModel("toyota_prado_2012")
         assertEquals("تويوتا برادو 2012 TXL", buildVehicleDisplayName(prado, "TXL", VehicleColorOption.WHITE))
         val h92026 = resolveVehicleModel("haval_h9_2026")

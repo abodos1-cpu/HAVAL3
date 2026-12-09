@@ -90,6 +90,17 @@ val VEHICLE_CATALOG_MODELS: List<VehicleModelSpec> = listOf(
         supports360Turntable = true
     ),
     VehicleModelSpec(
+        id = "toyota_prado_2014",
+        brand = VehicleBrand.TOYOTA,
+        modelYearLabel = "2014–2018",
+        shortTitleAr = "تويوتا برادو 2014–2018",
+        subtitleAr = "دفع رباعي حديث • عرض 360° 3D",
+        variantsAr = listOf("TXL", "VXL", "VX"),
+        primaryDrawableRes = R.drawable.img_toyota_prado_2014,
+        nativeColor = VehicleColorOption.GREY,
+        supports360Turntable = true
+    ),
+    VehicleModelSpec(
         id = "toyota_prado_2012",
         brand = VehicleBrand.TOYOTA,
         modelYearLabel = "2012",
@@ -134,6 +145,30 @@ fun resolveVehicleTurntableDrawables(
             side = R.drawable.car_h9_2026_grey_side,
             rearSide = R.drawable.car_h9_2026_grey_rear_side,
             rear = R.drawable.car_h9_2026_grey_rear
+        )
+    }
+
+    "toyota_prado_2014" -> when (color) {
+        VehicleColorOption.BLACK -> VehicleTurntableDrawables(
+            front = R.drawable.car_prado_2014_black_front,
+            frontSide = R.drawable.car_prado_2014_black_front_side,
+            side = R.drawable.car_prado_2014_black_side,
+            rearSide = R.drawable.car_prado_2014_black_rear_side,
+            rear = R.drawable.car_prado_2014_black_rear
+        )
+        VehicleColorOption.WHITE -> VehicleTurntableDrawables(
+            front = R.drawable.car_prado_2014_white_front,
+            frontSide = R.drawable.car_prado_2014_white_front_side,
+            side = R.drawable.car_prado_2014_white_side,
+            rearSide = R.drawable.car_prado_2014_white_rear_side,
+            rear = R.drawable.car_prado_2014_white_rear
+        )
+        VehicleColorOption.GREY -> VehicleTurntableDrawables(
+            front = R.drawable.car_prado_2014_grey_front,
+            frontSide = R.drawable.car_prado_2014_grey_front_side,
+            side = R.drawable.car_prado_2014_grey_side,
+            rearSide = R.drawable.car_prado_2014_grey_rear_side,
+            rear = R.drawable.car_prado_2014_grey_rear
         )
     }
 
@@ -195,6 +230,7 @@ fun buildVehicleDisplayName(
     return when (model.id) {
         "haval_h9_2026" -> "هافال H9 2026 $cleanVariant"
         "haval_h9_2022" -> "هافال H9 $cleanVariant"
+        "toyota_prado_2014" -> "تويوتا برادو 2014–2018 $cleanVariant"
         "toyota_prado_2012" -> "تويوتا برادو 2012 $cleanVariant"
         else -> "${model.brand.nameAr} ${model.modelYearLabel} $cleanVariant"
     }.trim()
