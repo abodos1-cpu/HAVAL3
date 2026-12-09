@@ -557,11 +557,15 @@ internal fun buildLiveGoogleTileMapHtml(
   if (typeof ResizeObserver !== 'undefined') {
     new ResizeObserver(render).observe(mapEl);
   }
-  setInterval(function() {
-    if (loadedTileCount === 0) {
-      window.retryMapTiles();
+  var autoRetryCount = 0;
+  var autoRetryTimer = setInterval(function() {
+    if (loadedTileCount > 0 || autoRetryCount >= 2) {
+      clearInterval(autoRetryTimer);
+      return;
     }
-  }, 5000);
+    autoRetryCount++;
+    window.retryMapTiles();
+  }, 8000);
 
   updateFilter();
   render();

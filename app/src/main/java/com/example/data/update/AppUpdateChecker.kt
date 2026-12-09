@@ -94,7 +94,7 @@ object AppUpdateChecker {
     }
 
     private val downloadClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
+        client.newBuilder()
             .followRedirects(true)
             .followSslRedirects(true)
             .connectTimeout(15, TimeUnit.SECONDS)
