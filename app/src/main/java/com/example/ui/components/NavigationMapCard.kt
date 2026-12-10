@@ -624,6 +624,8 @@ private fun NightAutomotiveMapCanvas(
     panOffset: Offset,
     modifier: Modifier = Modifier
 ) {
+    val routePath = remember { Path() }
+    val arrowPath = remember { Path() }
     Canvas(modifier = modifier) {
         drawRect(
             brush = androidx.compose.ui.graphics.Brush.radialGradient(
@@ -672,12 +674,11 @@ private fun NightAutomotiveMapCanvas(
             cap = StrokeCap.Round
         )
 
-        val routePath = Path().apply {
-            moveTo(cx, cy)
-            lineTo(cx, cy - 48 * zoomScale)
-            lineTo(cx + 64 * zoomScale, cy - 92 * zoomScale)
-            lineTo(cx + 64 * zoomScale, cy - 170 * zoomScale)
-        }
+        routePath.reset()
+        routePath.moveTo(cx, cy)
+        routePath.lineTo(cx, cy - 48 * zoomScale)
+        routePath.lineTo(cx + 64 * zoomScale, cy - 92 * zoomScale)
+        routePath.lineTo(cx + 64 * zoomScale, cy - 170 * zoomScale)
         drawPath(
             path = routePath,
             color = accentColor.copy(alpha = 0.28f),
@@ -695,14 +696,13 @@ private fun NightAutomotiveMapCanvas(
                 radius = 20.dp.toPx(),
                 center = Offset(cx, cy)
             )
-            val arrow = Path().apply {
-                moveTo(cx, cy - 12.dp.toPx())
-                lineTo(cx + 9.dp.toPx(), cy + 9.dp.toPx())
-                lineTo(cx, cy + 4.dp.toPx())
-                lineTo(cx - 9.dp.toPx(), cy + 9.dp.toPx())
-                close()
-            }
-            drawPath(arrow, color = accentColor)
+            arrowPath.reset()
+            arrowPath.moveTo(cx, cy - 12.dp.toPx())
+            arrowPath.lineTo(cx + 9.dp.toPx(), cy + 9.dp.toPx())
+            arrowPath.lineTo(cx, cy + 4.dp.toPx())
+            arrowPath.lineTo(cx - 9.dp.toPx(), cy + 9.dp.toPx())
+            arrowPath.close()
+            drawPath(arrowPath, color = accentColor)
         }
     }
 }

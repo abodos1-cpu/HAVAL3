@@ -2003,32 +2003,53 @@ private fun LargeDynamicWeatherCanvas(
     windSpeedKmh: Int,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "hero_weather_fx")
-    val spinDeg by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
-        label = "weather_sun_spin"
-    )
-    val cloudDrift by transition.animateFloat(
-        initialValue = -4f,
-        targetValue = 4f,
-        animationSpec = infiniteRepeatable(tween(3200), repeatMode = RepeatMode.Reverse),
-        label = "weather_cloud_drift"
-    )
-    val particlePhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
-        label = "weather_particles"
-    )
-    val windPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(if (windSpeedKmh >= 20) 1400 else 2200, easing = LinearEasing)),
-        label = "weather_wind"
-    )
+    val isRain = weatherCode in listOf(51, 53, 55, 61, 63, 65, 80, 81, 82)
+    val isStorm = weatherCode in listOf(95, 96, 99)
+    val isSnow = weatherCode in listOf(71, 73, 75)
+    val isClear = weatherCode == 0
+    val needsSunSpin = isClear && isDay
+    val needsCloudDrift = !isClear
+    val needsParticles = isRain || isStorm || isSnow
+    val needsWind = windSpeedKmh >= 14 && !isClear
+
+    val transition = if (needsSunSpin || needsCloudDrift || needsParticles || needsWind) {
+        rememberInfiniteTransition(label = "hero_weather_fx")
+    } else null
+
+    val spinDeg = if (needsSunSpin && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
+            label = "weather_sun_spin"
+        ).value
+    } else 0f
+    val cloudDrift = if (needsCloudDrift && transition != null) {
+        transition.animateFloat(
+            initialValue = -4f,
+            targetValue = 4f,
+            animationSpec = infiniteRepeatable(tween(3200), repeatMode = RepeatMode.Reverse),
+            label = "weather_cloud_drift"
+        ).value
+    } else 0f
+    val particlePhase = if (needsParticles && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
+            label = "weather_particles"
+        ).value
+    } else 0f
+    val windPhase = if (needsWind && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(if (windSpeedKmh >= 20) 1400 else 2200, easing = LinearEasing)),
+            label = "weather_wind"
+        ).value
+    } else 0f
     val windPath = remember { Path() }
+    val boltPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -2163,14 +2184,13 @@ private fun LargeDynamicWeatherCanvas(
         // Thunder flash bolt
         if (isStorm) {
             val flashAlpha = if (particlePhase > 0.65f || particlePhase in 0.2f..0.28f) 1f else 0.25f
-            val bolt = Path().apply {
-                moveTo(cx + w * 0.02f, cy + h * 0.08f)
-                lineTo(cx - w * 0.09f, cy + h * 0.28f)
-                lineTo(cx + w * 0.02f, cy + h * 0.28f)
-                lineTo(cx - w * 0.07f, cy + h * 0.48f)
-            }
+            boltPath.reset()
+            boltPath.moveTo(cx + w * 0.02f, cy + h * 0.08f)
+            boltPath.lineTo(cx - w * 0.09f, cy + h * 0.28f)
+            boltPath.lineTo(cx + w * 0.02f, cy + h * 0.28f)
+            boltPath.lineTo(cx - w * 0.07f, cy + h * 0.48f)
             drawPath(
-                path = bolt,
+                path = boltPath,
                 color = Color(0xFFFDE047).copy(alpha = flashAlpha),
                 style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
             )

@@ -827,7 +827,11 @@ private fun iconForMaintenance(id: String, isCustom: Boolean): ImageVector = whe
     else -> Icons.Rounded.Build
 }
 
+private val arabicDateFmtThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+}
+
 private fun formatArabicDate(millis: Long): String {
-    val fmt = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+    val fmt = arabicDateFmtThreadLocal.get() ?: SimpleDateFormat("dd/MM/yyyy", Locale.US)
     return fmt.format(Date(millis))
 }

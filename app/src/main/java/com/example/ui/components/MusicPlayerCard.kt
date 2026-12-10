@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -673,24 +674,28 @@ fun MediaScreen(
 
 @Composable
 private fun MiniEqualizerBars(isPlaying: Boolean, accentColor: Color) {
-    val infiniteTransition = rememberInfiniteTransition(label = "eq")
-    val bars = listOf(0.4f, 0.9f, 0.6f, 1.0f, 0.5f, 0.8f)
+    val bars = remember { listOf(0.4f, 0.9f, 0.6f, 1.0f, 0.5f, 0.8f) }
+    val infiniteTransition = if (isPlaying) rememberInfiniteTransition(label = "eq") else null
     Row(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.Bottom,
         modifier = Modifier.height(16.dp)
     ) {
         bars.forEachIndexed { idx, base ->
-            val anim by infiniteTransition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = base,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 360 + idx * 90),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "bar_$idx"
-            )
-            val heightFrac = if (isPlaying) anim else 0.2f
+            val heightFrac = if (isPlaying && infiniteTransition != null) {
+                val anim by infiniteTransition.animateFloat(
+                    initialValue = 0.25f,
+                    targetValue = base,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 360 + idx * 90),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "bar_$idx"
+                )
+                anim
+            } else {
+                0.2f
+            }
             Box(
                 modifier = Modifier
                     .width(4.dp)

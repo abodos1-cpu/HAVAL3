@@ -76,6 +76,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -121,6 +122,7 @@ import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class PhoneContactEntry(
@@ -153,6 +155,7 @@ fun PhoneDialerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val coroutineScope = rememberCoroutineScope()
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     val glassColor = resolveHudGlassColor(
@@ -248,15 +251,24 @@ fun PhoneDialerScreen(
         }
     }
 
-    val preferredApp = remember(preferredPhoneAppPackage, callEnv) {
-        val fromSaved = if (preferredPhoneAppPackage.isNotBlank()) {
+    val cachedAppFromList = remember(preferredPhoneAppPackage, callEnv.installedBtPhoneApps) {
+        if (preferredPhoneAppPackage.isNotBlank()) {
             callEnv.installedBtPhoneApps.firstOrNull { it.packageName == preferredPhoneAppPackage }
-                ?: HeadUnitCallBridge.findAppByPackage(context, preferredPhoneAppPackage, callEnv.hasSimOrTelecomAccount)
+        } else {
+            callEnv.installedBtPhoneApps.firstOrNull()
+        }
+    }
+    var resolvedExternalPreferredApp by remember { mutableStateOf<HeadUnitBtPhoneApp?>(null) }
+    LaunchedEffect(preferredPhoneAppPackage, callEnv.hasSimOrTelecomAccount, cachedAppFromList) {
+        resolvedExternalPreferredApp = if (preferredPhoneAppPackage.isNotBlank() && cachedAppFromList == null) {
+            withContext(Dispatchers.IO) {
+                HeadUnitCallBridge.findAppByPackage(context, preferredPhoneAppPackage, callEnv.hasSimOrTelecomAccount)
+            }
         } else {
             null
         }
-        fromSaved ?: callEnv.installedBtPhoneApps.firstOrNull()
     }
+    val preferredApp = cachedAppFromList ?: resolvedExternalPreferredApp ?: callEnv.installedBtPhoneApps.firstOrNull()
 
     val activeConnectedNames = remember(hfpConnectedNames, callEnv.connectedBtPhoneNames) {
         (hfpConnectedNames + callEnv.connectedBtPhoneNames).distinct()
@@ -336,80 +348,86 @@ fun PhoneDialerScreen(
 
     fun openDialerWithNumber(rawNumber: String, useDirectCallIfGranted: Boolean) {
         val cleaned = cleanDialablePhoneNumber(rawNumber)
-        val env = HeadUnitCallBridge.detectCallingEnvironment(context)
-        callEnv = env
-
-        val resolvedPreferred = if (preferredPhoneAppPackage.isNotBlank()) {
-            env.installedBtPhoneApps.firstOrNull { it.packageName == preferredPhoneAppPackage }
-                ?: HeadUnitCallBridge.findAppByPackage(context, preferredPhoneAppPackage, env.hasSimOrTelecomAccount)
-        } else {
-            env.installedBtPhoneApps.firstOrNull()
-        }
-
-        if (cleaned.isBlank()) {
-            when {
-                resolvedPreferred != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, resolvedPreferred, "") -> Unit
-                env.hasSimOrTelecomAccount -> HeadUnitCallBridge.openSystemPhoneAppUnsafe(context, "", false)
-                !isPhoneActuallyLinked -> {
-                    callFallbackNotice = "" to "اربط جوالك أولاً بالضغط على (إظهار للجوال) ثم اختر اسم السيارة من بلوتوث جوالك، أو اختر تطبيق بلوتوث السيارة من القائمة."
-                    makeCarDiscoverableForPhone()
+        coroutineScope.launch {
+            val (env, resolvedPreferred) = withContext(Dispatchers.IO) {
+                val detected = HeadUnitCallBridge.detectCallingEnvironment(context)
+                val pref = if (preferredPhoneAppPackage.isNotBlank()) {
+                    detected.installedBtPhoneApps.firstOrNull { it.packageName == preferredPhoneAppPackage }
+                        ?: HeadUnitCallBridge.findAppByPackage(context, preferredPhoneAppPackage, detected.hasSimOrTelecomAccount)
+                } else {
+                    detected.installedBtPhoneApps.firstOrNull()
                 }
-                else -> showAppPickerDialog = true
+                detected to pref
             }
-            return
-        }
+            callEnv = env
 
-        val label = contactsList.firstOrNull {
-            it.number.filter { ch -> ch.isDigit() } == cleaned.filter { ch -> ch.isDigit() }
-        }?.name ?: "مكالمة صادرة"
-        recentCalls.removeAll { it.number == cleaned }
-        recentCalls.add(0, RecentDialEntry(label, cleaned))
-        if (recentCalls.size > 15) {
-            recentCalls.removeAt(recentCalls.lastIndex)
-        }
+            if (cleaned.isBlank()) {
+                when {
+                    resolvedPreferred != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, resolvedPreferred, "") -> Unit
+                    env.hasSimOrTelecomAccount -> HeadUnitCallBridge.openSystemPhoneAppUnsafe(context, "", false)
+                    !isPhoneActuallyLinked -> {
+                        callFallbackNotice = "" to "اربط جوالك أولاً بالضغط على (إظهار للجوال) ثم اختر اسم السيارة من بلوتوث جوالك، أو اختر تطبيق بلوتوث السيارة من القائمة."
+                        makeCarDiscoverableForPhone()
+                    }
+                    else -> showAppPickerDialog = true
+                }
+                return@launch
+            }
 
-        HeadUnitCallBridge.copyNumberToClipboard(context, cleaned)
+            val label = contactsList.firstOrNull {
+                it.number.filter { ch -> ch.isDigit() } == cleaned.filter { ch -> ch.isDigit() }
+            }?.name ?: "مكالمة صادرة"
+            recentCalls.removeAll { it.number == cleaned }
+            recentCalls.add(0, RecentDialEntry(label, cleaned))
+            if (recentCalls.size > 15) {
+                recentCalls.removeAt(recentCalls.lastIndex)
+            }
 
-        // 1. Primary: Direct Bluetooth HFP Client dialing (when head-unit ROM allows HFP Client dial)
-        if (hasBluetoothConnect && !hfpClient.hfpBlockedByRom) {
-            hfpClient.bind()
-            val attempt = hfpClient.dialNumber(cleaned)
-            if (attempt.outcome == HfpDialOutcome.PLACED && attempt.activeCall != null) {
-                activeHfpCall = attempt.activeCall
+            HeadUnitCallBridge.copyNumberToClipboard(context, cleaned)
+
+            // 1. Primary: Direct Bluetooth HFP Client dialing off main thread
+            if (hasBluetoothConnect && !hfpClient.hfpBlockedByRom) {
+                val attempt = withContext(Dispatchers.IO) {
+                    hfpClient.bind()
+                    hfpClient.dialNumber(cleaned)
+                }
+                if (attempt.outcome == HfpDialOutcome.PLACED && attempt.activeCall != null) {
+                    activeHfpCall = attempt.activeCall
+                    callFallbackNotice = null
+                    Toast.makeText(context, "جاري الاتصال عبر بلوتوث (${attempt.activeCall.deviceName}): $cleaned", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+            }
+
+            // 2. Selected or auto-detected Head-Unit Bluetooth Phone / CarPlay / ZLink / VoIP app
+            if (resolvedPreferred != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, resolvedPreferred, cleaned)) {
                 callFallbackNotice = null
-                Toast.makeText(context, "جاري الاتصال عبر بلوتوث (${attempt.activeCall.deviceName}): $cleaned", Toast.LENGTH_SHORT).show()
-                return
+                Toast.makeText(context, "تم تحويل الرقم ($cleaned) إلى ${resolvedPreferred.label} ✓", Toast.LENGTH_SHORT).show()
+                return@launch
             }
-        }
 
-        // 2. Selected or auto-detected Head-Unit Bluetooth Phone / CarPlay / ZLink / VoIP app
-        if (resolvedPreferred != null && HeadUnitCallBridge.launchInstalledBtPhoneApp(context, resolvedPreferred, cleaned)) {
-            callFallbackNotice = null
-            Toast.makeText(context, "تم تحويل الرقم ($cleaned) إلى ${resolvedPreferred.label} ✓", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        // 3. Only invoke Android Telecom/Dialer if a real SIM or call-capable Telecom account exists
-        if (env.hasSimOrTelecomAccount) {
-            val ok = HeadUnitCallBridge.openSystemPhoneAppUnsafe(
-                context = context,
-                number = cleaned,
-                useDirectCall = useDirectCallIfGranted && hasCallPermission
-            )
-            if (ok) {
-                callFallbackNotice = null
-                return
+            // 3. Only invoke Android Telecom/Dialer if a real SIM or call-capable Telecom account exists
+            if (env.hasSimOrTelecomAccount) {
+                val ok = HeadUnitCallBridge.openSystemPhoneAppUnsafe(
+                    context = context,
+                    number = cleaned,
+                    useDirectCall = useDirectCallIfGranted && hasCallPermission
+                )
+                if (ok) {
+                    callFallbackNotice = null
+                    return@launch
+                }
             }
-        }
 
-        // 4. Head unit has no SIM & no BT app bound yet -> clear one-tap solutions (never crash into SIM error popup!)
-        val reason = if (isPhoneActuallyLinked) {
-            "تم نسخ الرقم ($cleaned). الشاشة لا تدعم الاتصال المباشر بدون اختيار تطبيق بلوتوث السيارة — اختر تطبيق الاتصال المثبت على شاشتك مرة واحدة أو اتصل عبر واتساب."
-        } else {
-            "تم نسخ الرقم ($cleaned). شاشة السيارة بدون شريحة SIM: اضغط (إظهار للجوال) لربط جوالك بالبلوتوث في ثوانٍ، أو اختر تطبيق بلوتوث السيارة / واتساب."
+            // 4. Head unit has no SIM & no BT app bound yet -> clear one-tap solutions
+            val reason = if (isPhoneActuallyLinked) {
+                "تم نسخ الرقم ($cleaned). الشاشة لا تدعم الاتصال المباشر بدون اختيار تطبيق بلوتوث السيارة — اختر تطبيق الاتصال المثبت على شاشتك مرة واحدة أو اتصل عبر واتساب."
+            } else {
+                "تم نسخ الرقم ($cleaned). شاشة السيارة بدون شريحة SIM: اضغط (إظهار للجوال) لربط جوالك بالبلوتوث في ثوانٍ، أو اختر تطبيق بلوتوث السيارة / واتساب."
+            }
+            callFallbackNotice = cleaned to reason
+            Toast.makeText(context, "تم نسخ $cleaned — اختر طريقة الاتصال من الشريط العلوي", Toast.LENGTH_LONG).show()
         }
-        callFallbackNotice = cleaned to reason
-        Toast.makeText(context, "تم نسخ $cleaned — اختر طريقة الاتصال من الشريط العلوي", Toast.LENGTH_LONG).show()
     }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(

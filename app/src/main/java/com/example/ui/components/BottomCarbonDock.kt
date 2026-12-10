@@ -3,11 +3,16 @@ package com.example.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,9 +91,7 @@ data class BottomDockRenderState(
     val oilRemainingPercent: Int,
     val engineTempC: Int,
     val frontLeftTirePsi: Int,
-    val isBluetoothConnected: Boolean,
-    val latitude: Double?,
-    val longitude: Double?
+    val isBluetoothConnected: Boolean
 )
 
 private data class BottomDockTab(
@@ -104,6 +107,7 @@ fun BottomCarbonDock(
     currentDestination: CockpitDestination,
     dockState: BottomDockRenderState,
     onSelect: (CockpitDestination) -> Unit,
+    onLaunchExternalNavigation: (() -> Unit)? = null,
     onOpenLayoutEditor: () -> Unit = {},
     onMoveDockTab: (String, Int) -> Unit = { _, _ -> },
     onSwapDockTabs: (String, String) -> Unit = { _, _ -> },
@@ -131,14 +135,7 @@ fun BottomCarbonDock(
     var selectedSwapRoute by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
 
     fun launchGoogleMapsOrFallback() {
-        val lat = dockState.latitude
-        val lon = dockState.longitude
-        val uri = if (lat != null && lon != null) {
-            Uri.parse("geo:$lat,$lon?q=$lat,$lon")
-        } else {
-            Uri.parse("geo:0,0?q=")
-        }
-        val mapsIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+        val mapsIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=")).apply {
             setPackage("com.google.android.apps.maps")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -229,7 +226,11 @@ fun BottomCarbonDock(
             return
         }
         if (tab.destination == CockpitDestination.NAVIGATION) {
-            launchGoogleMapsOrFallback()
+            if (onLaunchExternalNavigation != null) {
+                onLaunchExternalNavigation()
+            } else {
+                launchGoogleMapsOrFallback()
+            }
         } else if (currentDestination == tab.destination) {
             onSelect(CockpitDestination.COCKPIT)
         } else {
@@ -485,12 +486,21 @@ private fun ConnectedAndroidTabSlot(
     val drawableRes = uiStyle.androidDockTileDrawableOrNull(tab.destination.route)
     val scale = bottomScale.coerceIn(0.75f, 1.45f)
     val textScale = scale.coerceIn(0.84f, 1.28f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.95f else 1f,
+        animationSpec = tween(durationMillis = 60),
+        label = "android_tab_press"
+    )
 
     Box(
         modifier = modifier
             .heightIn(min = ((if (isShortScreen) 54f else 64f) * scale).dp.coerceAtLeast(48.dp))
             .graphicsLayer {
                 translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
+                scaleX = pressScale
+                scaleY = pressScale
             }
             .clip(slotShape)
             .background(
@@ -502,7 +512,11 @@ private fun ConnectedAndroidTabSlot(
                     else -> Color.Transparent
                 }
             )
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .then(
                 if (isEditLayoutMode) {
                     Modifier.pointerInput(tab.destination.route) {
@@ -686,13 +700,40 @@ private fun DockTabItem(
     val textScale = scale.coerceIn(0.84f, 1.25f)
     var dragAccumulatedPx by remember(tab.destination.route, isEditLayoutMode) { mutableFloatStateOf(0f) }
 
-    val borderBrush = Brush.verticalGradient(
-        colors = when {
-            isSwapSource -> listOf(swapHighlightColor, swapHighlightColor.copy(alpha = 0.65f))
-            isEditLayoutMode -> listOf(accent.primary.copy(alpha = 0.85f), tabColor.copy(alpha = 0.35f))
-            isSelected -> listOf(tabColor.copy(alpha = 0.92f), tabColor.copy(alpha = 0.28f))
-            else -> listOf(tabColor.copy(alpha = 0.48f), Color.White.copy(alpha = 0.12f))
-        }
+    val borderBrush = remember(isSwapSource, isEditLayoutMode, isSelected, tabColor, accent.primary) {
+        Brush.verticalGradient(
+            colors = when {
+                isSwapSource -> listOf(swapHighlightColor, swapHighlightColor.copy(alpha = 0.65f))
+                isEditLayoutMode -> listOf(accent.primary.copy(alpha = 0.85f), tabColor.copy(alpha = 0.35f))
+                isSelected -> listOf(tabColor.copy(alpha = 0.92f), tabColor.copy(alpha = 0.28f))
+                else -> listOf(tabColor.copy(alpha = 0.48f), Color.White.copy(alpha = 0.12f))
+            }
+        )
+    }
+    val bgBrush = remember(isSwapSource, isSelected, tabColor, glassBaseColor, tabAlpha) {
+        Brush.verticalGradient(
+            colors = when {
+                isSwapSource -> listOf(
+                    swapHighlightColor.copy(alpha = 0.28f),
+                    glassBaseColor.copy(alpha = (tabAlpha + 0.18f).coerceAtMost(0.88f))
+                )
+                isSelected -> listOf(
+                    tabColor.copy(alpha = (tabAlpha * 0.55f + 0.12f).coerceAtMost(0.45f)),
+                    glassBaseColor.copy(alpha = (tabAlpha + 0.14f).coerceAtMost(0.88f))
+                )
+                else -> listOf(
+                    glassBaseColor.copy(alpha = tabAlpha),
+                    glassBaseColor.copy(alpha = (tabAlpha * 0.78f).coerceAtLeast(0.04f))
+                )
+            }
+        )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 60),
+        label = "dock_tab_press"
     )
 
     Box(modifier = modifier) {
@@ -702,9 +743,15 @@ private fun DockTabItem(
                 .heightIn(min = ((if (isShortScreen) 58f else 68f) * scale).dp.coerceAtLeast(48.dp))
                 .graphicsLayer {
                     translationX = if (isEditLayoutMode) (dragAccumulatedPx * 0.22f).coerceIn(-16f, 16f) else 0f
+                    scaleX = pressScale
+                    scaleY = pressScale
                 }
                 .clip(tabShape)
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick
+                )
                 .then(
                     if (isEditLayoutMode) {
                         Modifier.pointerInput(tab.destination.route) {
@@ -737,24 +784,7 @@ private fun DockTabItem(
         ) {
             Box(
                 modifier = Modifier
-                    .background(
-                        Brush.verticalGradient(
-                            colors = when {
-                                isSwapSource -> listOf(
-                                    swapHighlightColor.copy(alpha = 0.28f),
-                                    glassBaseColor.copy(alpha = (tabAlpha + 0.18f).coerceAtMost(0.88f))
-                                )
-                                isSelected -> listOf(
-                                    tabColor.copy(alpha = (tabAlpha * 0.55f + 0.12f).coerceAtMost(0.45f)),
-                                    glassBaseColor.copy(alpha = (tabAlpha + 0.14f).coerceAtMost(0.88f))
-                                )
-                                else -> listOf(
-                                    glassBaseColor.copy(alpha = tabAlpha),
-                                    glassBaseColor.copy(alpha = (tabAlpha * 0.78f).coerceAtLeast(0.04f))
-                                )
-                            }
-                        )
-                    )
+                    .background(bgBrush)
                     .themeSurfaceDecorator(
                         mode = uiStyle.surfaceDecoratorMode,
                         highlightColor = if (isSwapSource) swapHighlightColor else tabColor,

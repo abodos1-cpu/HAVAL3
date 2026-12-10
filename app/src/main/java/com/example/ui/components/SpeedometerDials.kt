@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +39,7 @@ fun MultiStyleSpeedometerDialCanvas(
     val activeColor = if (isOverLimit) StatusCritical else barColor
     val fraction = (animatedSpeed / 220f).coerceIn(0f, 1f)
     val rpmFraction = (rpm / 7000f).coerceIn(0f, 1f)
+    val reusablePath = remember { Path() }
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val d = size.minDimension * 0.92f
@@ -322,8 +324,8 @@ fun MultiStyleSpeedometerDialCanvas(
 
             SpeedometerStyle.OFFROAD_4X4 -> {
                 // Rugged octagon armor frame + chunky 4x4 speed blocks
-                drawPolygonFrame(c, r, 8, Color.White.copy(alpha = 0.22f), 2.5.dp.toPx())
-                drawPolygonFrame(c, r * 0.90f, 8, activeColor.copy(alpha = 0.28f), 1.5.dp.toPx())
+                drawPolygonFrame(reusablePath, c, r, 8, Color.White.copy(alpha = 0.22f), 2.5.dp.toPx())
+                drawPolygonFrame(reusablePath, c, r * 0.90f, 8, activeColor.copy(alpha = 0.28f), 1.5.dp.toPx())
                 val segs = 16
                 val activeSegs = (fraction * segs).toInt()
                 val ringR = r * 0.78f
@@ -396,8 +398,8 @@ fun MultiStyleSpeedometerDialCanvas(
 
             SpeedometerStyle.VECTOR_HEX -> {
                 // Sleek double hexagon frame + sweeping core arc
-                drawPolygonFrame(c, r, 6, Color.White.copy(alpha = 0.20f), 2.5.dp.toPx())
-                drawPolygonFrame(c, r * 0.88f, 6, activeColor.copy(alpha = 0.72f * (0.35f + fraction * 0.65f)), 3.dp.toPx())
+                drawPolygonFrame(reusablePath, c, r, 6, Color.White.copy(alpha = 0.20f), 2.5.dp.toPx())
+                drawPolygonFrame(reusablePath, c, r * 0.88f, 6, activeColor.copy(alpha = 0.72f * (0.35f + fraction * 0.65f)), 3.dp.toPx())
                 val ir = r * 0.76f
                 drawArc(
                     color = Color.White.copy(alpha = 0.12f),
@@ -481,6 +483,256 @@ fun MultiStyleSpeedometerDialCanvas(
                     cap = StrokeCap.Round
                 )
             }
+
+            SpeedometerStyle.APEX_CARBON_GT -> {
+                // Motorsport Carbon GT: deep double carbon bezel, segmented track ribs, redline tip & razor needle
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.14f),
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 3.dp.toPx())
+                )
+                for (i in 0 until 24) {
+                    val ang = (135f + i * (270f / 23f)) * (PI / 180.0)
+                    val outR = r - 3.dp.toPx()
+                    val inR = outR - if (i % 3 == 0) 8.dp.toPx() else 4.dp.toPx()
+                    drawLine(
+                        color = when {
+                            i >= 19 -> StatusCritical.copy(alpha = 0.85f)
+                            (i / 23f) <= fraction -> activeColor.copy(alpha = 0.92f)
+                            else -> Color.White.copy(alpha = 0.22f)
+                        },
+                        start = Offset(c.x + (cos(ang) * inR).toFloat(), c.y + (sin(ang) * inR).toFloat()),
+                        end = Offset(c.x + (cos(ang) * outR).toFloat(), c.y + (sin(ang) * outR).toFloat()),
+                        strokeWidth = if (i % 3 == 0) 2.5.dp.toPx() else 1.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                val gtR = r * 0.82f
+                val gtTl = Offset(c.x - gtR, c.y - gtR)
+                val gtSize = Size(gtR * 2f, gtR * 2f)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.12f),
+                    startAngle = 135f,
+                    sweepAngle = 270f,
+                    useCenter = false,
+                    topLeft = gtTl,
+                    size = gtSize,
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
+                )
+                drawArc(
+                    brush = gaugeBrush,
+                    startAngle = 135f,
+                    sweepAngle = fraction * 270f,
+                    useCenter = false,
+                    topLeft = gtTl,
+                    size = gtSize,
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Butt)
+                )
+                // Redline accent sector
+                drawArc(
+                    color = StatusCritical.copy(alpha = 0.72f),
+                    startAngle = 351f,
+                    sweepAngle = 54f,
+                    useCenter = false,
+                    topLeft = gtTl,
+                    size = gtSize,
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPointerNeedle(c, r * 0.76f, 135f + fraction * 270f, if (fraction >= 0.80f) StatusCritical else activeColor, 3.2.dp.toPx())
+            }
+
+            SpeedometerStyle.F1_TELEMETRY_ARC -> {
+                // F1 Telemetry Aero Arc: multi-stage top shift LEDs + aggressive split side wings + RPM lower bar
+                val stages = 16
+                val lit = (fraction * stages).toInt()
+                for (i in 0 until stages) {
+                    val segColor = when {
+                        i >= lit -> Color.White.copy(alpha = 0.14f)
+                        i >= 12 -> StatusCritical
+                        i >= 8 -> Color(0xFF38BDF8)
+                        else -> StatusOptimal
+                    }
+                    drawArc(
+                        color = segColor,
+                        startAngle = 180f + i * (180f / stages) + 1.2f,
+                        sweepAngle = (180f / stages) - 2.4f,
+                        useCenter = false,
+                        topLeft = tl,
+                        size = arcSize,
+                        style = Stroke(width = 11.dp.toPx(), cap = StrokeCap.Butt)
+                    )
+                }
+                val innerR = r * 0.80f
+                val iTl = Offset(c.x - innerR, c.y - innerR)
+                val iSize = Size(innerR * 2f, innerR * 2f)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.14f),
+                    startAngle = 155f,
+                    sweepAngle = 230f,
+                    useCenter = false,
+                    topLeft = iTl,
+                    size = iSize,
+                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = gaugeBrush,
+                    startAngle = 155f,
+                    sweepAngle = fraction * 230f,
+                    useCenter = false,
+                    topLeft = iTl,
+                    size = iSize,
+                    style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Aero bottom RPM wing bar
+                val rpmW = d * 0.64f
+                val rpmLeft = c.x - rpmW / 2f
+                val rpmY = c.y + r * 0.54f
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.14f),
+                    topLeft = Offset(rpmLeft, rpmY),
+                    size = Size(rpmW, 6.dp.toPx()),
+                    cornerRadius = CornerRadius(3.dp.toPx())
+                )
+                drawRoundRect(
+                    color = if (rpmFraction > 0.78f) StatusCritical else secondaryColor,
+                    topLeft = Offset(rpmLeft, rpmY),
+                    size = Size((rpmW * rpmFraction).coerceAtLeast(5.dp.toPx()), 6.dp.toPx()),
+                    cornerRadius = CornerRadius(3.dp.toPx())
+                )
+            }
+
+            SpeedometerStyle.TWIN_TURBINE_SPORT -> {
+                // Twin-Turbine Motorsport: mirrored opposing speed & boost arcs + angled turbine blades
+                val bladeCount = 12
+                for (i in 0 until bladeCount) {
+                    val ang = (i * (360.0 / bladeCount)) * (PI / 180.0)
+                    val angTip = (i * (360.0 / bladeCount) + 10.0) * (PI / 180.0)
+                    val inR = r * 0.87f
+                    val outR = r * 0.99f
+                    drawLine(
+                        color = activeColor.copy(alpha = if ((i / bladeCount.toFloat()) <= fraction) 0.72f else 0.18f),
+                        start = Offset(c.x + (cos(ang) * inR).toFloat(), c.y + (sin(ang) * inR).toFloat()),
+                        end = Offset(c.x + (cos(angTip) * outR).toFloat(), c.y + (sin(angTip) * outR).toFloat()),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                val midR = r * 0.80f
+                val mTl = Offset(c.x - midR, c.y - midR)
+                val mSize = Size(midR * 2f, midR * 2f)
+                // Primary speed sweep
+                drawArc(
+                    color = Color.White.copy(alpha = 0.12f),
+                    startAngle = 140f,
+                    sweepAngle = 260f,
+                    useCenter = false,
+                    topLeft = mTl,
+                    size = mSize,
+                    style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawArc(
+                    brush = gaugeBrush,
+                    startAngle = 140f,
+                    sweepAngle = fraction * 260f,
+                    useCenter = false,
+                    topLeft = mTl,
+                    size = mSize,
+                    style = Stroke(width = 9.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Inner opposing RPM ring
+                val boostR = r * 0.67f
+                drawArc(
+                    color = secondaryColor.copy(alpha = 0.85f),
+                    startAngle = 40f,
+                    sweepAngle = -(rpmFraction * 200f),
+                    useCenter = false,
+                    topLeft = Offset(c.x - boostR, c.y - boostR),
+                    size = Size(boostR * 2f, boostR * 2f),
+                    style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawPointerNeedle(c, midR - 6.dp.toPx(), 140f + fraction * 260f, activeColor, 3.dp.toPx())
+            }
+
+            SpeedometerStyle.TRACK_TACH_RS -> {
+                // Track RS High-Contrast Tachometer: wide precision ring, deep redline zone, sharp RS pointer
+                drawCircle(
+                    color = activeColor.copy(alpha = 0.22f),
+                    radius = r,
+                    center = c,
+                    style = Stroke(width = 1.8.dp.toPx())
+                )
+                val rsR = r * 0.88f
+                val rsTl = Offset(c.x - rsR, c.y - rsR)
+                val rsSize = Size(rsR * 2f, rsR * 2f)
+                // Redline band (last 22%)
+                drawArc(
+                    color = StatusCritical.copy(alpha = 0.40f),
+                    startAngle = 351f,
+                    sweepAngle = 54f,
+                    useCenter = false,
+                    topLeft = rsTl,
+                    size = rsSize,
+                    style = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Butt)
+                )
+                drawArc(
+                    brush = gaugeBrush,
+                    startAngle = 135f,
+                    sweepAngle = fraction * 270f,
+                    useCenter = false,
+                    topLeft = rsTl,
+                    size = rsSize,
+                    style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawDialTicks(c, r - 4.dp.toPx(), 24, 135f, 270f, activeColor, fraction)
+                drawPointerNeedle(c, r * 0.78f, 135f + fraction * 270f, Color.White, 3.2.dp.toPx())
+            }
+
+            SpeedometerStyle.HYPER_JET_HUD -> {
+                // Hyper Jet Supercar HUD: aggressive side vector wings + stepped kinetic outer chevrons
+                val segs = 20
+                val activeSegs = (fraction * segs).toInt()
+                for (i in 0 until segs) {
+                    val isUpperHalf = i < segs / 2
+                    val startAngle = if (isUpperHalf) 150f + i * 11f else 290f + (i - segs / 2) * 11f
+                    drawArc(
+                        color = if (i < activeSegs) {
+                            if (i >= 16) StatusCritical else activeColor
+                        } else {
+                            Color.White.copy(alpha = 0.14f)
+                        },
+                        startAngle = startAngle,
+                        sweepAngle = 7.5f,
+                        useCenter = false,
+                        topLeft = tl,
+                        size = arcSize,
+                        style = Stroke(width = 9.5.dp.toPx(), cap = StrokeCap.Butt)
+                    )
+                }
+                // Angled side HUD wings using reusable Path
+                reusablePath.reset()
+                reusablePath.moveTo(c.x - r * 0.92f, c.y - r * 0.25f)
+                reusablePath.lineTo(c.x - r * 1.03f, c.y)
+                reusablePath.lineTo(c.x - r * 0.92f, c.y + r * 0.25f)
+                reusablePath.moveTo(c.x + r * 0.92f, c.y - r * 0.25f)
+                reusablePath.lineTo(c.x + r * 1.03f, c.y)
+                reusablePath.lineTo(c.x + r * 0.92f, c.y + r * 0.25f)
+                drawPath(
+                    path = reusablePath,
+                    color = secondaryColor.copy(alpha = 0.85f),
+                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                )
+                val innerJetR = r * 0.76f
+                drawArc(
+                    brush = gaugeBrush,
+                    startAngle = 140f,
+                    sweepAngle = fraction * 260f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - innerJetR, c.y - innerJetR),
+                    size = Size(innerJetR * 2f, innerJetR * 2f),
+                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
         }
     }
 }
@@ -531,13 +783,14 @@ private fun DrawScope.drawPointerNeedle(
 }
 
 private fun DrawScope.drawPolygonFrame(
+    path: Path,
     c: Offset,
     radius: Float,
     sides: Int,
     color: Color,
     strokeW: Float
 ) {
-    val path = Path()
+    path.reset()
     for (i in 0 until sides) {
         val ang = (-90.0 + i * (360.0 / sides)) * (PI / 180.0)
         val px = c.x + (cos(ang) * radius).toFloat()

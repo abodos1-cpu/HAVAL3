@@ -171,8 +171,24 @@ fun GoogleLiveWebMap(
         }
     }
 
+    val lastSentPose = remember { doubleArrayOf(Double.NaN, Double.NaN, Double.NaN, Double.NaN) }
     LaunchedEffect(isPageReady, latitude, longitude, bearingDeg, speedKmh) {
         if (!isPageReady) return@LaunchedEffect
+        val prevLat = lastSentPose[0]
+        val prevLon = lastSentPose[1]
+        val prevBearing = lastSentPose[2]
+        val prevSpeed = lastSentPose[3]
+        val moved = prevLat.isNaN() ||
+            kotlin.math.abs(latitude - prevLat) >= 0.000015 ||
+            kotlin.math.abs(longitude - prevLon) >= 0.000015 ||
+            kotlin.math.abs(bearingDeg.toDouble() - prevBearing) >= 2.0 ||
+            kotlin.math.abs(speedKmh.toDouble() - prevSpeed) >= 1.0
+        if (!moved) return@LaunchedEffect
+        lastSentPose[0] = latitude
+        lastSentPose[1] = longitude
+        lastSentPose[2] = bearingDeg.toDouble()
+        lastSentPose[3] = speedKmh.toDouble()
+
         val js = String.format(
             Locale.US,
             "if(window.updateVehicle){window.updateVehicle(%.6f,%.6f,%.1f,%d);}",

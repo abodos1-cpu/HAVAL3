@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -187,29 +189,34 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    val requestLocationPermissions = {
-        val perms = buildList {
-            add(Manifest.permission.ACCESS_FINE_LOCATION)
-            add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }.toTypedArray()
-        permissionLauncher.launch(perms)
+    val requestLocationPermissions = remember(permissionLauncher) {
+        {
+            val perms = buildList {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    add(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }.toTypedArray()
+            permissionLauncher.launch(perms)
+        }
     }
 
-    val openObdPickerWithPermission = {
-        if (hasBluetoothPermissions()) {
-            viewModel.scanObdDevices()
-            showObdDeviceDialog = true
-        } else {
-            bluetoothPermissionLauncher.launch(bluetoothPermissions)
+    val openObdPickerWithPermission = remember(context, viewModel, bluetoothPermissionLauncher) {
+        {
+            if (hasBluetoothPermissions()) {
+                viewModel.scanObdDevices()
+                showObdDeviceDialog = true
+            } else {
+                bluetoothPermissionLauncher.launch(bluetoothPermissions)
+            }
         }
     }
 
     fun openGoogleMaps(queryOverride: String? = null, adjacentSplit: Boolean = true) {
-        val lat = state.telemetry.latitude
-        val lon = state.telemetry.longitude
+        val telemetryNow = viewModel.uiState.value.telemetry
+        val lat = telemetryNow.latitude
+        val lon = telemetryNow.longitude
         val encodedQuery = queryOverride?.takeIf { it.isNotBlank() }?.let { Uri.encode(it) }
         val uri = when {
             encodedQuery != null && lat != null && lon != null -> Uri.parse("geo:$lat,$lon?q=$encodedQuery")
@@ -242,6 +249,34 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 ).show()
                 currentDestination = CockpitDestination.NAVIGATION
             }
+        }
+    }
+
+    val onBackToHomeAction = remember {
+        {
+            isEditLayoutMode = false
+            customizationSection = CustomizationSection.ALL
+            currentDestination = CockpitDestination.COCKPIT
+        }
+    }
+    val onOpenVehicleSelectorAction = remember { { showVehicleSelectorDialog = true } }
+    val onOpenLayoutEditorAction = remember { { showLayoutEditorDialog = true } }
+    val onToggleDirectEditModeAction = remember {
+        {
+            isEditLayoutMode = !isEditLayoutMode
+            if (isEditLayoutMode) currentDestination = CockpitDestination.COCKPIT
+        }
+    }
+    val onOpenScreenDimensionsAction = remember { { showScreenDimensionsDialog = true } }
+    val onLaunchExternalNavigationAction = remember(context) {
+        { openGoogleMaps(queryOverride = null, adjacentSplit = true) }
+    }
+    val onDockSelectAction: (CockpitDestination) -> Unit = remember {
+        { dest ->
+            showMiniMapOverlay = false
+            isEditLayoutMode = false
+            customizationSection = CustomizationSection.ALL
+            currentDestination = dest
         }
     }
 
@@ -372,19 +407,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 topBarIconsScale = state.settings.topBarIconsScale,
                                 selectedVehicleBrandId = state.settings.selectedVehicleBrandId,
                                 enableLogoBitmap = isPostFirstFrame,
-                                onBackToHome = {
-                                    isEditLayoutMode = false
-                                    customizationSection = CustomizationSection.ALL
-                                    currentDestination = CockpitDestination.COCKPIT
-                                },
-                                onOpenVehicleSelector = { showVehicleSelectorDialog = true },
-                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
-                                onToggleDirectEditMode = {
-                                    isEditLayoutMode = !isEditLayoutMode
-                                    if (isEditLayoutMode) currentDestination = CockpitDestination.COCKPIT
-                                },
+                                onBackToHome = onBackToHomeAction,
+                                onOpenVehicleSelector = onOpenVehicleSelectorAction,
+                                onOpenLayoutEditor = onOpenLayoutEditorAction,
+                                onToggleDirectEditMode = onToggleDirectEditModeAction,
                                 onSwapTopIcons = viewModel::swapTopIcons,
-                                onOpenScreenDimensions = { showScreenDimensionsDialog = true },
+                                onOpenScreenDimensions = onOpenScreenDimensionsAction,
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onOpenObdPicker = openObdPickerWithPermission,
                                 onToggleMiniMap = {
@@ -404,7 +432,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     .fillMaxWidth()
                                     .padding(horizontal = marginDp, vertical = (marginDp / 2).coerceAtLeast(0.dp))
                             ) {
-                                when (currentDestination) {
+                                Crossfade(
+                                    targetState = currentDestination,
+                                    animationSpec = tween(durationMillis = 85),
+                                    label = "cockpit_tab_switch"
+                                ) { activeDestination ->
+                                when (activeDestination) {
                                     CockpitDestination.COCKPIT -> {
                                         HomeCockpitStage(
                                             state = state,
@@ -534,25 +567,20 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
 
                                         CockpitDestination.VEHICLE -> {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .verticalScroll(rememberScrollState())
-                                            ) {
-                                                VehicleTelemetryScreen(
-                                                    state = state,
-                                                    isWide = isWideScreen,
-                                                    onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
-                                                    onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                    onSetCarOrientation = viewModel::setCarOrientation,
-                                                    onToggleTireTest = viewModel::toggleLowTirePressureDemo,
-                                                    onToggleObdAutoConnect = viewModel::setObdAutoConnect,
-                                                    onSelectObdAdapterType = viewModel::setObdAdapterType,
-                                                    onOpenObdDevicePicker = openObdPickerWithPermission,
-                                                    onAutoConnectObdNow = viewModel::autoConnectObdNow,
-                                                    onDisconnectObd = viewModel::disconnectObd
-                                                )
-                                            }
+                                            VehicleTelemetryScreen(
+                                                state = state,
+                                                isWide = isWideScreen,
+                                                onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
+                                                onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
+                                                onSetCarOrientation = viewModel::setCarOrientation,
+                                                onToggleTireTest = viewModel::toggleLowTirePressureDemo,
+                                                onToggleObdAutoConnect = viewModel::setObdAutoConnect,
+                                                onSelectObdAdapterType = viewModel::setObdAdapterType,
+                                                onOpenObdDevicePicker = openObdPickerWithPermission,
+                                                onAutoConnectObdNow = viewModel::autoConnectObdNow,
+                                                onDisconnectObd = viewModel::disconnectObd,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
 
                                     CockpitDestination.CUSTOMIZE -> {
@@ -673,6 +701,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                         )
                                     }
                                 }
+                                }
                             }
 
                             val oilRemainingPercent = state.maintenanceCards
@@ -689,9 +718,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 oilRemainingPercent,
                                 state.telemetry.engineTempC,
                                 state.telemetry.frontLeftTire.pressurePsi,
-                                state.connectivity.isBluetoothConnected,
-                                state.telemetry.latitude,
-                                state.telemetry.longitude
+                                state.connectivity.isBluetoothConnected
                             ) {
                                 BottomDockRenderState(
                                     tabColors = state.settings.tabColors,
@@ -705,9 +732,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     oilRemainingPercent = oilRemainingPercent,
                                     engineTempC = state.telemetry.engineTempC,
                                     frontLeftTirePsi = state.telemetry.frontLeftTire.pressurePsi,
-                                    isBluetoothConnected = state.connectivity.isBluetoothConnected,
-                                    latitude = state.telemetry.latitude,
-                                    longitude = state.telemetry.longitude
+                                    isBluetoothConnected = state.connectivity.isBluetoothConnected
                                 )
                             }
 
@@ -717,13 +742,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 isShortScreen = isShortScreen,
                                 isEditLayoutMode = isEditLayoutMode,
                                 availableWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp).coerceAtLeast(240.dp),
-                                onSelect = {
-                                    showMiniMapOverlay = false
-                                    isEditLayoutMode = false
-                                    customizationSection = CustomizationSection.ALL
-                                    currentDestination = it
-                                },
-                                onOpenLayoutEditor = { showLayoutEditorDialog = true },
+                                onSelect = onDockSelectAction,
+                                onLaunchExternalNavigation = onLaunchExternalNavigationAction,
+                                onOpenLayoutEditor = onOpenLayoutEditorAction,
                                 onMoveDockTab = viewModel::moveDockTab,
                                 onSwapDockTabs = viewModel::swapDockTabs,
                                 onSetDockTabVisible = viewModel::setDockTabVisible

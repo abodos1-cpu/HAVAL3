@@ -60,7 +60,7 @@ class ExampleRobolectricTest {
     @Test
     fun apkFileProviderUriAndInstallStatusReceiverWork() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val updatesDir = java.io.File(context.cacheDir, "updates").apply { mkdirs() }
+        val updatesDir = java.io.File(context.filesDir, "updates").apply { mkdirs() }
         val dummyApk = java.io.File(updatesDir, "car-launcher.apk").apply {
             writeText("PK\u0003\u0004dummy-apk")
         }
@@ -69,7 +69,7 @@ class ExampleRobolectricTest {
             "${context.packageName}.fileprovider",
             dummyApk
         )
-        assertTrue(uri.toString().contains("apk_updates/car-launcher.apk"))
+        assertTrue(uri.toString().contains("apk_files/car-launcher.apk"))
 
         val receiver = com.example.data.update.ApkInstallStatusReceiver()
         val testIntent = android.content.Intent("${context.packageName}.ACTION_APK_INSTALL_STATUS").apply {

@@ -1386,9 +1386,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             is ApkInstallUiState.Failed -> cur.readyApk
             else -> null
         }
-        if (preferredUrl == null && cachedReady != null && cachedReady.apkFile.exists() && cachedReady.apkFile.length() > 1_000_000L) {
+        if (cachedReady != null && cachedReady.apkFile.exists() && cachedReady.apkFile.length() > 1_000_000L) {
             val latestAvailableCode = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.latestVersionCode
-            if (latestAvailableCode == null || cachedReady.versionCode >= latestAvailableCode) {
+            if (latestAvailableCode != null && cachedReady.versionCode >= latestAvailableCode) {
+                launchReadyApkInstall(cachedReady)
+                return
+            }
+            if (preferredUrl == null && latestAvailableCode == null) {
                 launchReadyApkInstall(cachedReady)
                 return
             }
@@ -1478,30 +1482,32 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
         apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
         installSessionWatchdogJob?.cancel()
-        installSessionWatchdogJob = viewModelScope.launch {
-            delay(3_500L)
-            val cur = apkInstallStateFlow.value
-            if (cur is ApkInstallUiState.Installing && cur.readyApk.apkFile == readyApk.apkFile) {
-                val fallback = AppUpdateInstaller.installViaFileProviderIntent(
-                    context = appCtx,
-                    apkFile = readyApk.apkFile,
-                    launchContext = resolveLaunchContext()
-                )
-                if (fallback.isFailure) {
-                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                        messageAr = "تعذر فتح نافذة تثبيت التطبيق على الشاشة.",
-                        readyApk = readyApk
-                    )
-                }
-            }
-        }
         viewModelScope.launch {
             val sessionResult = AppUpdateInstaller.installViaPackageInstallerSession(
                 context = appCtx,
                 apkFile = readyApk.apkFile,
                 statusAction = apkStatusAction
             )
-            if (sessionResult.isFailure) {
+            if (sessionResult.isSuccess) {
+                installSessionWatchdogJob?.cancel()
+                installSessionWatchdogJob = viewModelScope.launch {
+                    delay(5_000L)
+                    val cur = apkInstallStateFlow.value
+                    if (cur is ApkInstallUiState.Installing && cur.readyApk.apkFile == readyApk.apkFile) {
+                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(
+                            context = appCtx,
+                            apkFile = readyApk.apkFile,
+                            launchContext = resolveLaunchContext()
+                        )
+                        if (fallback.isFailure) {
+                            apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                                messageAr = "تعذر فتح نافذة تثبيت التطبيق على الشاشة.",
+                                readyApk = readyApk
+                            )
+                        }
+                    }
+                }
+            } else {
                 installSessionWatchdogJob?.cancel()
                 val intentFallback = AppUpdateInstaller.installViaFileProviderIntent(
                     context = appCtx,

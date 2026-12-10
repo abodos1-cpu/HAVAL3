@@ -41,7 +41,12 @@ enum class SpeedometerStyle(val id: String, val titleAr: String, val subtitleAr:
     LINEAR_HORIZON("linear_horizon", "أفقي حديث", "مسار سرعة عريض سريع القراءة", "أفقي"),
     VECTOR_HEX("vector_hex", "سداسي تكنولوجي", "إطار سداسي هندسي وإضاءة مركزة", "سداسي"),
     RPM_SHIFT_PRO("rpm_shift_pro", "تبديل السرعات برو", "مؤشرات تصاعدية للسرعة والضغط", "برو"),
-    RETRO_APEX("retro_apex", "كلاسيكي ريترو", "لمسة عدادات الثمانينات الرياضية", "ريترو");
+    RETRO_APEX("retro_apex", "كلاسيكي ريترو", "لمسة عدادات الثمانينات الرياضية", "ريترو"),
+    APEX_CARBON_GT("apex_carbon_gt", "GT كاربون سبورت", "إطار سباقي مزدوج وأقواس عالية التباين", "كاربون GT"),
+    F1_TELEMETRY_ARC("f1_telemetry_arc", "فورمولا F1 تليمترية", "مؤشر تبديل أيرو وشريط سباق احترافي", "فورمولا F1"),
+    TWIN_TURBINE_SPORT("twin_turbine_sport", "توربو مزدوج سبورت", "حلقات توربو متقابلة وعقرب سباق حاد", "توربو سبورت"),
+    TRACK_TACH_RS("track_tach_rs", "تراك RS حلبات", "عداد تاكوميتر رياضي مع منطقة الخطر الحمراء", "تراك RS"),
+    HYPER_JET_HUD("hyper_jet_hud", "هايبر جيت رياضي", "أجنحة سرعة ديناميكية ومؤشرات هجومية", "هايبر جيت");
 
     companion object {
         fun fromId(id: String): SpeedometerStyle =

@@ -87,6 +87,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -209,22 +210,6 @@ fun TopStatusBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        glassColor.copy(alpha = (hudBackgroundAlpha + 0.14f).coerceAtMost(0.78f)),
-                        glassColor.copy(alpha = (hudBackgroundAlpha * 0.65f).coerceAtLeast(0.04f))
-                    )
-                )
-            )
-            .drawBehind {
-                drawLine(
-                    color = accent.topIconColor.copy(alpha = 0.34f),
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = 1.dp.toPx()
-                )
-            }
     ) {
         if (isCompact) {
             Column(
@@ -558,6 +543,8 @@ fun LiveCompassIndicator(
                 horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 7.dp)
             ) {
                 // Compact Rotating Compass Dial integrated above vehicle hero
+                val northArrowPath = remember { Path() }
+                val southTailPath = remember { Path() }
                 Canvas(modifier = Modifier.size(dialSize)) {
                     val radius = size.minDimension / 2f
                     drawCircle(
@@ -595,21 +582,19 @@ fun LiveCompassIndicator(
                         val tailLen = radius * 0.42f
                         val halfW = (3.8f * activeScale).dp.toPx()
 
-                        val northArrow = Path().apply {
-                            moveTo(center.x, center.y - tipLen)
-                            lineTo(center.x + halfW, center.y)
-                            lineTo(center.x - halfW, center.y)
-                            close()
-                        }
-                        drawPath(northArrow, color = StatusCritical)
+                        northArrowPath.reset()
+                        northArrowPath.moveTo(center.x, center.y - tipLen)
+                        northArrowPath.lineTo(center.x + halfW, center.y)
+                        northArrowPath.lineTo(center.x - halfW, center.y)
+                        northArrowPath.close()
+                        drawPath(northArrowPath, color = StatusCritical)
 
-                        val southTail = Path().apply {
-                            moveTo(center.x, center.y + tailLen)
-                            lineTo(center.x + halfW * 0.8f, center.y)
-                            lineTo(center.x - halfW * 0.8f, center.y)
-                            close()
-                        }
-                        drawPath(southTail, color = accentColor.copy(alpha = 0.78f))
+                        southTailPath.reset()
+                        southTailPath.moveTo(center.x, center.y + tailLen)
+                        southTailPath.lineTo(center.x + halfW * 0.8f, center.y)
+                        southTailPath.lineTo(center.x - halfW * 0.8f, center.y)
+                        southTailPath.close()
+                        drawPath(southTailPath, color = accentColor.copy(alpha = 0.78f))
                     }
 
                     drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = center)
@@ -850,47 +835,65 @@ private fun HavalLogoHeader(
             .build()
     }
     var holdElapsedMs by remember { mutableLongStateOf(0L) }
+    var isPressed by remember { mutableStateOf(false) }
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = tween(durationMillis = 70),
+        label = "logo_press_scale"
+    )
     val holdProgress = (holdElapsedMs / 2000f).coerceIn(0f, 1f)
-    val showHoldBar = holdElapsedMs >= 180L
+    val showHoldBar = holdElapsedMs >= 280L
 
     Column(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .pointerInput(onClick, onFiveSecondHold) {
+                val maxTouchMove = viewConfiguration.touchSlop * 2.5f
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
                     val downTime = System.currentTimeMillis()
                     var openedByHold = false
+                    var movedTooFar = false
+                    isPressed = true
                     val holdJob = scope.launch {
+                        delay(260L)
                         while (isActive) {
                             val elapsed = System.currentTimeMillis() - downTime
                             holdElapsedMs = elapsed
                             if (elapsed >= 2000L) {
                                 openedByHold = true
                                 holdElapsedMs = 0L
+                                isPressed = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onFiveSecondHold()
                                 break
                             }
-                            delay(40L)
+                            delay(50L)
                         }
                     }
                     try {
-                        var releasedCleanly = false
                         while (true) {
                             val event = awaitPointerEvent()
+                            event.changes.forEach { ch ->
+                                if ((ch.position - down.position).getDistance() > maxTouchMove) {
+                                    movedTooFar = true
+                                }
+                            }
                             if (event.changes.none { it.pressed }) {
-                                releasedCleanly = event.changes.all { !it.isConsumed }
                                 break
                             }
                         }
                         val totalHeld = System.currentTimeMillis() - downTime
-                        if (!openedByHold && releasedCleanly && totalHeld < 450L) {
+                        if (!openedByHold && !movedTooFar && totalHeld < 1200L) {
                             onClick()
                         }
                     } finally {
                         holdJob.cancel()
+                        isPressed = false
                         holdElapsedMs = 0L
                     }
                 }
@@ -1324,25 +1327,37 @@ fun AnimatedWeatherGlyph(
     isDay: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "weather_anim")
-    val spinDeg by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
-        label = "sun_spin"
-    )
-    val drift by transition.animateFloat(
-        initialValue = -1.6f,
-        targetValue = 1.6f,
-        animationSpec = infiniteRepeatable(tween(2400), repeatMode = RepeatMode.Reverse),
-        label = "cloud_drift"
-    )
-    val dropPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
-        label = "rain_drop"
-    )
+    val needsSpin = weatherCode == 0 && isDay
+    val needsDrift = weatherCode != 0
+    val needsRainDrop = weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99)
+    val transition = if (needsSpin || needsDrift || needsRainDrop) {
+        rememberInfiniteTransition(label = "weather_anim")
+    } else null
+
+    val spinDeg = if (needsSpin && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
+            label = "sun_spin"
+        ).value
+    } else 0f
+    val drift = if (needsDrift && transition != null) {
+        transition.animateFloat(
+            initialValue = -1.6f,
+            targetValue = 1.6f,
+            animationSpec = infiniteRepeatable(tween(2400), repeatMode = RepeatMode.Reverse),
+            label = "cloud_drift"
+        ).value
+    } else 0f
+    val dropPhase = if (needsRainDrop && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+            label = "rain_drop"
+        ).value
+    } else 0f
     val boltPath = remember { Path() }
 
     Canvas(modifier = modifier) {

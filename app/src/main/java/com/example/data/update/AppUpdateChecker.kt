@@ -121,6 +121,10 @@ object AppUpdateChecker {
                 if (response.code == 404) {
                     return@withContext UpdateCheckState.NoReleasesYet(RELEASES_PAGE_URL)
                 }
+                if (response.code == 403 || response.code == 429) {
+                    checkLatestReleaseViaWebRedirect(currentVersionName, currentVersionCode)
+                        ?.let { return@withContext it }
+                }
                 if (!response.isSuccessful) {
                     return@withContext UpdateCheckState.Error(
                         "تعذر الاتصال بـ GitHub حالياً (رمز ${response.code}). تأكد من اتصال الإنترنت."
@@ -138,8 +142,70 @@ object AppUpdateChecker {
                 )
             }
         } catch (_: Exception) {
-            UpdateCheckState.Error("تعذر فحص التحديثات. تحقق من اتصال الإنترنت في شاشة السيارة.")
+            checkLatestReleaseViaWebRedirect(currentVersionName, currentVersionCode)
+                ?: UpdateCheckState.Error("تعذر فحص التحديثات. تحقق من اتصال الإنترنت في شاشة السيارة.")
         }
+    }
+
+    private fun checkLatestReleaseViaWebRedirect(
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): UpdateCheckState? {
+        return runCatching {
+            val noRedirectClient = client.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            val req = Request.Builder()
+                .url(RELEASES_PAGE_URL)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("User-Agent", "car-launcher-haval-h9")
+                .build()
+            noRedirectClient.newCall(req).execute().use { resp ->
+                val location = resp.header("Location") ?: resp.request.url.toString()
+                val tag = parseLatestTagFromRedirectUrl(location) ?: return@runCatching null
+                val remoteCode = extractBuildCodeFromTag(tag)
+                val remoteVersionName = extractVersionNameFromTag(tag).ifBlank { currentVersionName }
+                val isNewer = when {
+                    remoteCode != null -> remoteCode > currentVersionCode
+                    else -> compareVersionNames(remoteVersionName, currentVersionName) > 0
+                }
+                val apkUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/download/$tag/car-launcher.apk"
+                val pageUrl = "https://github.com/$GITHUB_OWNER/$GITHUB_REPO/releases/tag/$tag"
+                if (isNewer) {
+                    UpdateCheckState.UpdateAvailable(
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode,
+                        latestVersionName = remoteVersionName,
+                        latestVersionCode = remoteCode,
+                        releaseTag = tag,
+                        releaseNotes = "تحديث متاح ($tag) عبر المسار الاحتياطي السريع.",
+                        apkDownloadUrl = apkUrl,
+                        releasePageUrl = pageUrl
+                    )
+                } else {
+                    UpdateCheckState.UpToDate(
+                        currentVersionName = currentVersionName,
+                        currentVersionCode = currentVersionCode,
+                        latestTag = tag,
+                        apkDownloadUrl = apkUrl,
+                        releasePageUrl = pageUrl
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    internal fun parseLatestTagFromRedirectUrl(urlOrPath: String): String? {
+        val marker = "/releases/tag/"
+        val idx = urlOrPath.indexOf(marker, ignoreCase = true)
+        if (idx < 0) return null
+        val tail = urlOrPath.substring(idx + marker.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
+            .trim()
+        return tail.takeIf { it.isNotEmpty() && !it.equals("latest", ignoreCase = true) }
     }
 
     suspend fun downloadAndVerifyApk(
@@ -148,7 +214,10 @@ object AppUpdateChecker {
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): ApkDownloadResult = withContext(Dispatchers.IO) {
         val targetUrl = resolveDownloadTargetUrl(preferredUrl)
-        val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+        runCatching {
+            File(context.cacheDir, "updates").listFiles()?.forEach { it.delete() }
+        }
+        val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
         updatesDir.listFiles()?.forEach { oldFile ->
             runCatching { oldFile.delete() }
         }

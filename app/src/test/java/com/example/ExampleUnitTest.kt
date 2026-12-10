@@ -348,6 +348,13 @@ class ExampleUnitTest {
                 null
             )
         )
+        assertEquals(
+            "v3.3-b67",
+            AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/tag/v3.3-b67")
+        )
+        assertNull(
+            AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/latest")
+        )
     }
 
     @Test
@@ -400,7 +407,12 @@ class ExampleUnitTest {
 
     @Test
     fun themesSpeedometerStylesAndSafetyThresholdsAreConfigured() {
-        assertTrue(SpeedometerStyle.entries.size >= 13)
+        assertTrue(SpeedometerStyle.entries.size >= 18)
+        assertEquals(SpeedometerStyle.APEX_CARBON_GT, SpeedometerStyle.fromId("apex_carbon_gt"))
+        assertEquals(SpeedometerStyle.F1_TELEMETRY_ARC, SpeedometerStyle.fromId("f1_telemetry_arc"))
+        assertEquals(SpeedometerStyle.TWIN_TURBINE_SPORT, SpeedometerStyle.fromId("twin_turbine_sport"))
+        assertEquals(SpeedometerStyle.TRACK_TACH_RS, SpeedometerStyle.fromId("track_tach_rs"))
+        assertEquals(SpeedometerStyle.HYPER_JET_HUD, SpeedometerStyle.fromId("hyper_jet_hud"))
         assertEquals(15, ReadyThemePresets.presets.size)
         assertEquals(15, CockpitBackgroundScene.entries.size)
         assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset }.distinct().size)

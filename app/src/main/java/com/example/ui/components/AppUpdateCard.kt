@@ -146,7 +146,7 @@ fun AppUpdateCard(
                     text = if (hasMatchingSignature) {
                         "توقيع الحزمة متطابق (${installedSigPrefix}) — التحديثات القادمة تتثبت مباشرة بدون حذف ✓"
                     } else {
-                        "تنبيه تعارض التوقيع: إذا رفض النظام التحديث بسبب اختلاف التوقيع، احذف النسخة الحالية مرة واحدة وثبّت الجديدة، وبعدها كل التحديثات القادمة ستتثبت تلقائياً بدون حذف."
+                        "تنبيه تعارض التوقيع (${installedSigPrefix ?: "غير معروف"} ≠ ${AppUpdateChecker.EXPECTED_SIGNING_SHA256_PREFIX}): إذا رفض النظام التحديث بسبب اختلاف التوقيع، احذف النسخة الحالية مرة واحدة وثبّت الجديدة، وبعدها كل التحديثات القادمة ستتثبت تلقائياً بدون حذف."
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (hasMatchingSignature) StatusOptimal else StatusCaution,
