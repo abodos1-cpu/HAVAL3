@@ -84,13 +84,25 @@ jobs:
               && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
               KEYSTORE_READY=1
             else
-              echo "::warning::DEBUG_KEYSTORE_BASE64 secret is invalid or incomplete."
+              echo "::warning::DEBUG_KEYSTORE_BASE64 secret is invalid or incomplete — using embedded unified F0:75:A6:B4 debug keystore."
               rm -f debug.keystore
             fi
           fi
 
           if [ "$KEYSTORE_READY" -eq 0 ]; then
-            echo "::error::Missing persistent debug.keystore.base64 (and DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random key because changing signing keys forces uninstalling the app before updating."
+            echo "::notice::Restoring unified F0:75:A6:B4 debug keystore from workflow fallback."
+            printf '%s' '
+              MIIKVgIBAzCCCgAGCSqGSIb3DQEHAaCCCfEEggntMIIJ6TCCBcAGCSqGSIb3DQEHAaCCBbEEggWtMIIFqTCCBaUGCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFB5F4L6uo8yP3p3CrHZgpp0fL12eAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQ1a4OclCxRsWbXeIOG5l39gSCBNAH+lfEorH6jf6lxc9sdcrJnXf/8seelDuOarEY48lcwdDIqeKiFwXT4yG8+dOkSjUqJObjpAnJB+7hT1J9k9I6id+ey0uaJI80weqQPvAdDc6GSrhV41Scv63bUVteSmu3nAnoAawL5XJeyQBnnFCJa6rM5NF9AHHP8++3E+h8RzyjjCaeiU0ayMYj9kDlVAMWWwguqbSbVCWkC4k+iru5DdbkrQE22ChWB0hWXLeIOxpA8pMf1BoL6UlY6uvMrzx6zpBFkZqHvUtt+XVafgiBK7pZbh4FJah4icGN9brM2hgmhYOZu2NqfUtcZinsa2mM56Bxyux9NspjyJaxp4nxsUtFGLrXvT4xxT1XV5ylR2vM29MV/hEqtNAUBYlm/MZsfk+sNsyhYM9E/SZvR+taMoCm7l8A5bnIuueAdsSTPO1Up5s1D+18azEEbubUO43QUgX91nC9mbpG3eylk37AB4pN1inONx5MlqA9U6vDb2KW1OAnr5aLLlLUr179X6ga2WHmDCN3UTekNvohZXhhkRjwxPS/ngYZPmaXWYjoFUsOIzopd2wO8lepAPTcAAw6lP7ExutwEZNQD9zsPwyTacREAOdPrKfsAXDdOVU7TxzuMp8+CraHKGbnM5HMI6eo5aH1QMgiD3MZ68KcK3L6dVxXvmoyGbQqUp0Lt1RM1nUkbaBoWvEvlVClapEjD00jjuCHzX4A655m1V4mKwpsZP8EggJValebWq4/EIKUZJSs+GQNzfK2kIXiHn4DSOu7ARQQJHN4h6TDzJCTeeaClvIkR/qJz961XDZW5R5HwAlNMkf6FToyXGbXe86NeeS9iqIL7UcxPXXOntnq1gdIBNpYeJLs8Pce8vU/cmQoLjUTlO3bJQyXm5HWP2F4eb6E3nyEKWP//NzD5/dPagnPr5ycQAS8eR/0tDziTGeTsVwMqdYh8glzvFcgwo5VNtGPYAIWpucDv1TVhcic4hkUDHt6TSTCoDS7ta56IleYWABHqOPnJD4fCBl/NhORXpYOk/b+tDhODXx1q8xnHcZVCn6vr8F+SduBq9J6OW00Vi4r8L5fSy+8eOAEPfVCme5KK0rVv5NxX0XLNTD9Xjf13W98/vXr8ozvpPph61FE5z9buTFk+PSfnDp2lHRImMCda+WKeaplQw61mIMaPh9E5tJhxqVVUkukLs47OlPbIKrThOeqCisiZtKAxGT17TCcfhZ0vxWX5vqdP3nYPHBewAQWgVrMyvGOvucmg9j4V5cm8iUPZLVa2QrjMnXwDpRz/KHkbaW0vELX9UP0EHqxtQ61wq6w1KhHv4gwrGuUuKJg4DgCZxwD0VC98DH/Bv1pCq2gTPtl64YTOUNqsoPWFc+Op8Uyuk5NbT82hNTyrMfds0fb62bZ80bxnQGNaBe8jHRm4VLzbdPHmN0cGQygwCd/ZHXYRXQaHemjGJsrHMK5RcfvbkSJ47ZHovAJbUIPbQW1opqiTh2ndy5Xy4UTCbUPZRXpF5IwbZSqcRuWOFBB5yopWG3PvAJFhTSthlUhCkiz5nShqXiwDLt+ElNFWb5LLHUy30I9w7x3dzelI7bJtf2blUxwnb2TAU9/3svqQ2VyzmxSemn2gScGZzEmIVPZFG/54VsHQwP5TrWsETFSMC0GCSqGSIb3DQEJFDEgHh4AYQBuAGQAcgBvAGkAZABkAGUAYgB1AGcAawBlAHkwIQYJKoZIhvcNAQkVMRQEElRpbWUgMTc5NTYwMTc2OTkyODCCBCEGCSqGSIb3DQEHBqCCBBIwggQOAgEAMIIEBwYJKoZIhvcNAQcBMGYGCSqGSIb3DQEFDTBZMDgGCSqGSIb3DQEFDDArBBTiXO0g/Vaep+teGqYkd61qnjzbpwICJxACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEPX2uG2mCqNdojETlf0DYdWAggOQLS+VykuTvxscJDGB8waRFaCZvbK7QsBhL42QKMtQZCk5E54mmODD7oIjSZDlGUv+VT3XtGiUvt0KgRR2r0HghJi9CqeiUj+sSv8O3hcYj+LfpY8/ppDRJRPtV9uBgqwenlQ7YdTDBchVETVZmo3+XG/dYUuVlyztLI2648T6R72V6EJCkAQkONmvXYD+As3uZDff8RIOmRKamgFYKMa6gpg9Puv4WjoV6OxYbk6it3vhVbzgToI4q5qnGwNI3R3Y4VPg2PMCvGgjtKeJPuX/4W15Aw9Lb2nVWcJn6rmwRNVZqCe3hUPgV3mS0rx489/C/5s4L2tZFE80gDEdjLBX+K9dB8rEsd5nkSjZ/5EXxkjwANfh/B3zSeBZ5P5/yzoKpnZkfjZFLOSZlxvPZ3LWQVh8sd/SnzlWMnLp6j1zUtqCUTXiVYP/D3zuBb/MboyF5KHHTp1yz2dogY3WqiZOimG6YOu5iU162UA8xisxUcBv7+Wg1WQa3RLlkqRa4AEiEB5w9gf9GI7qU0KZ2X3JYLWmpqvMNKNdWxOdrjoCiyVNx1anz5cyqOmC5CZ+CyLUEjoEdzP9cp6+0bfrQbqSI+PxsbiORfvft/WnvP3CMWo+BSRZMulEf65yPfCS2lbtZkmir61e+ER/Sh3Z4RgZgW79fEQzM/1r2CYVYTA3k6r8nbq/JAHXxUqYhBQwX7X2WxXdblz2wJurfLa7x3FHQhCCOnRQd0hG3VK101oqFBNZLvjG+Lm69F/wHrFKwxeULWOXRKcuPjNkoZ92ZxKRc3neh46vpULtJeCxSnlYckJWlyy4XKUZALCnEVWtdn8AOni45WND7rX0DqMwJzsqiStUdCMd1FWM9nS72mTQbM55VVJE2wXvhUSARQ7W5+eFFefw8CvWo2y+LlSQJ+XJ580kz15lCsVyiALZw9d6zxYU+iNddPIgmBYWP8PyCJQnPMby5n8r8Y8qVEybrUYFEEXLy8/TPUTxjMN4QnXZcgECKUS49UXj7NbNl0NzQ55gC2XV+DlNfxKdHfCt5SZtos69M0zhkmsaANeYCIXjghvlKb/FhYM+i3XiHhlunU8ZDhv3rUMMi6rLL25/7KWi9R4rk1wlUesTkX4BlcOHc+8VJ26xiUrBTIIgjHS6vHdCExLZYPlBB+Ef+axjebOJRDsuAoiNWzBlV8kWGTgsbKKfpXmLff0jX5Wxez8tfSMwME0wMTANBglghkgBZQMEAgEFAAQge66skrTKou9h8ugZfikyTAUzdA326F2m8YxbHINCfzkEFIYa6QwWESlzEW9cVG8r4PPx0piqAgInEA==
+            ' | tr -d '\r\n\t ' | base64 -d > debug.keystore 2>"$LOG"
+            if keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
+              KEYSTORE_READY=1
+            else
+              rm -f debug.keystore
+            fi
+          fi
+
+          if [ "$KEYSTORE_READY" -eq 0 ]; then
+            echo "::error::Failed to prepare unified F0:75:A6:B4 debug keystore."
             exit 1
           fi
           keytool -list -v -keystore debug.keystore -storepass android >"$LOG" 2>&1
