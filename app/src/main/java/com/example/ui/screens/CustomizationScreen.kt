@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,6 +98,9 @@ import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.WeatherEffectPreviewMode
+import com.example.data.preferences.WeatherIconStyle
+import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
@@ -182,6 +186,9 @@ fun CustomizationScreen(
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onSpeedometerCustomScaleChange: (Float) -> Unit,
     onSelectSpeedometerBarColor: (SpeedometerBarColorPreset) -> Unit = {},
+    onSelectWeatherIconStyle: (WeatherIconStyle) -> Unit = {},
+    onSelectWeatherScreenEffectStyle: (WeatherScreenEffectStyle) -> Unit = {},
+    onSelectWeatherEffectPreviewMode: (WeatherEffectPreviewMode) -> Unit = {},
     onSelectScreenMode: (ScreenDimensionMode) -> Unit,
     onToggleAutoUiScale: (Boolean) -> Unit,
     onManualUiScaleChange: (Float) -> Unit,
@@ -1427,6 +1434,137 @@ fun CustomizationScreen(
                                         .background(theme.primary)
                                 )
                                 Text(theme.titleAr, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+
+        // 3.5 Weather Icon Style & Full-Screen Atmospheric Effects
+        item(key = "weather_visuals_card") {
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("weather_visuals_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SectionHeaderWithSave(
+                    icon = Icons.Rounded.WbSunny,
+                    title = "أشكال أيقونة الطقس ومؤثرات الشاشة",
+                    saveTag = "save_weather_visuals_button",
+                    toastText = "تم حفظ شكل ومؤثرات الطقس ✓"
+                )
+
+                Text(
+                    text = "شكل أيقونة الطقس والحرارة (${WeatherIconStyle.entries.size} أشكال):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColors.secondary
+                )
+                WeatherIconStyle.entries.forEach { style ->
+                    val active = style == settings.weatherIconStyle
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectWeatherIconStyle(style) }
+                            .testTag("weather_icon_style_${style.id}"),
+                        color = if (active) accent.primarySoft else CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(style.titleAr, style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                                Text(style.subtitleAr, style = MaterialTheme.typography.bodyMedium, color = textColors.secondary)
+                            }
+                            if (active) {
+                                Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "مؤثرات الطقس المرئية على كامل الشاشة (مطر، غيوم، غبار):",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColors.secondary
+                )
+                WeatherScreenEffectStyle.entries.forEach { effect ->
+                    val active = effect == settings.weatherScreenEffectStyle
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSelectWeatherScreenEffectStyle(effect) }
+                            .testTag("weather_effect_style_${effect.id}"),
+                        color = if (active) accent.primarySoft else CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(effect.titleAr, style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                                Text(effect.subtitleAr, style = MaterialTheme.typography.bodyMedium, color = textColors.secondary)
+                            }
+                            if (active) {
+                                Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary)
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "تجربة ومعاينة الأجواء على الشاشة:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = textColors.secondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WeatherEffectPreviewMode.entries.forEach { mode ->
+                        val active = mode == settings.weatherEffectPreviewMode
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectWeatherEffectPreviewMode(mode) }
+                                .testTag("weather_preview_mode_${mode.id}"),
+                            color = if (active) accent.primarySoft else CockpitCardElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, if (active) accent.primary else CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (active) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary, modifier = Modifier.size(16.dp))
+                                }
+                                Text(mode.labelAr, style = MaterialTheme.typography.labelLarge, color = textColors.primary)
                             }
                         }
                     }

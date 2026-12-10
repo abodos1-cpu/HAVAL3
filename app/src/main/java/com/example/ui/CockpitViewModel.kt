@@ -35,6 +35,9 @@ import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.TirePressureUnit
 import com.example.data.preferences.TopIconsAlignment
+import com.example.data.preferences.WeatherEffectPreviewMode
+import com.example.data.preferences.WeatherIconStyle
+import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdDeviceCandidate
@@ -858,7 +861,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun onLocationPermissionResult(granted: Boolean) {
         locationPermissionFlow.value = granted
         if (granted) {
-            telemetryManager.startGpsUpdates()
+            viewModelScope.launch(Dispatchers.Default) {
+                telemetryManager.startGpsUpdates()
+            }
             refreshWeather()
         }
         syncBackgroundTripService(granted, uiState.value.settings.tripBackgroundTrackingEnabled)
@@ -1157,6 +1162,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAllTransparency(alpha: Float) {
         viewModelScope.launch { prefsRepo.setAllTransparency(alpha) }
+    }
+
+    fun setWeatherIconStyle(style: WeatherIconStyle) {
+        viewModelScope.launch { prefsRepo.setWeatherIconStyle(style) }
+    }
+
+    fun setWeatherScreenEffectStyle(style: WeatherScreenEffectStyle) {
+        viewModelScope.launch { prefsRepo.setWeatherScreenEffectStyle(style) }
+    }
+
+    fun setWeatherEffectPreviewMode(mode: WeatherEffectPreviewMode) {
+        viewModelScope.launch { prefsRepo.setWeatherEffectPreviewMode(mode) }
     }
 
     fun setCompassCustomScale(scale: Float) {

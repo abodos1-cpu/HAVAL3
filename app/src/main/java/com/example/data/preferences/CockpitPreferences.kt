@@ -158,6 +158,52 @@ enum class SpeedometerBarColorPreset(val id: String, val labelAr: String, val sw
     }
 }
 
+enum class WeatherIconStyle(val id: String, val titleAr: String, val subtitleAr: String) {
+    VOLUMETRIC_3D("volumetric_3d", "مجسم 3D ذهبي", "شمس وسحب بارزة ثلاثية الأبعاد بوهج ذهبي"),
+    MINIMAL_BORDERLESS("minimal_borderless", "مينيمال مضيء", "أيقونة وحرارة صافية عائمة بدون صندوق أو حدود"),
+    MOTORSPORT_RADAR("motorsport_radar", "رادار رياضي", "حلقة اتجاه الرياح وعداد حرارة رقمي"),
+    FROSTED_NEON_CAPSULE("frosted_neon_capsule", "كبسولة زجاجية", "إطار زجاجي داكن متوهج بإضاءة الطقس");
+
+    companion object {
+        fun fromId(id: String): WeatherIconStyle =
+            entries.firstOrNull { it.id == id } ?: VOLUMETRIC_3D
+    }
+}
+
+enum class WeatherScreenEffectStyle(val id: String, val titleAr: String, val subtitleAr: String) {
+    DYNAMIC_AUTO("dynamic_auto", "تلقائي حسب الجو", "يتحول تلقائياً للمطر أو الغيوم أو الغبار أو الصحو"),
+    NEON_RAIN_GLASS("neon_rain_glass", "مطر وقطرات زجاجية", "خيوط مطر متساقطة ولمعان قطرات على الزجاج"),
+    VOLUMETRIC_CLOUDS("volumetric_clouds", "غيوم وضباب متحرك", "طبقات سحب ناعمة وضباب يتحرك في أعلى الشاشة"),
+    DESERT_DUST_STORM("desert_dust_storm", "غبار وعاصفة رملية", "ذرات غبار ذهبية وتيارات رياح صحراوية متحركة"),
+    MINIMAL_EDGE_AURA("minimal_edge_aura", "هالة حواف الشاشة", "مؤثرات خفيفة عند الأطراف لإبقاء السيارة واضحة"),
+    OFF("off", "إيقاف المؤثرات", "إيقاف مؤثرات الطقس على الشاشة");
+
+    companion object {
+        fun fromId(id: String): WeatherScreenEffectStyle =
+            entries.firstOrNull { it.id == id } ?: DYNAMIC_AUTO
+    }
+}
+
+enum class WeatherEffectPreviewMode(
+    val id: String,
+    val labelAr: String,
+    val overrideWeatherCode: Int?,
+    val overrideWindKmh: Int?,
+    val overrideConditionAr: String?
+) {
+    LIVE_AUTO("live_auto", "تلقائي (الطقس الحقيقي)", null, null, null),
+    RAIN("rain", "مطر", 63, 22, "أمطار متوسطة"),
+    THUNDERSTORM("storm", "عاصفة رعدية", 95, 34, "عاصفة رعدية"),
+    CLOUDY("cloudy", "غيوم", 3, 16, "غائم"),
+    DUST_SAND("dust", "غبار وعاصفة رملية", 45, 42, "غبار نشط"),
+    CLEAR_SUN("clear", "صحو مشمس", 0, 10, "سماء صافية");
+
+    companion object {
+        fun fromId(id: String): WeatherEffectPreviewMode =
+            entries.firstOrNull { it.id == id } ?: LIVE_AUTO
+    }
+}
+
 fun resolveHudGlassColor(
     style: HudBackgroundStyle,
     accent: CockpitAccentTheme,
@@ -405,7 +451,10 @@ data class CockpitSettings(
     val selectedVehicleBrandId: String = "haval",
     val selectedVehicleModelId: String = "haval_h9_2022",
     val selectedVehicleVariantAr: String = "بلاك إيديشن",
-    val selectedVehicleColorId: String = "black"
+    val selectedVehicleColorId: String = "black",
+    val weatherIconStyle: WeatherIconStyle = WeatherIconStyle.VOLUMETRIC_3D,
+    val weatherScreenEffectStyle: WeatherScreenEffectStyle = WeatherScreenEffectStyle.DYNAMIC_AUTO,
+    val weatherEffectPreviewMode: WeatherEffectPreviewMode = WeatherEffectPreviewMode.LIVE_AUTO
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -524,6 +573,9 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SELECTED_VEHICLE_MODEL_ID = stringPreferencesKey("selected_vehicle_model_id")
         val SELECTED_VEHICLE_VARIANT_AR = stringPreferencesKey("selected_vehicle_variant_ar")
         val SELECTED_VEHICLE_COLOR_ID = stringPreferencesKey("selected_vehicle_color_id")
+        val WEATHER_ICON_STYLE = stringPreferencesKey("weather_icon_style")
+        val WEATHER_SCREEN_EFFECT_STYLE = stringPreferencesKey("weather_screen_effect_style")
+        val WEATHER_EFFECT_PREVIEW_MODE = stringPreferencesKey("weather_effect_preview_mode")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -727,7 +779,16 @@ class CockpitPreferencesRepository(private val context: Context) {
             selectedVehicleBrandId = VehicleBrand.fromId(prefs[Keys.SELECTED_VEHICLE_BRAND_ID] ?: "haval").id,
             selectedVehicleModelId = resolveVehicleModel(prefs[Keys.SELECTED_VEHICLE_MODEL_ID] ?: "haval_h9_2022").id,
             selectedVehicleVariantAr = prefs[Keys.SELECTED_VEHICLE_VARIANT_AR]?.takeIf { it.isNotBlank() } ?: "بلاك إيديشن",
-            selectedVehicleColorId = VehicleColorOption.fromId(prefs[Keys.SELECTED_VEHICLE_COLOR_ID] ?: "black").id
+            selectedVehicleColorId = VehicleColorOption.fromId(prefs[Keys.SELECTED_VEHICLE_COLOR_ID] ?: "black").id,
+            weatherIconStyle = WeatherIconStyle.fromId(
+                prefs[Keys.WEATHER_ICON_STYLE] ?: WeatherIconStyle.VOLUMETRIC_3D.id
+            ),
+            weatherScreenEffectStyle = WeatherScreenEffectStyle.fromId(
+                prefs[Keys.WEATHER_SCREEN_EFFECT_STYLE] ?: WeatherScreenEffectStyle.DYNAMIC_AUTO.id
+            ),
+            weatherEffectPreviewMode = WeatherEffectPreviewMode.fromId(
+                prefs[Keys.WEATHER_EFFECT_PREVIEW_MODE] ?: WeatherEffectPreviewMode.LIVE_AUTO.id
+            )
         )
     }
 
@@ -1506,5 +1567,17 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.SELECTED_VEHICLE_COLOR_ID] = color.id
             it[Keys.VEHICLE_NAME] = safeDisplayName
         }
+    }
+
+    suspend fun setWeatherIconStyle(style: WeatherIconStyle) {
+        updatePrefs { it[Keys.WEATHER_ICON_STYLE] = style.id }
+    }
+
+    suspend fun setWeatherScreenEffectStyle(style: WeatherScreenEffectStyle) {
+        updatePrefs { it[Keys.WEATHER_SCREEN_EFFECT_STYLE] = style.id }
+    }
+
+    suspend fun setWeatherEffectPreviewMode(mode: WeatherEffectPreviewMode) {
+        updatePrefs { it[Keys.WEATHER_EFFECT_PREVIEW_MODE] = mode.id }
     }
 }

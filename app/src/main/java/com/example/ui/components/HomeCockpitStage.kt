@@ -130,6 +130,9 @@ import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.SpeedometerBarColorPreset
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
+import com.example.data.preferences.WeatherEffectPreviewMode
+import com.example.data.preferences.WeatherIconStyle
+import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.clampFreeWidgetOffsetFrac
 import com.example.data.preferences.clampMiddleWidgetScale
 import com.example.data.preferences.maxScaleForMiddleWidget
@@ -203,6 +206,9 @@ fun HomeCockpitStage(
     onSetCarOrientation: (Float, Float) -> Unit = { _, _ -> },
     onSelectWeatherCity: (String) -> Unit = {},
     onRefreshWeather: () -> Unit = {},
+    onSelectWeatherIconStyle: (WeatherIconStyle) -> Unit = {},
+    onSelectWeatherScreenEffectStyle: (WeatherScreenEffectStyle) -> Unit = {},
+    onSelectWeatherEffectPreviewMode: (WeatherEffectPreviewMode) -> Unit = {},
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit = {},
     onToggleSpeedAlertSound: (Boolean) -> Unit = {},
@@ -452,6 +458,9 @@ fun HomeCockpitStage(
                                                 selectedCityId = settings.selectedCityId,
                                                 hasGpsLock = telemetry.hasGpsLock,
                                                 hudBackgroundAlpha = hudAlpha,
+                                                weatherIconStyle = settings.weatherIconStyle,
+                                                weatherScreenEffectStyle = settings.weatherScreenEffectStyle,
+                                                weatherEffectPreviewMode = settings.weatherEffectPreviewMode,
                                                 scale = liveSlotScale,
                                                 isEditMode = isEditLayoutMode,
                                                 onLongPressEdit = {
@@ -461,6 +470,9 @@ fun HomeCockpitStage(
                                                 },
                                                 onSelectWeatherCity = onSelectWeatherCity,
                                                 onRefreshWeather = onRefreshWeather,
+                                                onSelectWeatherIconStyle = onSelectWeatherIconStyle,
+                                                onSelectWeatherScreenEffectStyle = onSelectWeatherScreenEffectStyle,
+                                                onSelectWeatherEffectPreviewMode = onSelectWeatherEffectPreviewMode,
                                                 availableWidth = slotW,
                                                 availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
@@ -1751,11 +1763,17 @@ private fun WeatherMiddleWidget(
     selectedCityId: String,
     hasGpsLock: Boolean,
     hudBackgroundAlpha: Float,
+    weatherIconStyle: WeatherIconStyle = WeatherIconStyle.VOLUMETRIC_3D,
+    weatherScreenEffectStyle: WeatherScreenEffectStyle = WeatherScreenEffectStyle.DYNAMIC_AUTO,
+    weatherEffectPreviewMode: WeatherEffectPreviewMode = WeatherEffectPreviewMode.LIVE_AUTO,
     scale: Float = 1.0f,
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
+    onSelectWeatherIconStyle: (WeatherIconStyle) -> Unit = {},
+    onSelectWeatherScreenEffectStyle: (WeatherScreenEffectStyle) -> Unit = {},
+    onSelectWeatherEffectPreviewMode: (WeatherEffectPreviewMode) -> Unit = {},
     availableWidth: Dp = 248.dp,
     availableHeight: Dp = 78.dp,
     modifier: Modifier = Modifier
@@ -1767,11 +1785,72 @@ private fun WeatherMiddleWidget(
     val wScale = clampMiddleWidgetScale(scale)
     var showWeatherCityDialog by remember { mutableStateOf(false) }
 
+    val effectiveWeather = remember(weather, weatherEffectPreviewMode) {
+        resolveEffectiveWeatherVisual(weather, weatherEffectPreviewMode)
+    }
+
+    val weatherAccent = remember(effectiveWeather.category, effectiveWeather.isDay, middleAccent) {
+        when (effectiveWeather.category) {
+            EffectiveWeatherCondition.RAIN, EffectiveWeatherCondition.STORM -> Color(0xFF38BDF8)
+            EffectiveWeatherCondition.DUST -> Color(0xFFF59E0B)
+            EffectiveWeatherCondition.SNOW -> Color(0xFFE0F2FE)
+            EffectiveWeatherCondition.CLOUDY -> Color(0xFF94A3B8)
+            EffectiveWeatherCondition.CLEAR_DAY -> Color(0xFFFBBF24)
+            EffectiveWeatherCondition.CLEAR_NIGHT -> Color(0xFF93C5FD)
+        }
+    }
+
+    val containerShape = when (weatherIconStyle) {
+        WeatherIconStyle.FROSTED_NEON_CAPSULE -> RoundedCornerShape(999.dp)
+        WeatherIconStyle.MOTORSPORT_RADAR -> RoundedCornerShape(20.dp)
+        else -> uiStyle.cardShape(compact = false)
+    }
+
+    val containerBgModifier = when (weatherIconStyle) {
+        WeatherIconStyle.MINIMAL_BORDERLESS -> Modifier
+        WeatherIconStyle.FROSTED_NEON_CAPSULE -> Modifier
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xCC0B1322),
+                        Color(0xB8111B2E)
+                    )
+                ),
+                shape = containerShape
+            )
+        WeatherIconStyle.MOTORSPORT_RADAR -> Modifier
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x99080E18),
+                        Color(0x55060A12),
+                        Color.Transparent
+                    )
+                )
+            )
+        WeatherIconStyle.VOLUMETRIC_3D -> Modifier
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(
+                        middleAccent.copy(alpha = (hudBackgroundAlpha * 0.22f).coerceIn(0.03f, 0.14f)),
+                        Color.Black.copy(alpha = (hudBackgroundAlpha * 0.24f).coerceIn(0.02f, 0.16f)),
+                        Color.Transparent
+                    )
+                )
+            )
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Box(
-            contentAlignment = Alignment.Center,
+        Surface(
+            color = Color.Transparent,
+            shape = containerShape,
+            border = if (weatherIconStyle == WeatherIconStyle.FROSTED_NEON_CAPSULE) {
+                BorderStroke(1.3.dp, weatherAccent.copy(alpha = 0.72f))
+            } else {
+                null
+            },
             modifier = modifier
-                .clip(uiStyle.cardShape(compact = false))
+                .clip(containerShape)
                 .then(
                     if (!isEditMode) {
                         Modifier.combinedClickable(
@@ -1782,196 +1861,220 @@ private fun WeatherMiddleWidget(
                         Modifier
                     }
                 )
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            middleAccent.copy(alpha = (hudBackgroundAlpha * 0.22f).coerceIn(0.03f, 0.14f)),
-                            Color.Black.copy(alpha = (hudBackgroundAlpha * 0.24f).coerceIn(0.02f, 0.16f)),
-                            Color.Transparent
-                        )
-                    )
+                .then(containerBgModifier)
+                .padding(
+                    horizontal = if (weatherIconStyle == WeatherIconStyle.FROSTED_NEON_CAPSULE) 12.dp else 6.dp,
+                    vertical = 3.dp
                 )
-                .padding(horizontal = 6.dp, vertical = 3.dp)
                 .testTag("weather_pill")
         ) {
-            val boxScale = minOf(availableWidth.value / 248f, availableHeight.value / 78f).coerceIn(0.60f, 1.95f)
-            val effectiveScale = maxOf(boxScale, wScale * 0.88f).coerceIn(0.60f, 1.85f)
-            // Enlarged animated weather icon while keeping temperature compact & crisp like the classic sky widget
-            val iconWidth = (84.dp * effectiveScale).coerceIn(48.dp, 155.dp)
-            val iconHeight = (66.dp * effectiveScale).coerceIn(38.dp, 122.dp)
-            val tempFontSize = (20.5f * effectiveScale).sp
-
-            when (weather) {
-                is WeatherUiState.Loading -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LargeDynamicWeatherCanvas(
-                            weatherCode = 2,
-                            isDay = true,
-                            windSpeedKmh = 12,
-                            modifier = Modifier.size(width = iconWidth, height = iconHeight)
-                        )
-                        Text(
-                            text = "جاري تحديث الطقس...",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = (11.5f * effectiveScale).sp,
-                                shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
-                            ),
-                            color = textColors.primary
-                        )
-                    }
+            Box(contentAlignment = Alignment.Center) {
+                val boxScale = minOf(availableWidth.value / 248f, availableHeight.value / 78f).coerceIn(0.60f, 1.95f)
+                val effectiveScale = maxOf(boxScale, wScale * 0.88f).coerceIn(0.60f, 1.85f)
+                val iconWidth = (84.dp * effectiveScale).coerceIn(48.dp, 155.dp)
+                val iconHeight = (66.dp * effectiveScale).coerceIn(38.dp, 122.dp)
+                val tempFontSize = when (weatherIconStyle) {
+                    WeatherIconStyle.MINIMAL_BORDERLESS -> (25f * effectiveScale).sp
+                    WeatherIconStyle.MOTORSPORT_RADAR -> (22f * effectiveScale).sp
+                    else -> (20.5f * effectiveScale).sp
                 }
 
-                is WeatherUiState.Ready -> {
-                    val glowColors = when {
-                        weather.weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99) ->
-                            listOf(Color(0xFF38BDF8).copy(alpha = 0.24f), Color(0xFF60A5FA).copy(alpha = 0.08f), Color.Transparent)
-                        weather.isDay ->
-                            listOf(Color(0xFFFBBF24).copy(alpha = 0.24f), Color(0xFFF59E0B).copy(alpha = 0.08f), Color.Transparent)
-                        else ->
-                            listOf(Color(0xFF93C5FD).copy(alpha = 0.22f), Color(0xFF3B82F6).copy(alpha = 0.08f), Color.Transparent)
-                    }
-                    val cityTextColor = if (weather.isDay && weather.weatherCode in 0..2) {
-                        Color(0xFFFDE68A)
-                    } else {
-                        Color(0xFFBAE6FD)
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy((8f * effectiveScale.coerceIn(0.75f, 1.25f)).dp)
-                    ) {
-                        // Weather animation icon on the right side (RTL start)
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(
-                                modifier = Modifier
-                                    .size(iconWidth * 1.12f)
-                                    .background(Brush.radialGradient(colors = glowColors))
+                when (weather) {
+                    is WeatherUiState.Loading -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WeatherStyledGlyph(
+                                style = weatherIconStyle,
+                                weatherCode = effectiveWeather.weatherCode,
+                                isDay = effectiveWeather.isDay,
+                                windSpeedKmh = effectiveWeather.windKmh,
+                                weatherAccent = weatherAccent,
+                                iconWidth = iconWidth,
+                                iconHeight = iconHeight
                             )
-                            LargeDynamicWeatherCanvas(
-                                weatherCode = weather.weatherCode,
-                                isDay = weather.isDay,
-                                windSpeedKmh = weather.windKmh,
-                                modifier = Modifier.size(width = iconWidth, height = iconHeight)
+                            Text(
+                                text = "جاري تحديث الطقس...",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = (11.5f * effectiveScale).sp,
+                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
+                                ),
+                                color = textColors.primary
                             )
                         }
+                    }
 
-                        // Compact temperature + city and condition + wind alongside (RTL end / left of sun)
-                        Column(
-                            horizontalAlignment = Alignment.Start,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                    is WeatherUiState.Ready -> {
+                        val activeCode = effectiveWeather.weatherCode
+                        val activeWind = effectiveWeather.windKmh
+                        val activeIsDay = effectiveWeather.isDay
+                        val activeCondition = effectiveWeather.conditionAr
+
+                        val glowColors = when (effectiveWeather.category) {
+                            EffectiveWeatherCondition.RAIN, EffectiveWeatherCondition.STORM ->
+                                listOf(Color(0xFF38BDF8).copy(alpha = 0.28f), Color(0xFF60A5FA).copy(alpha = 0.08f), Color.Transparent)
+                            EffectiveWeatherCondition.DUST ->
+                                listOf(Color(0xFFF59E0B).copy(alpha = 0.28f), Color(0xFFD97706).copy(alpha = 0.08f), Color.Transparent)
+                            EffectiveWeatherCondition.CLEAR_DAY ->
+                                listOf(Color(0xFFFBBF24).copy(alpha = 0.26f), Color(0xFFF59E0B).copy(alpha = 0.08f), Color.Transparent)
+                            else ->
+                                listOf(Color(0xFF93C5FD).copy(alpha = 0.22f), Color(0xFF3B82F6).copy(alpha = 0.08f), Color.Transparent)
+                        }
+                        val cityTextColor = when (effectiveWeather.category) {
+                            EffectiveWeatherCondition.DUST -> Color(0xFFFCD34D)
+                            EffectiveWeatherCondition.CLEAR_DAY -> Color(0xFFFDE68A)
+                            else -> Color(0xFFBAE6FD)
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy((8f * effectiveScale.coerceIn(0.75f, 1.25f)).dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = "${weather.temperatureC}°",
-                                    style = MaterialTheme.typography.titleLarge.copy(
-                                        fontFamily = ChakraPetchFontFamily,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = tempFontSize,
-                                        fontFeatureSettings = "tnum",
-                                        shadow = Shadow(
-                                            color = Color.Black.copy(alpha = 0.90f),
-                                            offset = Offset(0f, 1.5f),
-                                            blurRadius = 4f
-                                        )
-                                    ),
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Text(
-                                    text = weather.cityNameAr,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = (13f * effectiveScale).sp,
-                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
-                                    ),
-                                    color = cityTextColor,
-                                    modifier = Modifier.padding(bottom = 2.dp),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
+                            Box(contentAlignment = Alignment.Center) {
+                                if (weatherIconStyle != WeatherIconStyle.MINIMAL_BORDERLESS) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(iconWidth * 1.12f)
+                                            .background(Brush.radialGradient(colors = glowColors))
+                                    )
+                                }
+                                WeatherStyledGlyph(
+                                    style = weatherIconStyle,
+                                    weatherCode = activeCode,
+                                    isDay = activeIsDay,
+                                    windSpeedKmh = activeWind,
+                                    weatherAccent = weatherAccent,
+                                    iconWidth = iconWidth,
+                                    iconHeight = iconHeight
                                 )
                             }
 
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            Column(
+                                horizontalAlignment = Alignment.Start,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = weather.conditionAr,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = (11f * effectiveScale).sp,
-                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 4f)
-                                    ),
-                                    color = Color.White.copy(alpha = 0.94f),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                                 Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Air,
-                                        contentDescription = "سرعة الرياح",
-                                        tint = Color(0xFF7DD3FC),
-                                        modifier = Modifier.size((12.5f * effectiveScale).dp.coerceIn(10.dp, 22.dp))
-                                    )
                                     Text(
-                                        text = "${weather.windKmh} كم/س",
-                                        style = MaterialTheme.typography.labelSmall.copy(
+                                        text = "${weather.temperatureC}°",
+                                        style = MaterialTheme.typography.titleLarge.copy(
                                             fontFamily = ChakraPetchFontFamily,
-                                            fontSize = (10.5f * effectiveScale).sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = tempFontSize,
                                             fontFeatureSettings = "tnum",
-                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 3f)
+                                            shadow = Shadow(
+                                                color = Color.Black.copy(alpha = 0.90f),
+                                                offset = Offset(0f, 1.5f),
+                                                blurRadius = 4f
+                                            )
                                         ),
-                                        color = Color.White.copy(alpha = 0.88f),
+                                        color = if (weatherIconStyle == WeatherIconStyle.MOTORSPORT_RADAR) weatherAccent else Color.White,
                                         maxLines = 1,
                                         softWrap = false
                                     )
+                                    Text(
+                                        text = weather.cityNameAr,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = (13f * effectiveScale).sp,
+                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
+                                        ),
+                                        color = cityTextColor,
+                                        modifier = Modifier.padding(bottom = 2.dp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = activeCondition,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = (11f * effectiveScale).sp,
+                                            shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 4f)
+                                        ),
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Air,
+                                            contentDescription = "سرعة الرياح",
+                                            tint = if (effectiveWeather.category == EffectiveWeatherCondition.DUST) {
+                                                Color(0xFFFBBF24)
+                                            } else {
+                                                Color(0xFF7DD3FC)
+                                            },
+                                            modifier = Modifier.size((12.5f * effectiveScale).dp.coerceIn(10.dp, 22.dp))
+                                        )
+                                        Text(
+                                            text = "$activeWind كم/س",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = ChakraPetchFontFamily,
+                                                fontSize = (10.5f * effectiveScale).sp,
+                                                fontFeatureSettings = "tnum",
+                                                shadow = Shadow(color = Color.Black.copy(alpha = 0.88f), blurRadius = 3f)
+                                            ),
+                                            color = Color.White.copy(alpha = 0.88f),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                is WeatherUiState.Error -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        LargeDynamicWeatherCanvas(
-                            weatherCode = 2,
-                            isDay = true,
-                            windSpeedKmh = 10,
-                            modifier = Modifier.size(width = iconWidth, height = iconHeight)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = weather.cityNameAr,
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (12.5f * effectiveScale).sp,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
-                                ),
-                                color = Color(0xFFBAE6FD)
+                    is WeatherUiState.Error -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            WeatherStyledGlyph(
+                                style = weatherIconStyle,
+                                weatherCode = if (weatherEffectPreviewMode != WeatherEffectPreviewMode.LIVE_AUTO) {
+                                    effectiveWeather.weatherCode
+                                } else {
+                                    2
+                                },
+                                isDay = effectiveWeather.isDay,
+                                windSpeedKmh = effectiveWeather.windKmh,
+                                weatherAccent = weatherAccent,
+                                iconWidth = iconWidth,
+                                iconHeight = iconHeight
                             )
-                            Text(
-                                text = "اضغط لتحديث الطقس",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = (10.5f * effectiveScale).sp,
-                                    shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 3f)
-                                ),
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = weather.cityNameAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = (12.5f * effectiveScale).sp,
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 4f)
+                                    ),
+                                    color = Color(0xFFBAE6FD)
+                                )
+                                Text(
+                                    text = "اضغط لتحديث الطقس والمؤثرات",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = (10.5f * effectiveScale).sp,
+                                        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 3f)
+                                    ),
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
                         }
                     }
                 }
@@ -1983,6 +2086,12 @@ private fun WeatherMiddleWidget(
         WeatherCityDialog(
             selectedCityId = selectedCityId,
             hasGpsLock = hasGpsLock,
+            selectedIconStyle = weatherIconStyle,
+            selectedEffectStyle = weatherScreenEffectStyle,
+            selectedPreviewMode = weatherEffectPreviewMode,
+            onSelectIconStyle = onSelectWeatherIconStyle,
+            onSelectEffectStyle = onSelectWeatherScreenEffectStyle,
+            onSelectPreviewMode = onSelectWeatherEffectPreviewMode,
             onDismiss = { showWeatherCityDialog = false },
             onSelectCity = { cityId ->
                 onSelectWeatherCity(cityId)
@@ -1997,20 +2106,106 @@ private fun WeatherMiddleWidget(
 }
 
 @Composable
+private fun WeatherStyledGlyph(
+    style: WeatherIconStyle,
+    weatherCode: Int,
+    isDay: Boolean,
+    windSpeedKmh: Int,
+    weatherAccent: Color,
+    iconWidth: Dp,
+    iconHeight: Dp
+) {
+    when (style) {
+        WeatherIconStyle.VOLUMETRIC_3D -> {
+            LargeDynamicWeatherCanvas(
+                weatherCode = weatherCode,
+                isDay = isDay,
+                windSpeedKmh = windSpeedKmh,
+                minimalOutline = false,
+                modifier = Modifier.size(width = iconWidth, height = iconHeight)
+            )
+        }
+
+        WeatherIconStyle.MINIMAL_BORDERLESS -> {
+            LargeDynamicWeatherCanvas(
+                weatherCode = weatherCode,
+                isDay = isDay,
+                windSpeedKmh = windSpeedKmh,
+                minimalOutline = true,
+                modifier = Modifier.size(width = iconWidth, height = iconHeight)
+            )
+        }
+
+        WeatherIconStyle.MOTORSPORT_RADAR -> {
+            val radarTransition = rememberInfiniteTransition(label = "weather_radar_ring")
+            val sweepDeg by radarTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 4800, easing = LinearEasing)
+                ),
+                label = "radar_sweep"
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(width = iconWidth, height = iconHeight)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val rad = minOf(size.width, size.height) * 0.45f
+                    drawCircle(
+                        color = weatherAccent.copy(alpha = 0.25f),
+                        radius = rad,
+                        style = Stroke(width = 1.6.dp.toPx())
+                    )
+                    drawArc(
+                        color = weatherAccent,
+                        startAngle = sweepDeg,
+                        sweepAngle = 72f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - rad, center.y - rad),
+                        size = Size(rad * 2f, rad * 2f),
+                        style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+                LargeDynamicWeatherCanvas(
+                    weatherCode = weatherCode,
+                    isDay = isDay,
+                    windSpeedKmh = windSpeedKmh,
+                    minimalOutline = false,
+                    modifier = Modifier.size(width = iconWidth * 0.72f, height = iconHeight * 0.72f)
+                )
+            }
+        }
+
+        WeatherIconStyle.FROSTED_NEON_CAPSULE -> {
+            LargeDynamicWeatherCanvas(
+                weatherCode = weatherCode,
+                isDay = isDay,
+                windSpeedKmh = windSpeedKmh,
+                minimalOutline = false,
+                modifier = Modifier.size(width = iconWidth * 0.90f, height = iconHeight * 0.90f)
+            )
+        }
+    }
+}
+
+@Composable
 private fun LargeDynamicWeatherCanvas(
     weatherCode: Int,
     isDay: Boolean,
     windSpeedKmh: Int,
+    minimalOutline: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isRain = weatherCode in listOf(51, 53, 55, 61, 63, 65, 80, 81, 82)
     val isStorm = weatherCode in listOf(95, 96, 99)
     val isSnow = weatherCode in listOf(71, 73, 75)
-    val isClear = weatherCode == 0
+    val isDust = weatherCode in listOf(45, 48) || (!isRain && !isStorm && !isSnow && windSpeedKmh >= 28)
+    val isClear = weatherCode == 0 && !isDust
     val needsSunSpin = isClear && isDay
-    val needsCloudDrift = !isClear
-    val needsParticles = isRain || isStorm || isSnow
-    val needsWind = windSpeedKmh >= 14 && !isClear
+    val needsCloudDrift = !isClear && !isDust
+    val needsParticles = isRain || isStorm || isSnow || isDust
+    val needsWind = (windSpeedKmh >= 14 && !isClear) || isDust
 
     val transition = if (needsSunSpin || needsCloudDrift || needsParticles || needsWind) {
         rememberInfiniteTransition(label = "hero_weather_fx")
@@ -2057,13 +2252,7 @@ private fun LargeDynamicWeatherCanvas(
         val cx = w * 0.48f
         val cy = h * 0.44f
 
-        val isRain = weatherCode in listOf(51, 53, 55, 61, 63, 65, 80, 81, 82)
-        val isStorm = weatherCode in listOf(95, 96, 99)
-        val isSnow = weatherCode in listOf(71, 73, 75)
-        val isClear = weatherCode == 0
-
         if (isClear && isDay) {
-            // Fixed natural warm sun colors (independent of app theme)
             rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {
                 for (i in 0 until 10) {
                     val ang = (i * 36.0) * (PI / 180.0)
@@ -2073,38 +2262,98 @@ private fun LargeDynamicWeatherCanvas(
                         color = Color(0xFFF59E0B).copy(alpha = 0.90f),
                         start = Offset(cx + (cos(ang) * rIn).toFloat(), cy + (sin(ang) * rIn).toFloat()),
                         end = Offset(cx + (cos(ang) * rOut).toFloat(), cy + (sin(ang) * rOut).toFloat()),
-                        strokeWidth = 2.6.dp.toPx(),
+                        strokeWidth = (if (minimalOutline) 2.0f else 2.6f).dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
             }
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color(0xFFFFF8DC), Color(0xFFFBBF24), Color(0xFFF59E0B)),
+            if (minimalOutline) {
+                drawCircle(
+                    color = Color(0xFFFBBF24),
+                    radius = h * 0.21f,
                     center = Offset(cx, cy),
-                    radius = h * 0.28f
-                ),
-                radius = h * 0.24f,
-                center = Offset(cx, cy)
-            )
+                    style = Stroke(width = 2.4.dp.toPx())
+                )
+            } else {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFFFFF8DC), Color(0xFFFBBF24), Color(0xFFF59E0B)),
+                        center = Offset(cx, cy),
+                        radius = h * 0.28f
+                    ),
+                    radius = h * 0.24f,
+                    center = Offset(cx, cy)
+                )
+            }
         } else if (isClear && !isDay) {
-            // Fixed natural crescent moon + twinkling stars
-            drawCircle(
-                color = Color(0xFFFEF08A),
-                radius = h * 0.24f,
-                center = Offset(cx - w * 0.04f, cy)
-            )
-            drawCircle(
-                color = Color(0xCC09101D),
-                radius = h * 0.21f,
-                center = Offset(cx + w * 0.08f, cy - h * 0.07f)
-            )
+            if (minimalOutline) {
+                drawArc(
+                    color = Color(0xFFBAE6FD),
+                    startAngle = 35f,
+                    sweepAngle = 250f,
+                    useCenter = false,
+                    topLeft = Offset(cx - h * 0.22f, cy - h * 0.22f),
+                    size = Size(h * 0.44f, h * 0.44f),
+                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            } else {
+                drawCircle(
+                    color = Color(0xFFFEF08A),
+                    radius = h * 0.24f,
+                    center = Offset(cx - w * 0.04f, cy)
+                )
+                drawCircle(
+                    color = Color(0xCC09101D),
+                    radius = h * 0.21f,
+                    center = Offset(cx + w * 0.08f, cy - h * 0.07f)
+                )
+            }
             val starA = 0.40f + abs(cloudDrift) / 4f * 0.60f
             drawCircle(Color(0xFFBAE6FD).copy(alpha = starA), 2.3.dp.toPx(), Offset(w * 0.82f, h * 0.22f))
             drawCircle(Color.White.copy(alpha = 1f - starA * 0.35f), 1.9.dp.toPx(), Offset(w * 0.20f, h * 0.28f))
             drawCircle(Color(0xFFFEF08A).copy(alpha = starA), 1.7.dp.toPx(), Offset(w * 0.74f, h * 0.56f))
+        } else if (isDust) {
+            // Swirling desert dust storm icon: hazy amber sun + horizontal wind/sand streams
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFFDE68A).copy(alpha = 0.75f), Color(0xFFF59E0B).copy(alpha = 0.35f), Color.Transparent),
+                    center = Offset(cx + w * 0.12f, cy - h * 0.14f),
+                    radius = h * 0.26f
+                ),
+                radius = h * 0.22f,
+                center = Offset(cx + w * 0.12f, cy - h * 0.14f)
+            )
+            for (row in 0..2) {
+                val yBase = h * (0.36f + row * 0.17f)
+                val shift = ((windPhase + row * 0.32f) % 1f) * w * 0.22f
+                val sx = w * 0.10f + shift
+                windPath.reset()
+                windPath.moveTo(sx, yBase)
+                windPath.cubicTo(
+                    sx + w * 0.20f,
+                    yBase - 4.dp.toPx(),
+                    sx + w * 0.36f,
+                    yBase + 4.dp.toPx(),
+                    sx + w * 0.55f,
+                    yBase - 1.dp.toPx()
+                )
+                drawPath(
+                    path = windPath,
+                    color = if (row % 2 == 0) Color(0xFFFCD34D) else Color(0xFFF59E0B).copy(alpha = 0.85f),
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+            for (i in 0..5) {
+                val frac = (particlePhase + i * 0.16f) % 1f
+                val px = w * 0.14f + frac * w * 0.72f
+                val py = h * (0.28f + (i % 3) * 0.22f)
+                drawCircle(
+                    color = Color(0xFFFDE68A).copy(alpha = 0.90f - frac * 0.35f),
+                    radius = (1.8f + (i % 2) * 0.8f).dp.toPx(),
+                    center = Offset(px, py)
+                )
+            }
         } else {
-            // Fixed natural sun/moon peeking behind white & slate animated clouds
             if (weatherCode in listOf(1, 2)) {
                 if (isDay) {
                     drawCircle(
@@ -2129,43 +2378,50 @@ private fun LargeDynamicWeatherCanvas(
             }
 
             val driftPx = cloudDrift.dp.toPx() * 0.55f
-            val backCloudColor = if (isStorm) Color(0xFF64748B).copy(alpha = 0.75f) else Color(0xFF94A3B8).copy(alpha = 0.68f)
-            drawCircle(backCloudColor, h * 0.17f, Offset(cx - w * 0.20f - driftPx * 0.6f, cy - h * 0.06f))
-            drawCircle(backCloudColor, h * 0.20f, Offset(cx - driftPx * 0.6f, cy - h * 0.12f))
+            if (minimalOutline) {
+                val strokeColor = if (isStorm || isRain) Color(0xFF7DD3FC) else Color(0xFFE2E8F0)
+                drawCircle(strokeColor, h * 0.16f, Offset(cx - w * 0.12f + driftPx, cy + h * 0.02f), style = Stroke(2.2.dp.toPx()))
+                drawCircle(strokeColor, h * 0.20f, Offset(cx + w * 0.03f + driftPx, cy - h * 0.05f), style = Stroke(2.2.dp.toPx()))
+                drawCircle(strokeColor, h * 0.14f, Offset(cx + w * 0.20f + driftPx, cy + h * 0.03f), style = Stroke(2.2.dp.toPx()))
+            } else {
+                val backCloudColor = if (isStorm) Color(0xFF64748B).copy(alpha = 0.75f) else Color(0xFF94A3B8).copy(alpha = 0.68f)
+                drawCircle(backCloudColor, h * 0.17f, Offset(cx - w * 0.20f - driftPx * 0.6f, cy - h * 0.06f))
+                drawCircle(backCloudColor, h * 0.20f, Offset(cx - driftPx * 0.6f, cy - h * 0.12f))
 
-            val mainCloudTop = if (isStorm) Color(0xFF94A3B8) else Color(0xFFF8FAFC)
-            val mainCloudBase = if (isStorm) Color(0xFF475569) else Color(0xFFCBD5E1)
-            drawCircle(mainCloudBase, h * 0.18f, Offset(cx - w * 0.14f + driftPx, cy + h * 0.03f))
-            drawCircle(mainCloudTop, h * 0.22f, Offset(cx + w * 0.03f + driftPx, cy - h * 0.03f))
-            drawCircle(mainCloudBase, h * 0.16f, Offset(cx + w * 0.21f + driftPx, cy + h * 0.04f))
-        }
-
-        // Dynamic Wind Ribbons in natural sky breeze white/ice blue
-        if (!isClear || windSpeedKmh >= 14) {
-            val streakAlpha = if (windSpeedKmh >= 18) 0.76f else 0.46f
-            for (row in 0..1) {
-                val yBase = h * (0.64f + row * 0.14f)
-                val shift = ((windPhase + row * 0.4f) % 1f) * w * 0.34f
-                val startX = w * 0.08f + shift
-                windPath.reset()
-                windPath.moveTo(startX, yBase)
-                windPath.cubicTo(
-                    startX + w * 0.16f,
-                    yBase - 3.dp.toPx(),
-                    startX + w * 0.26f,
-                    yBase + 3.dp.toPx(),
-                    startX + w * 0.42f,
-                    yBase - 1.dp.toPx()
-                )
-                drawPath(
-                    path = windPath,
-                    color = Color(0xFFE0F2FE).copy(alpha = streakAlpha),
-                    style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                )
+                val mainCloudTop = if (isStorm) Color(0xFF94A3B8) else Color(0xFFF8FAFC)
+                val mainCloudBase = if (isStorm) Color(0xFF475569) else Color(0xFFCBD5E1)
+                drawCircle(mainCloudBase, h * 0.18f, Offset(cx - w * 0.14f + driftPx, cy + h * 0.03f))
+                drawCircle(mainCloudTop, h * 0.22f, Offset(cx + w * 0.03f + driftPx, cy - h * 0.03f))
+                drawCircle(mainCloudBase, h * 0.16f, Offset(cx + w * 0.21f + driftPx, cy + h * 0.04f))
             }
         }
 
-        // Falling diagonal rain streaks in natural sky blue
+        if ((!isClear && !isDust) || windSpeedKmh >= 14) {
+            if (!isDust) {
+                val streakAlpha = if (windSpeedKmh >= 18) 0.76f else 0.46f
+                for (row in 0..1) {
+                    val yBase = h * (0.64f + row * 0.14f)
+                    val shift = ((windPhase + row * 0.4f) % 1f) * w * 0.34f
+                    val startX = w * 0.08f + shift
+                    windPath.reset()
+                    windPath.moveTo(startX, yBase)
+                    windPath.cubicTo(
+                        startX + w * 0.16f,
+                        yBase - 3.dp.toPx(),
+                        startX + w * 0.26f,
+                        yBase + 3.dp.toPx(),
+                        startX + w * 0.42f,
+                        yBase - 1.dp.toPx()
+                    )
+                    drawPath(
+                        path = windPath,
+                        color = Color(0xFFE0F2FE).copy(alpha = streakAlpha),
+                        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+            }
+        }
+
         if (isRain || isStorm) {
             for (i in 0..5) {
                 val frac = (particlePhase + i * 0.18f) % 1f
@@ -2181,7 +2437,6 @@ private fun LargeDynamicWeatherCanvas(
             }
         }
 
-        // Thunder flash bolt
         if (isStorm) {
             val flashAlpha = if (particlePhase > 0.65f || particlePhase in 0.2f..0.28f) 1f else 0.25f
             boltPath.reset()
@@ -2196,7 +2451,6 @@ private fun LargeDynamicWeatherCanvas(
             )
         }
 
-        // Drifting snowflakes
         if (isSnow) {
             for (i in 0..4) {
                 val frac = (particlePhase + i * 0.22f) % 1f

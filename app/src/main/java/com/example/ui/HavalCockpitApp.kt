@@ -71,6 +71,7 @@ import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
 import com.example.ui.components.TopStatusBar
 import com.example.ui.components.VehicleSelectorDialog
+import com.example.ui.components.WeatherAtmosphereOverlay
 import com.example.ui.screens.CustomizationScreen
 import com.example.ui.screens.CustomizationSection
 import com.example.ui.screens.DeviceAppsScreen
@@ -95,13 +96,17 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showObdDeviceDialog by remember { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
     var isPostFirstFrame by remember { mutableStateOf(false) }
+    var isAmbientEffectsReady by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
+        withFrameNanos { }
         withFrameNanos { }
         withContext(Dispatchers.IO) {
             context.imageLoader
         }
         isPostFirstFrame = true
+        kotlinx.coroutines.delay(450L)
+        isAmbientEffectsReady = true
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -172,7 +177,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(650L)
+        kotlinx.coroutines.delay(950L)
         val fineGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -324,6 +329,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                     enableImageLoad = isPostFirstFrame,
                     modifier = Modifier.fillMaxSize()
                 )
+                if (isAmbientEffectsReady) {
+                    WeatherAtmosphereOverlay(
+                        weather = state.weather,
+                        effectStyle = state.settings.weatherScreenEffectStyle,
+                        previewMode = state.settings.weatherEffectPreviewMode,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 val rawWidthDp = maxWidth.value.roundToInt()
                 val rawHeightDp = maxHeight.value.roundToInt()
 
@@ -473,6 +486,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onCompassScaleChange = viewModel::setCompassCustomScale,
                                             onSelectWeatherCity = viewModel::selectWeatherCity,
                                             onRefreshWeather = viewModel::refreshWeather,
+                                            onSelectWeatherIconStyle = viewModel::setWeatherIconStyle,
+                                            onSelectWeatherScreenEffectStyle = viewModel::setWeatherScreenEffectStyle,
+                                            onSelectWeatherEffectPreviewMode = viewModel::setWeatherEffectPreviewMode,
                                             onRequestLocationPermission = requestLocationPermissions,
                                             onUpdateVehicleName = viewModel::setVehicleName,
                                             onSetCarOrientation = viewModel::setCarOrientation,
@@ -632,6 +648,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
                                             onSpeedometerCustomScaleChange = viewModel::setSpeedometerCustomScale,
                                             onSelectSpeedometerBarColor = viewModel::setSpeedometerBarColorPreset,
+                                            onSelectWeatherIconStyle = viewModel::setWeatherIconStyle,
+                                            onSelectWeatherScreenEffectStyle = viewModel::setWeatherScreenEffectStyle,
+                                            onSelectWeatherEffectPreviewMode = viewModel::setWeatherEffectPreviewMode,
                                             onSelectScreenMode = viewModel::setScreenDimensionMode,
                                             onToggleAutoUiScale = viewModel::setAutoUiScale,
                                             onManualUiScaleChange = viewModel::setManualUiScale,

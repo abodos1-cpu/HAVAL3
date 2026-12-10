@@ -26,23 +26,20 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Configure hidden system bars synchronously before setContent/initial ViewRootImpl attach
+        // so WMS does not trigger a delayed inset-resize SurfaceSyncGroup mid-startup.
+        hideSystemBars()
 
         setContent {
             HavalCockpitApp(viewModel = cockpitViewModel)
         }
-
-        window.decorView.postDelayed({
-            if (!isFinishing && !isDestroyed) {
-                hideSystemBars()
-            }
-        }, 300L)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !isFinishing && !isDestroyed) {
             val now = android.os.SystemClock.uptimeMillis()
-            if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 1500L) return
+            if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 2500L) return
             window.decorView.post {
                 if (!isFinishing && !isDestroyed) {
                     val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)

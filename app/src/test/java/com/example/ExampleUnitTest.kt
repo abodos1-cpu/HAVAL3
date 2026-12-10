@@ -21,6 +21,9 @@ import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.VEHICLE_CATALOG_MODELS
 import com.example.data.preferences.VehicleBrand
 import com.example.data.preferences.VehicleColorOption
+import com.example.data.preferences.WeatherEffectPreviewMode
+import com.example.data.preferences.WeatherIconStyle
+import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.bringKeyToEnd
 import com.example.data.preferences.buildVehicleDisplayName
 import com.example.data.preferences.clampBarIconScale
@@ -59,12 +62,15 @@ import com.example.data.update.AppUpdateInstaller
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
 import com.example.ui.components.LiveMapStyleMode
+import com.example.data.weather.WeatherUiState
+import com.example.ui.components.EffectiveWeatherCondition
 import com.example.ui.components.buildLiveGoogleTileMapHtml
 import com.example.ui.components.clampCarPitchDeg
 import com.example.ui.components.formatTripElapsedDuration
 import com.example.ui.components.normalizeCarYawDeg
 import com.example.ui.components.resolveCarDirectionLabelAr
 import com.example.ui.components.resolveCarTurntableFrames
+import com.example.ui.components.resolveEffectiveWeatherVisual
 import com.example.ui.components.resolveNearestCarKeyframe
 import com.example.ui.formatArabicWeekday
 import com.example.ui.formatArabicWeekdayAndDate
@@ -770,5 +776,49 @@ class ExampleUnitTest {
             assertTrue(frontKey.drawableRes != rearKey.drawableRes)
         }
         assertTrue(VEHICLE_CATALOG_MODELS.all { it.variantsAr.size >= 3 })
+    }
+
+    @Test
+    fun weatherStylesEffectsAndPreviewResolutionWork() {
+        assertEquals(4, WeatherIconStyle.entries.size)
+        assertEquals(WeatherIconStyle.VOLUMETRIC_3D, WeatherIconStyle.fromId("volumetric_3d"))
+        assertEquals(WeatherIconStyle.MINIMAL_BORDERLESS, WeatherIconStyle.fromId("minimal_borderless"))
+        assertEquals(WeatherIconStyle.MOTORSPORT_RADAR, WeatherIconStyle.fromId("motorsport_radar"))
+        assertEquals(WeatherIconStyle.FROSTED_NEON_CAPSULE, WeatherIconStyle.fromId("frosted_neon_capsule"))
+        assertEquals(WeatherIconStyle.VOLUMETRIC_3D, WeatherIconStyle.fromId("unknown"))
+
+        assertEquals(6, WeatherScreenEffectStyle.entries.size)
+        assertEquals(WeatherScreenEffectStyle.DYNAMIC_AUTO, WeatherScreenEffectStyle.fromId("dynamic_auto"))
+        assertEquals(WeatherScreenEffectStyle.NEON_RAIN_GLASS, WeatherScreenEffectStyle.fromId("neon_rain_glass"))
+        assertEquals(WeatherScreenEffectStyle.VOLUMETRIC_CLOUDS, WeatherScreenEffectStyle.fromId("volumetric_clouds"))
+        assertEquals(WeatherScreenEffectStyle.DESERT_DUST_STORM, WeatherScreenEffectStyle.fromId("desert_dust_storm"))
+        assertEquals(WeatherScreenEffectStyle.MINIMAL_EDGE_AURA, WeatherScreenEffectStyle.fromId("minimal_edge_aura"))
+        assertEquals(WeatherScreenEffectStyle.OFF, WeatherScreenEffectStyle.fromId("off"))
+
+        val liveRain = WeatherUiState.Ready("الرياض", 18, 22, "أمطار", 61, isDay = true, isFromGps = false)
+        assertEquals(
+            EffectiveWeatherCondition.RAIN,
+            resolveEffectiveWeatherVisual(liveRain, WeatherEffectPreviewMode.LIVE_AUTO).category
+        )
+
+        val liveWindDust = WeatherUiState.Ready("الرياض", 36, 35, "عاصف", 1, isDay = true, isFromGps = false)
+        assertEquals(
+            EffectiveWeatherCondition.DUST,
+            resolveEffectiveWeatherVisual(liveWindDust, WeatherEffectPreviewMode.LIVE_AUTO).category
+        )
+
+        val liveClear = WeatherUiState.Ready("الرياض", 26, 8, "سماء صافية", 0, isDay = true, isFromGps = false)
+        assertEquals(
+            EffectiveWeatherCondition.DUST,
+            resolveEffectiveWeatherVisual(liveClear, WeatherEffectPreviewMode.DUST_SAND).category
+        )
+        assertEquals(
+            EffectiveWeatherCondition.CLOUDY,
+            resolveEffectiveWeatherVisual(liveClear, WeatherEffectPreviewMode.CLOUDY).category
+        )
+        assertEquals(
+            EffectiveWeatherCondition.STORM,
+            resolveEffectiveWeatherVisual(liveClear, WeatherEffectPreviewMode.THUNDERSTORM).category
+        )
     }
 }

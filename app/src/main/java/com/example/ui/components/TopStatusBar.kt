@@ -41,11 +41,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -112,6 +114,9 @@ import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.VehicleBrand
+import com.example.data.preferences.WeatherEffectPreviewMode
+import com.example.data.preferences.WeatherIconStyle
+import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.compassDirectionAr
@@ -1752,19 +1757,143 @@ private fun ScreenDimensionsButton(
 fun WeatherCityDialog(
     selectedCityId: String,
     hasGpsLock: Boolean,
+    selectedIconStyle: WeatherIconStyle = WeatherIconStyle.VOLUMETRIC_3D,
+    selectedEffectStyle: WeatherScreenEffectStyle = WeatherScreenEffectStyle.DYNAMIC_AUTO,
+    selectedPreviewMode: WeatherEffectPreviewMode = WeatherEffectPreviewMode.LIVE_AUTO,
+    onSelectIconStyle: (WeatherIconStyle) -> Unit = {},
+    onSelectEffectStyle: (WeatherScreenEffectStyle) -> Unit = {},
+    onSelectPreviewMode: (WeatherEffectPreviewMode) -> Unit = {},
     onDismiss: () -> Unit,
     onSelectCity: (String) -> Unit,
     onRefresh: () -> Unit
 ) {
+    val accent = LocalCockpitAccent.current
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AlertDialog(
             onDismissRequest = onDismiss,
             containerColor = CockpitCard,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
-            title = { Text("اختر مدينة الطقس", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("الطقس والمؤثرات التفاعلية", style = MaterialTheme.typography.titleLarge) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "شكل أيقونة الطقس والحرارة:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WeatherIconStyle.entries.forEach { style ->
+                            val active = style == selectedIconStyle
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectIconStyle(style) }
+                                    .testTag("dialog_weather_icon_${style.id}"),
+                                color = if (active) accent.primarySoft else CockpitCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (active) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary, modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(style.titleAr, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "مؤثرات الشاشة الكاملة (مطر / غيوم / غبار):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WeatherScreenEffectStyle.entries.forEach { effect ->
+                            val active = effect == selectedEffectStyle
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectEffectStyle(effect) }
+                                    .testTag("dialog_weather_effect_${effect.id}"),
+                                color = if (active) accent.primarySoft else CockpitCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (active) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "مختار", tint = accent.primary, modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(effect.titleAr, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "معاينة وتجربة الجو على الشاشة:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WeatherEffectPreviewMode.entries.forEach { preview ->
+                            val active = preview == selectedPreviewMode
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelectPreviewMode(preview) }
+                                    .testTag("dialog_weather_preview_${preview.id}"),
+                                color = if (active) accent.primarySoft else CockpitCardElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(preview.labelAr, color = if (active) accent.primary else TextPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "مدينة الطقس:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent.primary
+                    )
                     if (hasGpsLock) {
                         Surface(
                             modifier = Modifier
@@ -1772,7 +1901,7 @@ fun WeatherCityDialog(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onSelectCity("gps") },
-                            color = if (selectedCityId == "gps") LocalCockpitAccent.current.primarySoft else CockpitCardElevated,
+                            color = if (selectedCityId == "gps") accent.primarySoft else CockpitCardElevated,
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
@@ -1780,7 +1909,7 @@ fun WeatherCityDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = LocalCockpitAccent.current.primary)
+                                Icon(Icons.Rounded.GpsFixed, contentDescription = null, tint = accent.primary)
                                 Text("الموقع الحالي (GPS)", color = TextPrimary, style = MaterialTheme.typography.titleMedium)
                             }
                         }
@@ -1793,7 +1922,7 @@ fun WeatherCityDialog(
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onSelectCity(city.id) },
-                            color = if (active) LocalCockpitAccent.current.primarySoft else CockpitCardElevated,
+                            color = if (active) accent.primarySoft else CockpitCardElevated,
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Row(
@@ -1803,7 +1932,7 @@ fun WeatherCityDialog(
                             ) {
                                 Text(city.nameAr, color = TextPrimary, style = MaterialTheme.typography.titleMedium)
                                 if (active) {
-                                    Text("مختار", color = LocalCockpitAccent.current.primary, style = MaterialTheme.typography.labelLarge)
+                                    Text("مختار", color = accent.primary, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -1814,13 +1943,13 @@ fun WeatherCityDialog(
                 val cityCtx = LocalContext.current
                 TextButton(
                     onClick = {
-                        Toast.makeText(cityCtx, "تم حفظ المدينة وتحديث الطقس ✓", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(cityCtx, "تم حفظ إعدادات الطقس والمؤثرات ✓", Toast.LENGTH_SHORT).show()
                         onRefresh()
                     }
                 ) {
-                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = LocalCockpitAccent.current.primary, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accent.primary, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("حفظ وتحديث", color = LocalCockpitAccent.current.primary)
+                    Text("حفظ وتحديث", color = accent.primary)
                 }
             },
             dismissButton = {

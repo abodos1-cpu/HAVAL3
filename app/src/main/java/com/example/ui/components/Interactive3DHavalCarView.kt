@@ -220,10 +220,10 @@ private object CarTurntableBitmapCache {
                     readyCount.intValue += 1
                 }
                 if (index == 0) {
-                    // Let Frame-1 SurfaceSyncGroup finish before prewarming remaining angles
-                    delay(450L)
+                    // Let initial SurfaceSyncGroup and first layout settle before prewarming remaining angles
+                    delay(600L)
                 } else {
-                    delay(30L)
+                    delay(60L)
                 }
             }
         }
