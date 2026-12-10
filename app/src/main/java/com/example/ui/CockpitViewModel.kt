@@ -1400,16 +1400,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val cachedReady = when (val cur = apkInstallStateFlow.value) {
             is ApkInstallUiState.NeedsInstallPermission -> cur.readyApk
             is ApkInstallUiState.Installing -> cur.readyApk
-            is ApkInstallUiState.Failed -> cur.readyApk
             else -> null
         }
-        if (cachedReady != null && cachedReady.apkFile.exists() && cachedReady.apkFile.length() > 1_000_000L) {
+        if (!checkFirstIfNeeded &&
+            cachedReady != null &&
+            cachedReady.apkFile.exists() &&
+            cachedReady.apkFile.length() > 1_000_000L
+        ) {
             val latestAvailableCode = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.latestVersionCode
-            if (latestAvailableCode != null && cachedReady.versionCode >= latestAvailableCode) {
-                launchReadyApkInstall(cachedReady)
-                return
-            }
-            if (preferredUrl == null && latestAvailableCode == null) {
+            if (latestAvailableCode == null || cachedReady.versionCode >= latestAvailableCode) {
                 launchReadyApkInstall(cachedReady)
                 return
             }
@@ -1418,21 +1417,30 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             var targetUrl = preferredUrl
             if (checkFirstIfNeeded && targetUrl == null) {
-                val existing = appUpdateCheckStateFlow.value
-                if (existing is UpdateCheckState.UpdateAvailable) {
-                    targetUrl = existing.apkDownloadUrl
-                } else {
-                    appUpdateCheckStateFlow.value = UpdateCheckState.Checking
-                    val checked = AppUpdateChecker.checkLatestRelease(
-                        currentVersionName = BuildConfig.VERSION_NAME,
-                        currentVersionCode = BuildConfig.VERSION_CODE
-                    )
-                    appUpdateCheckStateFlow.value = checked
-                    when (checked) {
-                        is UpdateCheckState.UpdateAvailable -> {
-                            targetUrl = checked.apkDownloadUrl
+                appUpdateCheckStateFlow.value = UpdateCheckState.Checking
+                val checked = AppUpdateChecker.checkLatestRelease(
+                    currentVersionName = BuildConfig.VERSION_NAME,
+                    currentVersionCode = BuildConfig.VERSION_CODE
+                )
+                appUpdateCheckStateFlow.value = checked
+                when (checked) {
+                    is UpdateCheckState.UpdateAvailable -> {
+                        if (cachedReady != null &&
+                            cachedReady.apkFile.exists() &&
+                            cachedReady.apkFile.length() > 1_000_000L &&
+                            checked.latestVersionCode != null &&
+                            cachedReady.versionCode >= checked.latestVersionCode
+                        ) {
+                            launchReadyApkInstall(cachedReady)
+                            return@launch
                         }
-                        else -> return@launch
+                        targetUrl = checked.apkDownloadUrl
+                    }
+                    else -> {
+                        if (apkInstallStateFlow.value is ApkInstallUiState.Failed) {
+                            apkInstallStateFlow.value = ApkInstallUiState.Idle
+                        }
+                        return@launch
                     }
                 }
             } else if (targetUrl == null) {

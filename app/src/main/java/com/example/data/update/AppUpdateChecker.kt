@@ -347,8 +347,14 @@ object AppUpdateChecker {
         val pm = context.packageManager
         val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
-                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                pm.getPackageArchiveInfo(
+                    apkFile.absolutePath,
+                    PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+                )
             }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+                }.getOrNull()
                 ?: runCatching {
                     pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.GET_SIGNATURES)
                 }.getOrNull()
@@ -497,12 +503,12 @@ object AppUpdateChecker {
     private fun extractSigningPrefixFromPackageInfo(info: android.content.pm.PackageInfo): String? {
         val rawBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo
-            val sigs = signingInfo?.apkContentsSigners
-                ?: signingInfo?.signingCertificateHistory
-                ?: info.signatures
+            val sigs = signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+                ?: signingInfo?.signingCertificateHistory?.takeIf { it.isNotEmpty() }
+                ?: info.signatures?.takeIf { it.isNotEmpty() }
             sigs?.firstOrNull()?.toByteArray()
         } else {
-            info.signatures?.firstOrNull()?.toByteArray()
+            info.signatures?.takeIf { it.isNotEmpty() }?.firstOrNull()?.toByteArray()
         }
         val bytes = rawBytes ?: return null
         return computeSha256Prefix(bytes)

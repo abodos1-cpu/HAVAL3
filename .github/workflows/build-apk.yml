@@ -84,25 +84,22 @@ jobs:
               && keytool -list -keystore debug.keystore -storepass android >/dev/null 2>&1; then
               KEYSTORE_READY=1
             else
-              echo "::warning::DEBUG_KEYSTORE_BASE64 secret is invalid or incomplete — generating fallback debug.keystore so the APK still builds."
+              echo "::warning::DEBUG_KEYSTORE_BASE64 secret is invalid or incomplete."
               rm -f debug.keystore
             fi
           fi
 
           if [ "$KEYSTORE_READY" -eq 0 ]; then
-            echo "::notice::Generating CI debug.keystore via keytool."
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >"$LOG" 2>&1
+            echo "::error::Missing persistent debug.keystore.base64 (and DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random key because changing signing keys forces uninstalling the app before updating."
+            exit 1
           fi
           keytool -list -v -keystore debug.keystore -storepass android >"$LOG" 2>&1
           grep -E "Alias|SHA256" "$LOG" || true
+          SHA_PREFIX=$(grep -m1 "SHA256:" "$LOG" | sed -E 's/.*SHA256:[[:space:]]*//' | cut -c1-11 || true)
+          if [ "$SHA_PREFIX" != "F0:75:A6:B4" ]; then
+            echo "::error::Keystore SHA256 prefix ($SHA_PREFIX) does not match expected F0:75:A6:B4 — aborting to protect in-place updates."
+            exit 1
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4

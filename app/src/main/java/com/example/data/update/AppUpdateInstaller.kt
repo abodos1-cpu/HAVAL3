@@ -63,12 +63,10 @@ object AppUpdateInstaller {
             val appContext = context.applicationContext
             val packageInstaller = appContext.packageManager.packageInstaller
 
-            // Clean up any stale abandoned sessions owned by this app
+            // Clean up any prior sessions owned by this app to prevent stale session conflicts
             runCatching {
                 packageInstaller.mySessions.forEach { sessionInfo ->
-                    if (!sessionInfo.isActive) {
-                        packageInstaller.abandonSession(sessionInfo.sessionId)
-                    }
+                    runCatching { packageInstaller.abandonSession(sessionInfo.sessionId) }
                 }
             }
 
@@ -77,6 +75,9 @@ object AppUpdateInstaller {
             ).apply {
                 setAppPackageName(appContext.packageName)
                 setSize(apkFile.length())
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+                }
             }
 
             val sessionId = packageInstaller.createSession(params)
