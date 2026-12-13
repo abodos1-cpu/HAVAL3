@@ -219,7 +219,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    fun openPreferredNavigationApp(queryOverride: String? = null, adjacentSplit: Boolean = true) {
+    fun openPreferredNavigationApp(queryOverride: String? = null, adjacentSplit: Boolean = false) {
         val currentState = viewModel.uiState.value
         val telemetryNow = currentState.telemetry
         com.example.data.apps.DeviceAppsLoader.launchPreferredNavigationApp(
@@ -255,7 +255,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
     val onOpenScreenDimensionsAction = remember { { showScreenDimensionsDialog = true } }
     val onLaunchExternalNavigationAction = remember(context, viewModel) {
-        { openPreferredNavigationApp(queryOverride = null, adjacentSplit = true) }
+        { openPreferredNavigationApp(queryOverride = null, adjacentSplit = false) }
     }
     val onDockSelectAction: (CockpitDestination) -> Unit = remember {
         { dest ->
@@ -413,7 +413,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     val opening = !showMiniMapOverlay
                                     showMiniMapOverlay = opening
                                     if (opening && state.settings.miniMapAutoLaunchGoogleMaps) {
-                                        openPreferredNavigationApp(queryOverride = null, adjacentSplit = true)
+                                        openPreferredNavigationApp(queryOverride = null, adjacentSplit = false)
                                     }
                                 },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
@@ -892,7 +892,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 deviceApps = state.deviceApps,
                                 onSelectNavigationApp = viewModel::setPreferredNavigationAppPackage,
                                 onLaunchNow = {
-                                    openPreferredNavigationApp(queryOverride = null, adjacentSplit = true)
+                                    openPreferredNavigationApp(queryOverride = null, adjacentSplit = false)
                                 },
                                 onDismiss = { showNavAppPickerDialog = false }
                             )

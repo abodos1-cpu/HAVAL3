@@ -290,7 +290,7 @@ fun BottomCarbonDock(
             DeviceAppsLoader.launchPreferredNavigationApp(
                 context = context,
                 preferredPackage = dockState.preferredNavigationAppPackage,
-                adjacentSplit = true,
+                adjacentSplit = false,
                 onOpenBuiltinMap = { onSelect(CockpitDestination.NAVIGATION) }
             )
         }

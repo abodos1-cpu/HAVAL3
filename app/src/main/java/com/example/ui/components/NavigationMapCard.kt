@@ -411,7 +411,7 @@ fun NavigationScreen(
                                     if (preferredNavAppPackage == NAV_APP_BUILTIN_MAP) {
                                         showNavAppPicker = true
                                     } else if (onOpenPreferredNavApp != null) {
-                                        onOpenPreferredNavApp(selectedPreset.titleAr, true)
+                                        onOpenPreferredNavApp(selectedPreset.titleAr, false)
                                     } else {
                                         DeviceAppsLoader.launchPreferredNavigationApp(
                                             context = context,
@@ -419,7 +419,7 @@ fun NavigationScreen(
                                             latitude = activeLat,
                                             longitude = activeLon,
                                             queryOverride = selectedPreset.titleAr,
-                                            adjacentSplit = true
+                                            adjacentSplit = false
                                         )
                                     }
                                 }
@@ -714,7 +714,7 @@ fun NavigationScreen(
             onSelectNavigationApp = onSelectPreferredNavApp,
             onLaunchNow = {
                 if (onOpenPreferredNavApp != null) {
-                    onOpenPreferredNavApp(selectedPreset.titleAr, true)
+                    onOpenPreferredNavApp(selectedPreset.titleAr, false)
                 } else {
                     DeviceAppsLoader.launchPreferredNavigationApp(
                         context = context,
@@ -722,7 +722,7 @@ fun NavigationScreen(
                         latitude = activeLat,
                         longitude = activeLon,
                         queryOverride = selectedPreset.titleAr,
-                        adjacentSplit = true
+                        adjacentSplit = false
                     )
                 }
             },
@@ -1240,7 +1240,7 @@ fun FloatingMiniMapOverlay(
                                 modifier = Modifier
                                     .heightIn(min = 42.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onOpenGoogleMaps(null, true) }
+                                    .clickable { onOpenGoogleMaps(null, false) }
                                     .testTag("mini_map_open_google_maps"),
                                 color = accent.primary,
                                 shape = RoundedCornerShape(12.dp)
@@ -1296,7 +1296,7 @@ fun FloatingMiniMapOverlay(
                                     modifier = Modifier
                                         .heightIn(min = 42.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenGoogleMaps(query, true) },
+                                        .clickable { onOpenGoogleMaps(query, false) },
                                     color = CockpitCardElevated.copy(alpha = 0.85f),
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, CockpitOutline)

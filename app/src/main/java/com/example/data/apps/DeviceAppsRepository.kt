@@ -221,7 +221,9 @@ object DeviceAppsLoader {
         return try {
             val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
                 ?: return false
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launchIntent.addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+            )
             if (adjacentSplit) {
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
             }
@@ -238,7 +240,7 @@ object DeviceAppsLoader {
         latitude: Double? = null,
         longitude: Double? = null,
         queryOverride: String? = null,
-        adjacentSplit: Boolean = true,
+        adjacentSplit: Boolean = false,
         onOpenBuiltinMap: () -> Unit = {}
     ) {
         val cleanPref = preferredPackage.trim()
@@ -260,12 +262,9 @@ object DeviceAppsLoader {
                 Uri.parse("geo:0,0?q=")
         }
 
-        val hasSpecificTarget = cleanPref.isNotBlank()
-        // If no query override and user selected a dedicated external map app like OsmAnd,
-        // launching geo:0,0?q= may open a search prompt instead of the map directly; try geo when coords/query exist or launch intent cleanly.
-        val preferDirectLaunch = hasSpecificTarget && encodedQuery == null && (latitude == null || longitude == null)
-
-        if (preferDirectLaunch && launchApp(context, targetPackage, adjacentSplit = adjacentSplit)) {
+        // When no specific destination query is requested, open the chosen navigation app directly in full screen
+        // instead of forcing split-screen or dropping a redundant search pin on the car's current coordinates.
+        if (encodedQuery == null && launchApp(context, targetPackage, adjacentSplit = adjacentSplit)) {
             return
         }
 
