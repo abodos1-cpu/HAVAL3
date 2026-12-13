@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 
 class AppDatabase private constructor(
@@ -127,9 +128,11 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
         notes: String = "تمت الصيانة وإعادة التعيين"
     ) {
         val now = System.currentTimeMillis()
+        val safeOdo = if (currentOdometerKm.isFinite() && currentOdometerKm >= 0.0) currentOdometerKm else 0.0
+        val safeNotes = notes.trim().take(240).ifEmpty { "تمت الصيانة وإعادة التعيين" }
         dao.upsertItem(
             item.copy(
-                lastServiceKm = currentOdometerKm,
+                lastServiceKm = safeOdo,
                 lastServiceDateMillis = now
             )
         )
@@ -137,9 +140,9 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
             ServiceHistoryEntity(
                 itemId = item.id,
                 itemTitleAr = item.titleAr,
-                odometerKm = currentOdometerKm,
+                odometerKm = safeOdo,
                 serviceDateMillis = now,
-                notes = notes
+                notes = safeNotes
             )
         )
     }
@@ -154,14 +157,18 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
         intervalKm: Int,
         currentOdometerKm: Double
     ) {
+        val safeTitle = titleAr.trim().take(80)
+        if (safeTitle.isEmpty()) return
+        val safeOdo = if (currentOdometerKm.isFinite() && currentOdometerKm >= 0.0) currentOdometerKm else 0.0
         val existingCount = dao.getAllItemsOnce().size
         val now = System.currentTimeMillis()
+        val uniqueSuffix = UUID.randomUUID().toString().take(8)
         val entity = MaintenanceItemEntity(
-            id = "custom_$now",
-            titleAr = titleAr.trim(),
-            subtitleAr = subtitleAr.trim().ifEmpty { "تذكير صيانة مخصص" },
+            id = "custom_${now}_$uniqueSuffix",
+            titleAr = safeTitle,
+            subtitleAr = subtitleAr.trim().take(120).ifEmpty { "تذكير صيانة مخصص" },
             intervalKm = intervalKm.coerceIn(500, 200_000),
-            lastServiceKm = currentOdometerKm,
+            lastServiceKm = safeOdo,
             lastServiceDateMillis = now,
             sortOrder = 10 + existingCount,
             isCustom = true
@@ -177,8 +184,8 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
     ) {
         dao.upsertItem(
             item.copy(
-                titleAr = newTitleAr.trim().ifEmpty { item.titleAr },
-                subtitleAr = newSubtitleAr.trim().ifEmpty { "تذكير صيانة مخصص" },
+                titleAr = newTitleAr.trim().take(80).ifEmpty { item.titleAr },
+                subtitleAr = newSubtitleAr.trim().take(120).ifEmpty { "تذكير صيانة مخصص" },
                 intervalKm = newIntervalKm.coerceIn(500, 200_000)
             )
         )

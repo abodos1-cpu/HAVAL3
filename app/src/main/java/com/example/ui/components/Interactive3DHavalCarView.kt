@@ -152,10 +152,11 @@ private object CarTurntableBitmapCache {
                 inJustDecodeBounds = true
             }
             BitmapFactory.decodeResource(appCtx.resources, resId, boundsOpts)
+            val targetW = 640
             var sampleSize = 1
             val rawWidth = boundsOpts.outWidth
             if (rawWidth > 0) {
-                while ((rawWidth / (sampleSize * 2)) >= 820) {
+                while ((rawWidth / (sampleSize * 2)) >= targetW) {
                     sampleSize *= 2
                 }
             }
@@ -165,7 +166,6 @@ private object CarTurntableBitmapCache {
                 inSampleSize = sampleSize
             }
             BitmapFactory.decodeResource(appCtx.resources, resId, decodeOpts)?.let { bmp ->
-                val targetW = 820
                 val scaled = if (bmp.width > targetW) {
                     val targetH = ((bmp.height.toFloat() / bmp.width.toFloat()) * targetW)
                         .roundToInt()
@@ -198,6 +198,7 @@ private object CarTurntableBitmapCache {
         val appCtx = context.applicationContext
         mutex.withLock {
             if (orderedIds.all { painters.containsKey(it) }) return
+            var decodedSecondary = false
             for ((index, resId) in orderedIds.withIndex()) {
                 val existing = synchronized(lruMap) { lruMap[resId] }
                 if (existing != null) {
@@ -217,14 +218,21 @@ private object CarTurntableBitmapCache {
                             painters.remove(evictKey)
                         }
                     }
-                    readyCount.intValue += 1
+                    if (index == 0) {
+                        readyCount.intValue += 1
+                    } else {
+                        decodedSecondary = true
+                    }
                 }
                 if (index == 0) {
                     // Let initial SurfaceSyncGroup and first layout settle before prewarming remaining angles
-                    delay(600L)
+                    delay(1400L)
                 } else {
-                    delay(60L)
+                    delay(140L)
                 }
+            }
+            if (decodedSecondary) {
+                readyCount.intValue += 1
             }
         }
     }

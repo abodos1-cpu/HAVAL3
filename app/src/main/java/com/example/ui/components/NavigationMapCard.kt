@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TurnRight
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Icon
@@ -77,6 +78,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.apps.DeviceAppsLoader
+import com.example.data.apps.InstalledAppInfo
+import com.example.data.apps.resolvePreferredNavigationDisplayName
+import com.example.data.preferences.NAV_APP_BUILTIN_MAP
 import com.example.data.preferences.clampMiniMapHeightFraction
 import com.example.data.preferences.clampMiniMapWidthFraction
 import com.example.data.telemetry.VehicleTelemetryState
@@ -292,6 +297,10 @@ fun NavigationScreen(
     telemetry: VehicleTelemetryState,
     hasLocationPermission: Boolean,
     isInternetConnected: Boolean = true,
+    preferredNavAppPackage: String = "",
+    deviceApps: List<InstalledAppInfo> = emptyList(),
+    onSelectPreferredNavApp: (String) -> Unit = {},
+    onOpenPreferredNavApp: ((queryOverride: String?, adjacentSplit: Boolean) -> Unit)? = null,
     onRequestLocationPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -304,9 +313,13 @@ fun NavigationScreen(
     var recenterToken by remember { mutableIntStateOf(0) }
     var webMapFailed by remember { mutableStateOf(false) }
     var selectedPreset by remember { mutableStateOf(navPresets.first()) }
+    var showNavAppPicker by remember { mutableStateOf(false) }
 
     val activeLat = telemetry.latitude ?: 24.7136
     val activeLon = telemetry.longitude ?: 46.6753
+    val preferredNavName = remember(preferredNavAppPackage, deviceApps) {
+        resolvePreferredNavigationDisplayName(preferredNavAppPackage, deviceApps)
+    }
 
     LaunchedEffect(isInternetConnected) {
         if (isInternetConnected) {
@@ -374,37 +387,116 @@ fun NavigationScreen(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    val query = Uri.encode(selectedPreset.titleAr)
-                                    val intent = Intent(
-                                        Intent.ACTION_VIEW,
-                                        Uri.parse("geo:$activeLat,$activeLon?q=$query")
-                                    ).apply {
-                                        setPackage("com.google.android.apps.maps")
-                                    }
-                                    try {
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        try {
-                                            context.startActivity(
-                                                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$query"))
-                                            )
-                                        } catch (_: Exception) {
-                                        }
-                                    }
-                                },
+                                .clickable { showNavAppPicker = true }
+                                .testTag("nav_screen_pick_app_button"),
                             color = CockpitCardElevated,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, CockpitOutline)
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.6f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.Map, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                                Text("فتح في خرائط جوجل", color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                                Icon(Icons.Rounded.SwapHoriz, contentDescription = "اختيار برنامج الخرائط", tint = accent.primary, modifier = Modifier.size(18.dp))
+                                Text("برنامج الخرائط: $preferredNavName", color = TextPrimary, style = MaterialTheme.typography.labelLarge)
                             }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    if (preferredNavAppPackage == NAV_APP_BUILTIN_MAP) {
+                                        showNavAppPicker = true
+                                    } else if (onOpenPreferredNavApp != null) {
+                                        onOpenPreferredNavApp(selectedPreset.titleAr, true)
+                                    } else {
+                                        DeviceAppsLoader.launchPreferredNavigationApp(
+                                            context = context,
+                                            preferredPackage = preferredNavAppPackage,
+                                            latitude = activeLat,
+                                            longitude = activeLon,
+                                            queryOverride = selectedPreset.titleAr,
+                                            adjacentSplit = true
+                                        )
+                                    }
+                                }
+                                .testTag("nav_screen_open_preferred_button"),
+                            color = accent.primary,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.Rounded.Map, contentDescription = null, tint = ObsidianBlack, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = if (preferredNavAppPackage == NAV_APP_BUILTIN_MAP) {
+                                        "تعيين تطبيق ملاحة"
+                                    } else {
+                                        "فتح في $preferredNavName"
+                                    },
+                                    color = ObsidianBlack,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Permanent Default Map App Banner
+                Surface(
+                    color = CockpitCardElevated.copy(alpha = 0.86f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showNavAppPicker = true }
+                        .testTag("nav_screen_permanent_app_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Rounded.Navigation, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                            Column {
+                                Text(
+                                    text = "البرنامج الدائم لفتح الخرائط: $preferredNavName",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "اضغط هنا (أو اضغط مطولاً على تبويبة الخرائط بالأسفل) للتبديل بين Google Maps و OsmAnd وأي خرائط في الشاشة",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            color = accent.primarySoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = "تغيير الدائم",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
@@ -614,6 +706,29 @@ fun NavigationScreen(
             }
         }
     }
+
+    if (showNavAppPicker) {
+        NavigationAppPickerDialog(
+            currentPreferredPackage = preferredNavAppPackage,
+            deviceApps = deviceApps,
+            onSelectNavigationApp = onSelectPreferredNavApp,
+            onLaunchNow = {
+                if (onOpenPreferredNavApp != null) {
+                    onOpenPreferredNavApp(selectedPreset.titleAr, true)
+                } else {
+                    DeviceAppsLoader.launchPreferredNavigationApp(
+                        context = context,
+                        preferredPackage = preferredNavAppPackage,
+                        latitude = activeLat,
+                        longitude = activeLon,
+                        queryOverride = selectedPreset.titleAr,
+                        adjacentSplit = true
+                    )
+                }
+            },
+            onDismiss = { showNavAppPicker = false }
+        )
+    }
 }
 
 @Composable
@@ -723,6 +838,8 @@ fun FloatingMiniMapOverlay(
     onRequestLocationPermission: () -> Unit,
     onExpandFullMap: () -> Unit,
     onOpenGoogleMaps: (queryOverride: String?, adjacentSplit: Boolean) -> Unit,
+    preferredNavAppLabel: String = "قوقل ماب",
+    onOpenNavAppPicker: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1135,16 +1252,38 @@ fun FloatingMiniMapOverlay(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.OpenInNew,
-                                        contentDescription = "فتح في قوقل ماب",
+                                        contentDescription = "فتح $preferredNavAppLabel",
                                         tint = ObsidianBlack,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "فتح قوقل ماب",
+                                        text = "فتح $preferredNavAppLabel",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = ObsidianBlack,
                                         maxLines = 1
                                     )
+                                }
+                            }
+
+                            if (onOpenNavAppPicker != null) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(onClick = onOpenNavAppPicker)
+                                        .testTag("mini_map_switch_nav_app"),
+                                    color = CockpitCardElevated.copy(alpha = 0.85f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SwapHoriz,
+                                            contentDescription = "تغيير برنامج الخرائط",
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
 

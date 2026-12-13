@@ -8,6 +8,7 @@ import android.content.pm.PackageInstaller
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
@@ -62,6 +63,7 @@ import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePreset
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -72,6 +74,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -114,6 +117,7 @@ enum class CockpitDestination(val route: String, val labelAr: String) {
     PHONE("phone", "الاتصال")
 }
 
+@Immutable
 data class MaintenanceCardModel(
     val entity: MaintenanceItemEntity,
     val distanceDrivenKm: Double,
@@ -131,6 +135,7 @@ data class MaintenanceCardModel(
 
 enum class MaintenanceStatusLevel { OPTIMAL, WARNING, CRITICAL }
 
+@Immutable
 data class ClockDateState(
     val timeText: String = "00:00",
     val periodAr: String = "ص",
@@ -140,6 +145,7 @@ data class ClockDateState(
     val minuteBucket: Long = 0L
 )
 
+@Immutable
 data class MaintenanceReminderBanner(
     val id: String,
     val titleAr: String,
@@ -147,12 +153,14 @@ data class MaintenanceReminderBanner(
     val isCritical: Boolean
 )
 
+@Immutable
 data class AppUpdateUiBundle(
     val checkState: UpdateCheckState = UpdateCheckState.Idle,
     val installState: ApkInstallUiState = ApkInstallUiState.Idle,
     val isBannerDismissed: Boolean = false
 )
 
+@Immutable
 data class CockpitUiState(
     val settings: CockpitSettings = CockpitSettings(),
     val telemetry: VehicleTelemetryState = VehicleTelemetryState(),
@@ -223,6 +231,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
+    private val toneLock = Any()
     private var toneGenerator: ToneGenerator? = null
     private var alertToneJob: Job? = null
     private var continuousTireAlarmJob: Job? = null
@@ -385,10 +394,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val alertBundle = values[11] as AlertUiBundle
         val appUpdateBundle = values[12] as AppUpdateUiBundle
 
+        val safeOdometerKm = if (settings.odometerKm.isFinite()) settings.odometerKm else 0.0
         val cards = items.map { item ->
-            val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
-            val remaining = (item.intervalKm - driven).coerceAtLeast(0.0)
-            val consumed = ((driven / item.intervalKm.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+            val safeInterval = item.intervalKm.coerceAtLeast(1)
+            val driven = (safeOdometerKm - item.lastServiceKm).coerceAtLeast(0.0)
+            val remaining = (safeInterval - driven).coerceAtLeast(0.0)
+            val consumed = ((driven / safeInterval.toDouble()) * 100.0).toInt().coerceIn(0, 100)
             val remainPct = (100 - consumed).coerceIn(0, 100)
             MaintenanceCardModel(
                 entity = item,
@@ -458,7 +469,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
-            delay(650L)
+            delay(750L)
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
             delay(750L)
@@ -470,12 +481,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 port = initialSettings.obdWifiPort
             )
             refreshWeather()
-            delay(400L)
+            delay(1_100L)
             refreshDeviceApps()
-            delay(3_200L)
+            delay(2_800L)
             checkForAppUpdates(silentIfError = true)
         }
     }
+
+    private data class ObdConfigKey(
+        val autoConnect: Boolean,
+        val adapterType: ObdAdapterType,
+        val savedAddress: String,
+        val host: String,
+        val port: Int
+    )
 
     private fun observeObd2Connection() {
         viewModelScope.launch(Dispatchers.Default) {
@@ -484,25 +503,39 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.settingsFlow.collect { s ->
-                obd2Manager.updateConfig(
-                    autoConnect = s.obdAutoConnect,
-                    adapterType = s.obdAdapterType,
-                    savedAddress = s.obdPreferredDeviceAddress,
-                    host = s.obdWifiHost,
-                    port = s.obdWifiPort
-                )
-            }
+            prefsRepo.settingsFlow
+                .map { s ->
+                    ObdConfigKey(
+                        autoConnect = s.obdAutoConnect,
+                        adapterType = s.obdAdapterType,
+                        savedAddress = s.obdPreferredDeviceAddress,
+                        host = s.obdWifiHost,
+                        port = s.obdWifiPort
+                    )
+                }
+                .distinctUntilChanged()
+                .collect { cfg ->
+                    obd2Manager.updateConfig(
+                        autoConnect = cfg.autoConnect,
+                        adapterType = cfg.adapterType,
+                        savedAddress = cfg.savedAddress,
+                        host = cfg.host,
+                        port = cfg.port
+                    )
+                }
         }
     }
 
     private fun observeBackgroundTripTracker() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(locationPermissionFlow, prefsRepo.settingsFlow) { perm, settings ->
-                perm to settings.tripBackgroundTrackingEnabled
-            }.distinctUntilChanged().collect { (hasPerm, enabled) ->
-                syncBackgroundTripService(hasPerm, enabled)
-            }
+            combine(
+                locationPermissionFlow,
+                prefsRepo.settingsFlow.map { it.tripBackgroundTrackingEnabled }.distinctUntilChanged()
+            ) { perm, enabled -> perm to enabled }
+                .distinctUntilChanged()
+                .collect { (hasPerm, enabled) ->
+                    syncBackgroundTripService(hasPerm, enabled)
+                }
         }
     }
 
@@ -519,14 +552,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observeSpeedAndStreetAlerts() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(prefsRepo.settingsFlow, telemetryManager.state) { settings, telemetry ->
-                settings to telemetry
-            }.collect { (settings, telemetry) ->
-                val soundEnabled = settings.speedAlertSoundEnabled
-                val effectiveLimit = if (settings.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null) {
+            val speedConfigFlow = prefsRepo.settingsFlow
+                .map { s -> Triple(s.speedAlertSoundEnabled, s.gpsAutoSpeedLimit, s.speedLimitKmh) }
+                .distinctUntilChanged()
+            combine(speedConfigFlow, telemetryManager.state) { cfg, telemetry ->
+                cfg to telemetry
+            }.collect { (cfg, telemetry) ->
+                val (soundEnabled, gpsAutoSpeedLimit, manualSpeedLimit) = cfg
+                val effectiveLimit = if (gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null) {
                     telemetry.gpsRoadSpeedLimitKmh
                 } else {
-                    settings.speedLimitKmh
+                    manualSpeedLimit
                 }
 
                 // Street entry is now a silent visual notification ONLY (no audio tone on street entry)
@@ -559,13 +595,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observeVehicleSafetyAlerts() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(prefsRepo.settingsFlow, telemetryManager.state) { settings, telemetry ->
-                settings to telemetry
-            }.collect { (settings, telemetry) ->
+            val safetyThresholdsFlow = prefsRepo.settingsFlow
+                .map { s -> Triple(s.engineTempWarningC, s.gearboxTempWarningC, s.tirePressureAlertPsi) }
+                .distinctUntilChanged()
+            combine(safetyThresholdsFlow, telemetryManager.state) { thresholds, telemetry ->
+                thresholds to telemetry
+            }.collect { (thresholds, telemetry) ->
+                val (engineTempWarningC, gearboxTempWarningC, tirePressureAlertPsi) = thresholds
                 val now = System.currentTimeMillis()
 
                 // 1. Engine Coolant Temperature Warning (default >= 105°C, 5-second visual + audio alert)
-                val isEngineHot = telemetry.engineTempC >= settings.engineTempWarningC
+                val isEngineHot = telemetry.engineTempC >= engineTempWarningC
                 if (isEngineHot) {
                     if (!wasEngineOverheated || now - lastEngineAlarmMillis >= 25_000L) {
                         lastEngineAlarmMillis = now
@@ -584,7 +624,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 wasEngineOverheated = isEngineHot
 
                 // 2. Gearbox Fluid Temperature Warning (default >= 105°C, 5-second visual + audio alert)
-                val isGearboxHot = telemetry.gearboxTempC >= settings.gearboxTempWarningC
+                val isGearboxHot = telemetry.gearboxTempC >= gearboxTempWarningC
                 if (isGearboxHot) {
                     if (!wasGearboxOverheated || now - lastGearboxAlarmMillis >= 25_000L) {
                         lastGearboxAlarmMillis = now
@@ -609,7 +649,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     telemetry.rearLeftTire,
                     telemetry.rearRightTire
                 )
-                val lowTires = tires.filter { it.pressurePsi <= settings.tirePressureAlertPsi }
+                val lowTires = tires.filter { it.pressurePsi <= tirePressureAlertPsi }
                 if (lowTires.isNotEmpty()) {
                     val key = lowTires.map { it.id }.sorted().joinToString(",")
                     lowTireAlertSummaryFlow.value = lowTires.joinToString(" • ") {
@@ -633,14 +673,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun observeMaintenanceReminders() {
         viewModelScope.launch(Dispatchers.Default) {
-            combine(prefsRepo.settingsFlow, maintenanceRepo.maintenanceItems) { settings, items ->
-                settings to items
-            }.collect { (settings, items) ->
+            combine(
+                prefsRepo.settingsFlow.map { it.odometerKm }.distinctUntilChanged(),
+                maintenanceRepo.maintenanceItems
+            ) { odometerKm, items ->
+                odometerKm to items
+            }.collect { (odometerKm, items) ->
                 if (items.isEmpty()) return@collect
+                val safeOdometerKm = if (odometerKm.isFinite()) odometerKm else 0.0
                 val alertCards = items.map { item ->
-                    val driven = (settings.odometerKm - item.lastServiceKm).coerceAtLeast(0.0)
-                    val remaining = (item.intervalKm - driven).coerceAtLeast(0.0)
-                    val consumed = ((driven / item.intervalKm.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+                    val safeInterval = item.intervalKm.coerceAtLeast(1)
+                    val driven = (safeOdometerKm - item.lastServiceKm).coerceAtLeast(0.0)
+                    val remaining = (safeInterval - driven).coerceAtLeast(0.0)
+                    val consumed = ((driven / safeInterval.toDouble()) * 100.0).toInt().coerceIn(0, 100)
                     val remainPct = (100 - consumed).coerceIn(0, 100)
                     MaintenanceCardModel(item, driven, remaining, consumed, remainPct)
                 }.filter { it.statusLevel != MaintenanceStatusLevel.OPTIMAL }
@@ -657,9 +702,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     notifiedMaintenanceKeys.add("${newlyDue.entity.id}_${newlyDue.statusLevel.name}")
                     val isCrit = newlyDue.statusLevel == MaintenanceStatusLevel.CRITICAL
                     val detail = if (isCrit) {
-                        "تجاوز الاستهلاك ${newlyDue.consumedPercent}% — المتبقي ${String.format("%,.0f", newlyDue.remainingKm)} كم"
+                        "تجاوز الاستهلاك ${newlyDue.consumedPercent}% — المتبقي ${String.format(Locale.US, "%,.0f", newlyDue.remainingKm)} كم"
                     } else {
-                        "اقترب موعد الصيانة (${newlyDue.consumedPercent}%) — المتبقي ${String.format("%,.0f", newlyDue.remainingKm)} كم"
+                        "اقترب موعد الصيانة (${newlyDue.consumedPercent}%) — المتبقي ${String.format(Locale.US, "%,.0f", newlyDue.remainingKm)} كم"
                     }
                     triggerMaintenanceReminderAlert(
                         banner = MaintenanceReminderBanner(
@@ -690,6 +735,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun getOrCreateToneGeneratorLocked(): ToneGenerator {
+        return toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also {
+            toneGenerator = it
+        }
+    }
+
     /** Plays a crisp alarm tone on STREAM_ALARM for 5 seconds on overspeed or thermal alerts. */
     fun playLoudFiveSecondAlert() {
         if (continuousTireAlarmJob?.isActive == true) return
@@ -697,20 +748,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         alertToneJob = viewModelScope.launch(Dispatchers.Default) {
             isAlertTonePlayingFlow.value = true
             try {
-                val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also {
-                    toneGenerator = it
-                }
                 val startTime = System.currentTimeMillis()
                 while (isActive && System.currentTimeMillis() - startTime < 5_000L) {
-                    tg.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 460)
+                    synchronized(toneLock) {
+                        getOrCreateToneGeneratorLocked()
+                            .startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 460)
+                    }
                     delay(580L)
                 }
-                try {
-                    tg.stopTone()
-                } catch (_: Exception) {
-                }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             } finally {
+                synchronized(toneLock) {
+                    runCatching { toneGenerator?.stopTone() }
+                }
                 if (continuousTireAlarmJob?.isActive != true) {
                     isAlertTonePlayingFlow.value = false
                 }
@@ -725,19 +776,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         continuousTireAlarmJob = viewModelScope.launch(Dispatchers.Default) {
             isAlertTonePlayingFlow.value = true
             try {
-                val tg = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 100).also {
-                    toneGenerator = it
-                }
                 while (isActive && tirePressureAlertActiveFlow.value) {
-                    tg.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 520)
+                    synchronized(toneLock) {
+                        getOrCreateToneGeneratorLocked()
+                            .startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 520)
+                    }
                     delay(700L)
                 }
-                try {
-                    tg.stopTone()
-                } catch (_: Exception) {
-                }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             } finally {
+                synchronized(toneLock) {
+                    runCatching { toneGenerator?.stopTone() }
+                }
                 isAlertTonePlayingFlow.value = false
             }
         }
@@ -748,9 +799,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         continuousTireAlarmJob = null
         if (alertToneJob?.isActive != true) {
             isAlertTonePlayingFlow.value = false
-            try {
-                toneGenerator?.stopTone()
-            } catch (_: Exception) {
+            synchronized(toneLock) {
+                runCatching { toneGenerator?.stopTone() }
             }
         }
     }
@@ -760,9 +810,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         continuousTireAlarmJob?.cancel()
         continuousTireAlarmJob = null
         isAlertTonePlayingFlow.value = false
-        try {
-            toneGenerator?.stopTone()
-        } catch (_: Exception) {
+        synchronized(toneLock) {
+            runCatching { toneGenerator?.stopTone() }
         }
     }
 
@@ -811,30 +860,31 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startClockTicker() {
         viewModelScope.launch(Dispatchers.Default) {
-            var secondTicks = 0
             while (isActive) {
                 delay(1000L)
                 val next = buildClockDateState()
                 if (next != clockFlow.value) {
                     clockFlow.value = next
                 }
-                if (TripTrackerService.isRunning.value) {
-                    // Foreground Service owns persistent timing & GPS distance to avoid double counting
-                    if (liveTripExtraSecondsFlow.value != 0L) {
+                val tel = telemetryManager.state.value
+                val isDriving = tel.speedKmh > 0 || tel.isDemoSimulationActive || tel.rpm > 1050
+                if (TripTrackerService.isRunning.value || !isDriving) {
+                    // Flush any accumulated seconds once when stopping or handing off to TripTrackerService,
+                    // then stay completely idle so stationary HUD doesn't recompose every second.
+                    val pending = liveTripExtraSecondsFlow.value
+                    if (pending > 0L) {
                         liveTripExtraSecondsFlow.value = 0L
+                        if (!TripTrackerService.isRunning.value) {
+                            prefsRepo.addTripElapsedSeconds(pending)
+                        }
                     }
-                    secondTicks = 0
                 } else {
                     val nextExtra = liveTripExtraSecondsFlow.value + 1L
-                    liveTripExtraSecondsFlow.value = nextExtra
-                    secondTicks++
-                    if (secondTicks >= 5) {
-                        secondTicks = 0
-                        val toFlush = liveTripExtraSecondsFlow.value
-                        if (toFlush > 0L) {
-                            liveTripExtraSecondsFlow.value = 0L
-                            prefsRepo.addTripElapsedSeconds(toFlush)
-                        }
+                    if (nextExtra >= 30L) {
+                        liveTripExtraSecondsFlow.value = 0L
+                        prefsRepo.addTripElapsedSeconds(nextExtra)
+                    } else {
+                        liveTripExtraSecondsFlow.value = nextExtra
                     }
                 }
             }
@@ -866,7 +916,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
             refreshWeather()
         }
-        syncBackgroundTripService(granted, uiState.value.settings.tripBackgroundTrackingEnabled)
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(150L)
+            syncBackgroundTripService(granted, uiState.value.settings.tripBackgroundTrackingEnabled)
+        }
     }
 
     fun refreshWeather() {
@@ -951,8 +1004,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.moveDockTab(route, delta) }
     }
 
+    fun moveDockTabToIndex(key: String, targetIndex: Int) {
+        viewModelScope.launch { prefsRepo.moveDockTabToIndex(key, targetIndex) }
+    }
+
     fun swapDockTabs(routeA: String, routeB: String) {
         viewModelScope.launch { prefsRepo.swapDockTabs(routeA, routeB) }
+    }
+
+    fun addDockAppShortcut(packageName: String, targetIndex: Int? = null) {
+        viewModelScope.launch { prefsRepo.addDockAppShortcut(packageName, targetIndex) }
+    }
+
+    fun replaceDockItemWithApp(oldKey: String, packageName: String) {
+        viewModelScope.launch { prefsRepo.replaceDockItemWithApp(oldKey, packageName) }
     }
 
     fun moveHomeMiddleWidget(widgetKey: String, delta: Int) {
@@ -1027,7 +1092,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 banner = MaintenanceReminderBanner(
                     id = "created_${System.currentTimeMillis()}",
                     titleAr = "تم تفعيل تذكير: $titleAr",
-                    detailAr = "سيتم تنبيهك كل ${String.format("%,d", intervalKm)} كم",
+                    detailAr = "سيتم تنبيهك كل ${String.format(Locale.US, "%,d", intervalKm.coerceAtLeast(500))} كم",
                     isCritical = false
                 ),
                 playSound = false
@@ -1361,6 +1426,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setPreferredPhoneAppPackage(packageName) }
     }
 
+    fun setPreferredNavigationAppPackage(packageName: String) {
+        viewModelScope.launch { prefsRepo.setPreferredNavigationAppPackage(packageName) }
+    }
+
     // In-App GitHub Auto-Updater (shared between Home Cockpit alert banner & Settings card)
     fun checkForAppUpdates(silentIfError: Boolean = false) {
         if (appUpdateCheckStateFlow.value is UpdateCheckState.Checking) return
@@ -1593,17 +1662,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     Intent.EXTRA_INTENT,
                     Intent::class.java
                 )
-                if (confirmIntent != null) {
+                val safeConfirmIntent = confirmIntent?.takeIf {
+                    AppUpdateInstaller.isSafePackageInstallerPromptIntent(appCtx, it)
+                }?.let { verified ->
+                    Intent(verified).apply {
+                        removeFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                }
+                if (safeConfirmIntent != null) {
                     val fgActivity = foregroundActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
                     val launched = if (fgActivity != null) {
-                        runCatching { fgActivity.startActivity(Intent(confirmIntent)) }
+                        runCatching { fgActivity.startActivity(Intent(safeConfirmIntent)) }
                     } else {
                         Result.failure(IllegalStateException("no_foreground_activity"))
                     }
                     val finalLaunched = if (launched.isSuccess) {
                         launched
                     } else {
-                        val newTaskIntent = Intent(confirmIntent).apply {
+                        val newTaskIntent = Intent(safeConfirmIntent).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
                         runCatching { appCtx.startActivity(newTaskIntent) }
@@ -1622,11 +1698,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
                 } else if (currentApk != null) {
-                    AppUpdateInstaller.installViaFileProviderIntent(
+                    val fallback = AppUpdateInstaller.installViaFileProviderIntent(
                         context = appCtx,
                         apkFile = currentApk.apkFile,
                         launchContext = resolveLaunchContext()
                     )
+                    if (fallback.isFailure) {
+                        apkInstallStateFlow.value = ApkInstallUiState.Failed(
+                            messageAr = "تعذر التحقق من نافذة التثبيت التلقائي على الشاشة.",
+                            readyApk = currentApk
+                        )
+                    }
                 }
             }
 
@@ -1689,10 +1771,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         audioEngine.release()
         telemetryManager.release()
         connectivityMonitor.release()
-        try {
-            toneGenerator?.release()
+        synchronized(toneLock) {
+            runCatching { toneGenerator?.release() }
             toneGenerator = null
-        } catch (_: Exception) {
         }
     }
 }

@@ -20,6 +20,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,6 +109,16 @@ data class ObdLiveSnapshot(
 // =====================================================================
 // Pure Kotlin Protocol Parsers (ELM327 / OBD-II + HAVAL H9 GWM/ZF CAN)
 // =====================================================================
+
+private val WIFI_OBD_HOST_REGEX = Regex("^[A-Za-z0-9.-]{1,64}$")
+
+fun isValidObdWifiHost(rawHost: String): Boolean {
+    val host = rawHost.trim()
+    if (host.isEmpty() || host.length > 64 || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
+        return false
+    }
+    return WIFI_OBD_HOST_REGEX.matches(host)
+}
 
 fun isLikelyObdDeviceName(name: String?): Boolean {
     val n = name?.trim()?.lowercase(Locale.US) ?: return false
@@ -353,7 +364,8 @@ private class WifiTcpObdTransport(
     private var output: OutputStream? = null
 
     override suspend fun open(): Boolean = withContext(Dispatchers.IO) {
-        val candidatePorts = listOf(port, 35000, 23).distinct()
+        if (!isValidObdWifiHost(host)) return@withContext false
+        val candidatePorts = listOf(port.coerceIn(1, 65535), 35000, 23).distinct()
         for (p in candidatePorts) {
             try {
                 val s = Socket()
@@ -498,6 +510,9 @@ private class BleGattObdTransport(
 
     private fun handleIncomingChunk(chunk: String) {
         synchronized(responseBuffer) {
+            if (responseBuffer.length + chunk.length > 4096) {
+                responseBuffer.clear()
+            }
             responseBuffer.append(chunk)
             if (responseBuffer.contains(">")) {
                 val full = responseBuffer.toString()
@@ -534,6 +549,11 @@ private class BleGattObdTransport(
 
     @SuppressLint("MissingPermission")
     override fun close() {
+        readyDeferred?.complete(false)
+        readyDeferred = null
+        commandDeferred?.complete("")
+        commandDeferred = null
+        synchronized(responseBuffer) { responseBuffer.clear() }
         try { gatt?.disconnect() } catch (_: Exception) {}
         try { gatt?.close() } catch (_: Exception) {}
         gatt = null
@@ -638,8 +658,8 @@ class Obd2Manager(
         autoConnectEnabled = autoConnect
         preferredType = adapterType
         preferredAddress = savedAddress
-        wifiHost = host
-        wifiPort = port
+        wifiHost = host.trim().takeIf(::isValidObdWifiHost) ?: "192.168.0.10"
+        wifiPort = port.coerceIn(1, 65535)
 
         if (!receiverRegistered) {
             try {
@@ -648,7 +668,7 @@ class Obd2Manager(
                     addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
+                    context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
                 } else {
                     @Suppress("UnspecifiedRegisterReceiverFlag")
                     context.registerReceiver(bluetoothReceiver, filter)
@@ -685,8 +705,8 @@ class Obd2Manager(
         autoConnectEnabled = autoConnect
         preferredType = adapterType
         preferredAddress = savedAddress
-        wifiHost = host
-        wifiPort = port
+        wifiHost = host.trim().takeIf(::isValidObdWifiHost) ?: "192.168.0.10"
+        wifiPort = port.coerceIn(1, 65535)
         if (autoConnectEnabled && !_snapshot.value.isConnected) {
             tryAutoConnectIfIdle(silentIfNone = true)
         }
@@ -747,8 +767,10 @@ class Obd2Manager(
                 scanner.startScan(callback)
                 delay(6500L)
                 scanner.stopScan(callback)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
             } finally {
+                runCatching { scanner.stopScan(callback) }
                 _snapshot.update {
                     if (it.status == ObdConnectionStatus.SCANNING) {
                         it.copy(status = ObdConnectionStatus.DISCONNECTED)
@@ -817,12 +839,23 @@ class Obd2Manager(
     }
 
     fun connectWifi(host: String = wifiHost, port: Int = wifiPort) {
-        val transport = WifiTcpObdTransport(host, port)
+        val cleanHost = host.trim()
+        if (!isValidObdWifiHost(cleanHost)) {
+            _snapshot.update {
+                it.copy(
+                    status = ObdConnectionStatus.ERROR,
+                    lastErrorAr = "عنوان Wi-Fi OBD غير صالح"
+                )
+            }
+            return
+        }
+        val cleanPort = port.coerceIn(1, 65535)
+        val transport = WifiTcpObdTransport(cleanHost, cleanPort)
         startSession(
             transport = transport,
             fallbackBleTransport = null,
-            deviceName = "Wi-Fi OBD ($host)",
-            address = "$host:$port",
+            deviceName = "Wi-Fi OBD ($cleanHost)",
+            address = "$cleanHost:$cleanPort",
             adapterType = ObdAdapterType.WIFI_TCP
         )
     }

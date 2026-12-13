@@ -6,7 +6,9 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -90,6 +92,7 @@ object AppUpdateInstaller {
                     }
                 }
                 val callbackIntent = Intent(appContext, ApkInstallStatusReceiver::class.java).apply {
+                    setPackage(appContext.packageName)
                     action = statusAction
                 }
                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -164,6 +167,40 @@ object AppUpdateInstaller {
             msgLower.contains("conflict")
     }
 
+    internal fun sanitizeExportFileName(rawName: String): String {
+        val base = File(rawName).name
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .trim('.')
+            .ifEmpty { "car-launcher-update" }
+        return if (base.endsWith(".apk", ignoreCase = true)) {
+            base
+        } else {
+            "$base.apk"
+        }
+    }
+
+    fun isSafePackageInstallerPromptIntent(context: Context, intent: Intent): Boolean {
+        val scheme = intent.data?.scheme
+        if (scheme != null && scheme.equals("file", ignoreCase = true)) {
+            return false
+        }
+        val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.resolveActivity(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        } ?: return false
+
+        val activityInfo = resolveInfo.activityInfo ?: return false
+        val pkgName = activityInfo.packageName ?: return false
+        val appFlags = activityInfo.applicationInfo?.flags ?: 0
+        val isSystemInstaller = (appFlags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+        return isSystemInstaller || pkgName.contains("packageinstaller", ignoreCase = true)
+    }
+
     suspend fun exportApkToDownloads(
         context: Context,
         apkFile: File,
@@ -171,13 +208,10 @@ object AppUpdateInstaller {
     ): String? = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
         if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext null
+        val resolver = context.applicationContext.contentResolver
+        var pendingUri: Uri? = null
         runCatching {
-            val resolver = context.applicationContext.contentResolver
-            val safeName = if (displayFileName.endsWith(".apk", ignoreCase = true)) {
-                displayFileName
-            } else {
-                "$displayFileName.apk"
-            }
+            val safeName = sanitizeExportFileName(displayFileName)
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, safeName)
                 put(MediaStore.Downloads.MIME_TYPE, APK_MIME_TYPE)
@@ -186,7 +220,10 @@ object AppUpdateInstaller {
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: return@runCatching null
-            resolver.openOutputStream(uri)?.use { out ->
+            pendingUri = uri
+            val outStream = resolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Unable to open Downloads output stream")
+            outStream.use { out ->
                 FileInputStream(apkFile).use { input ->
                     input.copyTo(out, bufferSize = 32 * 1024)
                 }
@@ -194,8 +231,14 @@ object AppUpdateInstaller {
             values.clear()
             values.put(MediaStore.Downloads.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
+            pendingUri = null
             safeName
-        }.getOrNull()
+        }.getOrElse {
+            pendingUri?.let { orphanUri ->
+                runCatching { resolver.delete(orphanUri, null, null) }
+            }
+            null
+        }
     }
 
     fun requestAppUninstall(context: Context): Boolean {

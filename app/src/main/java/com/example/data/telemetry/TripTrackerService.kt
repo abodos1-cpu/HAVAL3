@@ -37,6 +37,7 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -45,7 +46,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
@@ -63,6 +63,7 @@ class TripTrackerService : Service() {
     private var tickerJob: Job? = null
     private var settingsObserverJob: Job? = null
 
+    private val meterLock = Any()
     private var lastLocation: Location? = null
     private var lastHighAccuracyFixMillis: Long = 0L
     private var lastTickElapsedRealtimeMs: Long = 0L
@@ -104,7 +105,7 @@ class TripTrackerService : Service() {
         if (intent?.action == ACTION_STOP_TRACKING) {
             _isRunning.value = false
             serviceScope.launch(Dispatchers.IO) {
-                flushPendingSecondsSync()
+                flushPendingSeconds()
                 prefsRepo.setTripBackgroundTrackingEnabled(false)
                 stopForegroundCompat()
                 stopSelf()
@@ -167,14 +168,17 @@ class TripTrackerService : Service() {
         settingsObserverJob = serviceScope.launch(Dispatchers.IO) {
             var initialized = false
             prefsRepo.settingsFlow.collect { s ->
-                latestTripKm = s.tripKm
-                latestTripElapsedSec = s.tripElapsedSeconds
+                val (snapKm, snapSec) = synchronized(meterLock) {
+                    latestTripKm = s.tripKm
+                    latestTripElapsedSec = s.tripElapsedSeconds
+                    latestTripKm to latestTripElapsedSec
+                }
                 if (!initialized) {
                     initialized = true
-                    updateNotification(latestTripKm, latestTripElapsedSec)
+                    updateNotification(snapKm, snapSec)
                 }
                 if (!s.tripBackgroundTrackingEnabled) {
-                    flushPendingSecondsSync()
+                    flushPendingSeconds()
                     stopForegroundCompat()
                     stopSelf()
                 }
@@ -237,9 +241,13 @@ class TripTrackerService : Service() {
         val movedMeters = prev?.distanceTo(location) ?: 0f
         if (prev != null && accuracy <= 40f && movedMeters in 2.5f..1500.0f) {
             val deltaKm = movedMeters / 1000.0
-            latestTripKm += deltaKm
-            serviceScope.launch(Dispatchers.IO) {
-                prefsRepo.addDistanceKm(deltaKm)
+            if (deltaKm.isFinite() && deltaKm > 0.0) {
+                synchronized(meterLock) {
+                    latestTripKm += deltaKm
+                }
+                serviceScope.launch(Dispatchers.IO) {
+                    prefsRepo.addDistanceKm(deltaKm)
+                }
             }
         }
         lastLocation = location
@@ -247,45 +255,83 @@ class TripTrackerService : Service() {
 
     private fun startElapsedTicker() {
         tickerJob?.cancel()
-        lastTickElapsedRealtimeMs = SystemClock.elapsedRealtime()
-        remainderMillis = 0L
-        pendingFlushSeconds = 0L
+        synchronized(meterLock) {
+            lastTickElapsedRealtimeMs = SystemClock.elapsedRealtime()
+            remainderMillis = 0L
+            pendingFlushSeconds = 0L
+        }
 
         tickerJob = serviceScope.launch {
             var notifyCounter = 0
             while (isActive) {
                 delay(1000L)
                 val nowElapsed = SystemClock.elapsedRealtime()
-                val deltaMs = (nowElapsed - lastTickElapsedRealtimeMs).coerceIn(0L, 60_000L)
-                lastTickElapsedRealtimeMs = nowElapsed
-                remainderMillis += deltaMs
-                val wholeSec = remainderMillis / 1000L
-                if (wholeSec > 0L) {
-                    remainderMillis %= 1000L
-                    pendingFlushSeconds += wholeSec
+                var flushNow = 0L
+                var snapKm = 0.0
+                var snapSec = 0L
+                var shouldNotify = false
+
+                synchronized(meterLock) {
+                    val deltaMs = (nowElapsed - lastTickElapsedRealtimeMs).coerceIn(0L, 60_000L)
+                    lastTickElapsedRealtimeMs = nowElapsed
+                    remainderMillis += deltaMs
+                    val wholeSec = remainderMillis / 1000L
+                    if (wholeSec > 0L) {
+                        remainderMillis %= 1000L
+                        pendingFlushSeconds += wholeSec
+                    }
+
+                    notifyCounter++
+                    if (notifyCounter >= 3) {
+                        notifyCounter = 0
+                        shouldNotify = true
+                        if (pendingFlushSeconds > 0L) {
+                            flushNow = pendingFlushSeconds
+                            pendingFlushSeconds = 0L
+                            latestTripElapsedSec += flushNow
+                        }
+                        snapKm = latestTripKm
+                        snapSec = latestTripElapsedSec
+                    }
                 }
 
-                notifyCounter++
-                if (notifyCounter >= 3) {
-                    notifyCounter = 0
-                    val flush = pendingFlushSeconds
-                    if (flush > 0L) {
-                        pendingFlushSeconds = 0L
-                        latestTripElapsedSec += flush
-                        prefsRepo.addTripElapsedSeconds(flush)
-                    }
-                    updateNotification(latestTripKm, latestTripElapsedSec)
+                if (flushNow > 0L) {
+                    prefsRepo.addTripElapsedSeconds(flushNow)
+                }
+                if (shouldNotify) {
+                    updateNotification(snapKm, snapSec)
                 }
             }
         }
     }
 
-    private fun flushPendingSecondsSync() {
-        val flush = pendingFlushSeconds
+    private suspend fun flushPendingSeconds() {
+        val flush = synchronized(meterLock) {
+            val value = pendingFlushSeconds
+            if (value > 0L) {
+                pendingFlushSeconds = 0L
+                latestTripElapsedSec += value
+            }
+            value
+        }
         if (flush > 0L) {
-            pendingFlushSeconds = 0L
-            latestTripElapsedSec += flush
-            runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(800L) {
+                prefsRepo.addTripElapsedSeconds(flush)
+            }
+        }
+    }
+
+    private fun flushPendingSecondsAsync() {
+        val flush = synchronized(meterLock) {
+            val value = pendingFlushSeconds
+            if (value > 0L) {
+                pendingFlushSeconds = 0L
+                latestTripElapsedSec += value
+            }
+            value
+        }
+        if (flush > 0L) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO + NonCancellable).launch {
                 withTimeoutOrNull(800L) {
                     prefsRepo.addTripElapsedSeconds(flush)
                 }
@@ -359,8 +405,8 @@ class TripTrackerService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Persist elapsed time immediately when user swipes app from Recents; START_STICKY keeps service running
-        flushPendingSecondsSync()
+        // Persist elapsed time asynchronously without blocking main thread
+        flushPendingSecondsAsync()
         super.onTaskRemoved(rootIntent)
     }
 
@@ -368,7 +414,7 @@ class TripTrackerService : Service() {
         _isRunning.value = false
         tickerJob?.cancel()
         settingsObserverJob?.cancel()
-        flushPendingSecondsSync()
+        flushPendingSecondsAsync()
         try {
             locationManager?.removeUpdates(locationListener)
         } catch (_: Exception) {

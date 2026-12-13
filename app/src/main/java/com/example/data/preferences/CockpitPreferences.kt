@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.compose.ui.graphics.lerp
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.isValidObdWifiHost
 import com.example.ui.theme.CockpitAccentPalette
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
@@ -25,6 +26,12 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+
+private fun finiteFloat(value: Float, fallback: Float): Float =
+    if (value.isFinite()) value else fallback
+
+private fun finiteDouble(value: Double, fallback: Double): Double =
+    if (value.isFinite()) value else fallback
 
 private val Context.cockpitDataStore by preferencesDataStore(name = "haval_h9_prefs")
 
@@ -209,7 +216,7 @@ fun resolveHudGlassColor(
     accent: CockpitAccentTheme,
     alpha: Float
 ): Color {
-    val safeAlpha = alpha.coerceIn(0.03f, 0.92f)
+    val safeAlpha = finiteFloat(alpha, 0.28f).coerceIn(0.03f, 0.92f)
     val base = when (style) {
         HudBackgroundStyle.THEME_HARMONY -> lerp(Color(0xFF070C14), accent.primary, 0.16f)
         else -> style.swatchColor
@@ -222,7 +229,7 @@ fun resolveHudGlassColor(
     accent: CockpitAccentPalette,
     alpha: Float
 ): Color {
-    val safeAlpha = alpha.coerceIn(0.03f, 0.92f)
+    val safeAlpha = finiteFloat(alpha, 0.28f).coerceIn(0.03f, 0.92f)
     val base = when (style) {
         HudBackgroundStyle.THEME_HARMONY -> lerp(Color(0xFF070C14), accent.primary, 0.16f)
         else -> style.swatchColor
@@ -286,17 +293,24 @@ val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
     "mini_map"
 )
 
-fun clampMiniMapWidthFraction(value: Float): Float = value.coerceIn(0.32f, 0.96f)
-fun clampMiniMapHeightFraction(value: Float): Float = value.coerceIn(0.40f, 0.92f)
-fun clampBarIconScale(value: Float): Float = value.coerceIn(0.75f, 1.45f)
+fun clampMiniMapWidthFraction(value: Float): Float =
+    finiteFloat(value, 0.50f).coerceIn(0.32f, 0.96f)
+fun clampMiniMapHeightFraction(value: Float): Float =
+    finiteFloat(value, 0.78f).coerceIn(0.40f, 0.92f)
+fun clampBarIconScale(value: Float): Float =
+    finiteFloat(value, 1.08f).coerceIn(0.75f, 1.45f)
 fun maxScaleForMiddleWidget(widgetKey: String): Float = when (widgetKey) {
     "speedometer", "vehicle_hero" -> 5.00f
     else -> 2.80f
 }
 
 fun clampMiddleWidgetScale(value: Float, widgetKey: String? = null): Float =
-    value.coerceIn(0.40f, if (widgetKey.isNullOrEmpty()) 5.00f else maxScaleForMiddleWidget(widgetKey))
-fun clampFreeWidgetOffsetFrac(value: Float): Float = value.coerceIn(-0.65f, 1.65f)
+    finiteFloat(value, 1.0f).coerceIn(
+        0.40f,
+        if (widgetKey.isNullOrEmpty()) 5.00f else maxScaleForMiddleWidget(widgetKey)
+    )
+fun clampFreeWidgetOffsetFrac(value: Float): Float =
+    finiteFloat(value, 0.50f).coerceIn(-0.65f, 1.65f)
 
 fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair<Float, Float> {
     return if (isWide) {
@@ -350,6 +364,63 @@ fun moveOrderedKey(currentList: List<String>, defaults: List<String>, key: Strin
 
 fun swapOrderedKeys(currentList: List<String>, defaults: List<String>, keyA: String, keyB: String): List<String> {
     val current = normalizeOrderedKeys(currentList, defaults).toMutableList()
+    if (keyA == keyB) return current
+    val idxA = current.indexOf(keyA)
+    val idxB = current.indexOf(keyB)
+    if (idxA != -1 && idxB != -1) {
+        current[idxA] = keyB
+        current[idxB] = keyA
+    }
+    return current
+}
+
+const val NAV_APP_BUILTIN_MAP = "__builtin_map__"
+const val DOCK_APP_KEY_PREFIX = "app:"
+private val VALID_DOCK_PACKAGE_REGEX = Regex("^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+$")
+
+fun isDockAppShortcutKey(key: String): Boolean = key.startsWith(DOCK_APP_KEY_PREFIX)
+
+fun isValidDockAppPackage(packageName: String): Boolean {
+    val clean = packageName.trim()
+    return clean.length in 3..128 &&
+        ',' !in clean &&
+        ':' !in clean &&
+        VALID_DOCK_PACKAGE_REGEX.matches(clean)
+}
+
+fun dockAppKey(packageName: String): String? {
+    val clean = packageName.trim()
+    return if (isValidDockAppPackage(clean)) "$DOCK_APP_KEY_PREFIX$clean" else null
+}
+
+fun parseDockAppPackage(key: String): String? {
+    if (!isDockAppShortcutKey(key)) return null
+    val pkg = key.removePrefix(DOCK_APP_KEY_PREFIX).trim()
+    return pkg.takeIf { isValidDockAppPackage(it) }
+}
+
+fun isValidDockEntryKey(key: String): Boolean =
+    key in DEFAULT_DOCK_TABS_ORDER || parseDockAppPackage(key) != null
+
+fun normalizeDockKeys(rawKeys: List<String>): List<String> =
+    rawKeys.map { it.trim() }
+        .filter { isValidDockEntryKey(it) }
+        .distinct()
+
+fun moveDockKeyToIndex(currentList: List<String>, key: String, targetIndex: Int): List<String> {
+    val current = normalizeDockKeys(currentList).toMutableList()
+    val idx = current.indexOf(key)
+    if (idx == -1) return current
+    val safeTarget = targetIndex.coerceIn(0, current.lastIndex)
+    if (idx != safeTarget) {
+        val item = current.removeAt(idx)
+        current.add(safeTarget, item)
+    }
+    return current
+}
+
+fun swapDockKeys(currentList: List<String>, keyA: String, keyB: String): List<String> {
+    val current = normalizeDockKeys(currentList).toMutableList()
     if (keyA == keyB) return current
     val idxA = current.indexOf(keyA)
     val idxB = current.indexOf(keyB)
@@ -448,6 +519,7 @@ data class CockpitSettings(
     val middleIconsColorArgb: Long? = null,
     val bottomBarUnifiedColorArgb: Long? = null,
     val preferredPhoneAppPackage: String = "",
+    val preferredNavigationAppPackage: String = "",
     val selectedVehicleBrandId: String = "haval",
     val selectedVehicleModelId: String = "haval_h9_2022",
     val selectedVehicleVariantAr: String = "بلاك إيديشن",
@@ -569,6 +641,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val MIDDLE_ICONS_COLOR_ARGB = longPreferencesKey("middle_icons_color_argb")
         val BOTTOM_BAR_UNIFIED_COLOR_ARGB = longPreferencesKey("bottom_bar_unified_color_argb")
         val PREFERRED_PHONE_APP_PACKAGE = stringPreferencesKey("preferred_phone_app_package")
+        val PREFERRED_NAVIGATION_APP_PACKAGE = stringPreferencesKey("preferred_navigation_app_package")
         val SELECTED_VEHICLE_BRAND_ID = stringPreferencesKey("selected_vehicle_brand_id")
         val SELECTED_VEHICLE_MODEL_ID = stringPreferencesKey("selected_vehicle_model_id")
         val SELECTED_VEHICLE_VARIANT_AR = stringPreferencesKey("selected_vehicle_variant_ar")
@@ -609,7 +682,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val phoneMigrated = prefs[Keys.PHONE_TAB_MIGRATED] ?: false
         val parsedTabs = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
             if (raw.isEmpty()) emptyList()
-            else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+            else normalizeDockKeys(raw.split(","))
         } ?: DEFAULT_DOCK_TABS_ORDER
         val visibleTabs = if (!phoneMigrated && "phone" !in parsedTabs) {
             parsedTabs + "phone"
@@ -665,11 +738,11 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
 
         CockpitSettings(
-            odometerKm = prefs[Keys.ODOMETER_KM] ?: 42_500.0,
-            tripKm = prefs[Keys.TRIP_KM] ?: 148.4,
-            tripBKm = prefs[Keys.TRIP_B_KM] ?: 36.2,
+            odometerKm = finiteDouble(prefs[Keys.ODOMETER_KM] ?: 42_500.0, 42_500.0).coerceAtLeast(0.0),
+            tripKm = finiteDouble(prefs[Keys.TRIP_KM] ?: 148.4, 148.4).coerceAtLeast(0.0),
+            tripBKm = finiteDouble(prefs[Keys.TRIP_B_KM] ?: 36.2, 36.2).coerceAtLeast(0.0),
             tripElapsedSeconds = (prefs[Keys.TRIP_ELAPSED_SECONDS] ?: 0L).coerceAtLeast(0L),
-            tripCustomScale = (prefs[Keys.TRIP_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.75f, 1.55f),
+            tripCustomScale = finiteFloat(prefs[Keys.TRIP_CUSTOM_SCALE] ?: 1.0f, 1.0f).coerceIn(0.75f, 1.55f),
             backgroundScene = CockpitBackgroundScene.fromId(
                 prefs[Keys.BACKGROUND_SCENE] ?: CockpitBackgroundScene.SANDS.id
             ),
@@ -687,28 +760,28 @@ class CockpitPreferencesRepository(private val context: Context) {
             speedometerBarColorPreset = SpeedometerBarColorPreset.fromId(
                 prefs[Keys.SPEEDOMETER_BAR_COLOR] ?: SpeedometerBarColorPreset.THEME_AUTO.id
             ),
-            eyeComfortLevel = prefs[Keys.EYE_COMFORT_LEVEL] ?: 0.08f,
+            eyeComfortLevel = finiteFloat(prefs[Keys.EYE_COMFORT_LEVEL] ?: 0.08f, 0.08f).coerceIn(0f, 0.5f),
             selectedCityId = prefs[Keys.SELECTED_CITY_ID] ?: "riyadh",
             tirePressureUnit = TirePressureUnit.fromId(
                 prefs[Keys.TIRE_PRESSURE_UNIT] ?: TirePressureUnit.PSI.id
             ),
-            speedLimitKmh = prefs[Keys.SPEED_LIMIT_KMH] ?: 80,
+            speedLimitKmh = (prefs[Keys.SPEED_LIMIT_KMH] ?: 80).coerceIn(40, 200),
             screenDimensionMode = ScreenDimensionMode.fromId(
                 prefs[Keys.SCREEN_DIMENSION_MODE] ?: ScreenDimensionMode.AUTO.id
             ),
             autoUiScale = prefs[Keys.AUTO_UI_SCALE] ?: true,
-            manualUiScale = (prefs[Keys.MANUAL_UI_SCALE] ?: 1.0f).coerceIn(0.82f, 1.20f),
-            carSplitRatio = (prefs[Keys.CAR_SPLIT_RATIO] ?: 0.50f).coerceIn(0.36f, 0.64f),
-            screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 0).coerceIn(0, 24),
+            manualUiScale = finiteFloat(prefs[Keys.MANUAL_UI_SCALE] ?: 1.0f, 1.0f).coerceIn(0.82f, 1.20f),
+            carSplitRatio = finiteFloat(prefs[Keys.CAR_SPLIT_RATIO] ?: 0.50f, 0.50f).coerceIn(0.36f, 0.64f),
+            screenMarginDp = (prefs[Keys.SCREEN_MARGIN_DP] ?: 0).coerceIn(0, 28),
             leftDockSafePaddingDp = (prefs[Keys.LEFT_DOCK_SAFE_PADDING_DP] ?: 0).coerceIn(0, 110),
-            vehicleName = prefs[Keys.VEHICLE_NAME]?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
+            vehicleName = prefs[Keys.VEHICLE_NAME]?.trim()?.take(48)?.takeIf { it.isNotBlank() } ?: "هافال H9 بلاك إيديشن",
             speedometerCustomScale = clampMiddleWidgetScale(prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] ?: 1.18f, "speedometer"),
             hudBackgroundStyle = HudBackgroundStyle.fromId(
                 prefs[Keys.HUD_BG_STYLE] ?: HudBackgroundStyle.THEME_HARMONY.id
             ),
-            hudBackgroundAlpha = (prefs[Keys.HUD_BG_ALPHA] ?: 0.28f).coerceIn(0.05f, 0.85f),
-            tabBackgroundAlpha = (prefs[Keys.TAB_BG_ALPHA] ?: 0.34f).coerceIn(0.05f, 0.88f),
-            compassCustomScale = (prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f).coerceIn(0.78f, 1.45f),
+            hudBackgroundAlpha = finiteFloat(prefs[Keys.HUD_BG_ALPHA] ?: 0.28f, 0.28f).coerceIn(0.05f, 0.85f),
+            tabBackgroundAlpha = finiteFloat(prefs[Keys.TAB_BG_ALPHA] ?: 0.34f, 0.34f).coerceIn(0.05f, 0.88f),
+            compassCustomScale = finiteFloat(prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f, 1.0f).coerceIn(0.78f, 1.45f),
             visibleDockTabs = visibleTabs,
             homeBottomTilesOrder = homeTilesOrder,
             homeMiddleWidgetsOrder = homeMiddleOrder,
@@ -749,7 +822,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             fontFamilyPreset = CockpitFontFamilyPreset.fromId(
                 prefs[Keys.FONT_FAMILY_PRESET] ?: CockpitFontFamilyPreset.CAIRO.id
             ),
-            fontScaleMultiplier = (prefs[Keys.FONT_SCALE_MULTIPLIER] ?: 1.12f).coerceIn(0.92f, 1.36f),
+            fontScaleMultiplier = finiteFloat(prefs[Keys.FONT_SCALE_MULTIPLIER] ?: 1.12f, 1.12f).coerceIn(0.92f, 1.36f),
             boldTextEnabled = prefs[Keys.BOLD_TEXT_ENABLED] ?: true,
             fontColorPreset = CockpitTextColorPreset.fromId(
                 prefs[Keys.FONT_COLOR_PRESET] ?: CockpitTextColorPreset.THEME_HARMONY.id
@@ -760,8 +833,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             ),
             obdPreferredDeviceName = prefs[Keys.OBD_DEVICE_NAME] ?: "",
             obdPreferredDeviceAddress = prefs[Keys.OBD_DEVICE_ADDRESS] ?: "",
-            obdWifiHost = prefs[Keys.OBD_WIFI_HOST]?.takeIf { it.isNotBlank() } ?: "192.168.0.10",
-            obdWifiPort = prefs[Keys.OBD_WIFI_PORT] ?: 35000,
+            obdWifiHost = prefs[Keys.OBD_WIFI_HOST]?.trim()?.takeIf { isValidObdWifiHost(it) } ?: "192.168.0.10",
+            obdWifiPort = (prefs[Keys.OBD_WIFI_PORT] ?: 35000).coerceIn(1, 65535),
             miniMapWidthFraction = clampMiniMapWidthFraction(prefs[Keys.MINI_MAP_WIDTH_FRACTION] ?: 0.50f),
             miniMapHeightFraction = clampMiniMapHeightFraction(prefs[Keys.MINI_MAP_HEIGHT_FRACTION] ?: 0.78f),
             miniMapAutoLaunchGoogleMaps = prefs[Keys.MINI_MAP_AUTO_LAUNCH_GMAPS] ?: false,
@@ -769,16 +842,17 @@ class CockpitPreferencesRepository(private val context: Context) {
             engineTempWarningC = (prefs[Keys.ENGINE_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
             gearboxTempWarningC = (prefs[Keys.GEARBOX_TEMP_WARNING_C] ?: 105).coerceIn(80, 130),
             tirePressureAlertPsi = (prefs[Keys.TIRE_PRESSURE_ALERT_PSI] ?: 25).coerceIn(18, 29),
-            carYawDeg = (((prefs[Keys.CAR_YAW_DEG] ?: 135f) % 360f) + 360f) % 360f,
-            carPitchDeg = (prefs[Keys.CAR_PITCH_DEG] ?: 0f).coerceIn(-12f, 14f),
+            carYawDeg = (((finiteFloat(prefs[Keys.CAR_YAW_DEG] ?: 135f, 135f)) % 360f) + 360f) % 360f,
+            carPitchDeg = finiteFloat(prefs[Keys.CAR_PITCH_DEG] ?: 0f, 0f).coerceIn(-12f, 14f),
             customAccentColorArgb = customAccentArgb,
             topIconsColorArgb = topIconsColorArgb,
             middleIconsColorArgb = middleIconsColorArgb,
             bottomBarUnifiedColorArgb = bottomUnifiedColorArgb,
-            preferredPhoneAppPackage = prefs[Keys.PREFERRED_PHONE_APP_PACKAGE].orEmpty().trim(),
+            preferredPhoneAppPackage = prefs[Keys.PREFERRED_PHONE_APP_PACKAGE].orEmpty().trim().take(128),
+            preferredNavigationAppPackage = prefs[Keys.PREFERRED_NAVIGATION_APP_PACKAGE].orEmpty().trim().take(128),
             selectedVehicleBrandId = VehicleBrand.fromId(prefs[Keys.SELECTED_VEHICLE_BRAND_ID] ?: "haval").id,
             selectedVehicleModelId = resolveVehicleModel(prefs[Keys.SELECTED_VEHICLE_MODEL_ID] ?: "haval_h9_2022").id,
-            selectedVehicleVariantAr = prefs[Keys.SELECTED_VEHICLE_VARIANT_AR]?.takeIf { it.isNotBlank() } ?: "بلاك إيديشن",
+            selectedVehicleVariantAr = prefs[Keys.SELECTED_VEHICLE_VARIANT_AR]?.trim()?.take(48)?.takeIf { it.isNotBlank() } ?: "بلاك إيديشن",
             selectedVehicleColorId = VehicleColorOption.fromId(prefs[Keys.SELECTED_VEHICLE_COLOR_ID] ?: "black").id,
             weatherIconStyle = WeatherIconStyle.fromId(
                 prefs[Keys.WEATHER_ICON_STYLE] ?: WeatherIconStyle.VOLUMETRIC_3D.id
@@ -793,15 +867,16 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setOdometerKm(value: Double) {
+        if (!value.isFinite()) return
         updatePrefs { it[Keys.ODOMETER_KM] = value.coerceAtLeast(0.0) }
     }
 
     suspend fun addDistanceKm(deltaKm: Double) {
-        if (deltaKm <= 0.0) return
+        if (!deltaKm.isFinite() || deltaKm <= 0.0) return
         updatePrefs { prefs ->
-            val currentOdo = prefs[Keys.ODOMETER_KM] ?: 42_500.0
-            val currentTrip = prefs[Keys.TRIP_KM] ?: 148.4
-            val currentTripB = prefs[Keys.TRIP_B_KM] ?: 36.2
+            val currentOdo = finiteDouble(prefs[Keys.ODOMETER_KM] ?: 42_500.0, 42_500.0).coerceAtLeast(0.0)
+            val currentTrip = finiteDouble(prefs[Keys.TRIP_KM] ?: 148.4, 148.4).coerceAtLeast(0.0)
+            val currentTripB = finiteDouble(prefs[Keys.TRIP_B_KM] ?: 36.2, 36.2).coerceAtLeast(0.0)
             prefs[Keys.ODOMETER_KM] = currentOdo + deltaKm
             prefs[Keys.TRIP_KM] = currentTrip + deltaKm
             prefs[Keys.TRIP_B_KM] = currentTripB + deltaKm
@@ -845,20 +920,20 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setTripCustomScale(scale: Float) {
-        updatePrefs { it[Keys.TRIP_CUSTOM_SCALE] = scale.coerceIn(0.75f, 1.55f) }
+        updatePrefs { it[Keys.TRIP_CUSTOM_SCALE] = finiteFloat(scale, 1.0f).coerceIn(0.75f, 1.55f) }
     }
 
     private fun resolveCurrentDockTabs(prefs: MutablePreferences): MutableList<String> {
         val migrated = prefs[Keys.PHONE_TAB_MIGRATED] ?: false
         val current = prefs[Keys.VISIBLE_DOCK_TABS]?.let { raw ->
-            if (raw.isEmpty()) emptyList() else raw.split(",").filter { it in DEFAULT_DOCK_TABS_ORDER }.distinct()
+            if (raw.isEmpty()) emptyList() else normalizeDockKeys(raw.split(","))
         } ?: DEFAULT_DOCK_TABS_ORDER
         val resolved = if (!migrated && "phone" !in current) current + "phone" else current
         return resolved.toMutableList()
     }
 
     suspend fun setDockTabVisible(route: String, visible: Boolean) {
-        if (route !in DEFAULT_DOCK_TABS_ORDER) return
+        if (!isValidDockEntryKey(route)) return
         updatePrefs { prefs ->
             prefs[Keys.PHONE_TAB_MIGRATED] = true
             val current = resolveCurrentDockTabs(prefs)
@@ -886,18 +961,62 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun moveDockTabToIndex(key: String, targetIndex: Int) {
+        if (!isValidDockEntryKey(key)) return
+        updatePrefs { prefs ->
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val updated = moveDockKeyToIndex(resolveCurrentDockTabs(prefs), key, targetIndex)
+            prefs[Keys.VISIBLE_DOCK_TABS] = updated.joinToString(",")
+        }
+    }
+
     suspend fun swapDockTabs(routeA: String, routeB: String) {
         if (routeA == routeB) return
         updatePrefs { prefs ->
             prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val updated = swapDockKeys(resolveCurrentDockTabs(prefs), routeA, routeB)
+            prefs[Keys.VISIBLE_DOCK_TABS] = updated.joinToString(",")
+        }
+    }
+
+    suspend fun addDockAppShortcut(packageName: String, targetIndex: Int? = null) {
+        val key = dockAppKey(packageName) ?: return
+        updatePrefs { prefs ->
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
             val current = resolveCurrentDockTabs(prefs)
-            val idxA = current.indexOf(routeA)
-            val idxB = current.indexOf(routeB)
-            if (idxA != -1 && idxB != -1) {
-                current[idxA] = routeB
-                current[idxB] = routeA
-                prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
+            if (key in current) {
+                if (targetIndex != null) {
+                    val moved = moveDockKeyToIndex(current, key, targetIndex)
+                    prefs[Keys.VISIBLE_DOCK_TABS] = moved.joinToString(",")
+                }
+                return@updatePrefs
             }
+            val safeIndex = (targetIndex ?: current.size).coerceIn(0, current.size)
+            current.add(safeIndex, key)
+            prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
+        }
+    }
+
+    suspend fun replaceDockItemWithApp(oldKey: String, packageName: String) {
+        val newKey = dockAppKey(packageName) ?: return
+        updatePrefs { prefs ->
+            prefs[Keys.PHONE_TAB_MIGRATED] = true
+            val current = resolveCurrentDockTabs(prefs)
+            val oldIdx = current.indexOf(oldKey)
+            if (oldIdx == -1) {
+                if (newKey !in current) {
+                    current.add(newKey)
+                }
+            } else {
+                val existingNewIdx = current.indexOf(newKey)
+                if (existingNewIdx != -1) {
+                    current[oldIdx] = newKey
+                    current[existingNewIdx] = oldKey
+                } else {
+                    current[oldIdx] = newKey
+                }
+            }
+            prefs[Keys.VISIBLE_DOCK_TABS] = current.joinToString(",")
         }
     }
 
@@ -1190,8 +1309,9 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCarOrientation(yawDeg: Float, pitchDeg: Float) {
-        val normYaw = ((yawDeg % 360f) + 360f) % 360f
-        val clampedPitch = pitchDeg.coerceIn(-12f, 14f)
+        val safeYaw = finiteFloat(yawDeg, 135f)
+        val normYaw = ((safeYaw % 360f) + 360f) % 360f
+        val clampedPitch = finiteFloat(pitchDeg, 0f).coerceIn(-12f, 14f)
         updatePrefs {
             it[Keys.CAR_YAW_DEG] = normYaw
             it[Keys.CAR_PITCH_DEG] = clampedPitch
@@ -1331,7 +1451,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setVehicleName(name: String) {
-        val cleaned = name.trim().ifEmpty { "هافال H9 بلاك إيديشن" }
+        val cleaned = name.trim().take(48).ifEmpty { "هافال H9 بلاك إيديشن" }
         updatePrefs { it[Keys.VEHICLE_NAME] = cleaned }
     }
 
@@ -1340,15 +1460,15 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setHudBackgroundAlpha(alpha: Float) {
-        updatePrefs { it[Keys.HUD_BG_ALPHA] = alpha.coerceIn(0.05f, 0.85f) }
+        updatePrefs { it[Keys.HUD_BG_ALPHA] = finiteFloat(alpha, 0.28f).coerceIn(0.05f, 0.85f) }
     }
 
     suspend fun setTabBackgroundAlpha(alpha: Float) {
-        updatePrefs { it[Keys.TAB_BG_ALPHA] = alpha.coerceIn(0.05f, 0.88f) }
+        updatePrefs { it[Keys.TAB_BG_ALPHA] = finiteFloat(alpha, 0.34f).coerceIn(0.05f, 0.88f) }
     }
 
     suspend fun setAllTransparency(alpha: Float) {
-        val clamped = alpha.coerceIn(0.05f, 0.85f)
+        val clamped = finiteFloat(alpha, 0.28f).coerceIn(0.05f, 0.85f)
         updatePrefs {
             it[Keys.HUD_BG_ALPHA] = clamped
             it[Keys.TAB_BG_ALPHA] = clamped
@@ -1356,11 +1476,11 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCompassCustomScale(scale: Float) {
-        updatePrefs { it[Keys.COMPASS_CUSTOM_SCALE] = scale.coerceIn(0.78f, 1.45f) }
+        updatePrefs { it[Keys.COMPASS_CUSTOM_SCALE] = finiteFloat(scale, 1.0f).coerceIn(0.78f, 1.45f) }
     }
 
     suspend fun setEyeComfortLevel(level: Float) {
-        updatePrefs { it[Keys.EYE_COMFORT_LEVEL] = level.coerceIn(0f, 0.5f) }
+        updatePrefs { it[Keys.EYE_COMFORT_LEVEL] = finiteFloat(level, 0.08f).coerceIn(0f, 0.5f) }
     }
 
     suspend fun setSelectedCityId(cityId: String) {
@@ -1394,12 +1514,12 @@ class CockpitPreferencesRepository(private val context: Context) {
     suspend fun setManualUiScale(scale: Float) {
         updatePrefs {
             it[Keys.AUTO_UI_SCALE] = false
-            it[Keys.MANUAL_UI_SCALE] = scale.coerceIn(0.82f, 1.20f)
+            it[Keys.MANUAL_UI_SCALE] = finiteFloat(scale, 1.0f).coerceIn(0.82f, 1.20f)
         }
     }
 
     suspend fun setCarSplitRatio(ratio: Float) {
-        updatePrefs { it[Keys.CAR_SPLIT_RATIO] = ratio.coerceIn(0.36f, 0.64f) }
+        updatePrefs { it[Keys.CAR_SPLIT_RATIO] = finiteFloat(ratio, 0.50f).coerceIn(0.36f, 0.64f) }
     }
 
     suspend fun setScreenMarginDp(marginDp: Int) {
@@ -1468,7 +1588,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setFontScaleMultiplier(scale: Float) {
-        updatePrefs { it[Keys.FONT_SCALE_MULTIPLIER] = scale.coerceIn(0.92f, 1.36f) }
+        updatePrefs { it[Keys.FONT_SCALE_MULTIPLIER] = finiteFloat(scale, 1.12f).coerceIn(0.92f, 1.36f) }
     }
 
     suspend fun setBoldTextEnabled(enabled: Boolean) {
@@ -1489,14 +1609,15 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setObdPreferredDevice(name: String, address: String) {
         updatePrefs {
-            it[Keys.OBD_DEVICE_NAME] = name
-            it[Keys.OBD_DEVICE_ADDRESS] = address
+            it[Keys.OBD_DEVICE_NAME] = name.trim().take(64)
+            it[Keys.OBD_DEVICE_ADDRESS] = address.trim().take(64)
         }
     }
 
     suspend fun setObdWifiEndpoint(host: String, port: Int) {
+        val safeHost = host.trim().takeIf { isValidObdWifiHost(it) } ?: "192.168.0.10"
         updatePrefs {
-            it[Keys.OBD_WIFI_HOST] = host.trim().ifEmpty { "192.168.0.10" }
+            it[Keys.OBD_WIFI_HOST] = safeHost
             it[Keys.OBD_WIFI_PORT] = port.coerceIn(1, 65535)
         }
     }
@@ -1545,7 +1666,14 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setPreferredPhoneAppPackage(packageName: String) {
-        updatePrefs { it[Keys.PREFERRED_PHONE_APP_PACKAGE] = packageName.trim() }
+        updatePrefs { it[Keys.PREFERRED_PHONE_APP_PACKAGE] = packageName.trim().take(128) }
+    }
+
+    suspend fun setPreferredNavigationAppPackage(packageName: String) {
+        val clean = packageName.trim().take(128)
+        if (clean.isEmpty() || clean == NAV_APP_BUILTIN_MAP || isValidDockAppPackage(clean)) {
+            updatePrefs { it[Keys.PREFERRED_NAVIGATION_APP_PACKAGE] = clean }
+        }
     }
 
     suspend fun setSelectedVehicleProfile(
@@ -1558,8 +1686,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val brand = VehicleBrand.fromId(brandId)
         val model = resolveVehicleModel(modelId)
         val color = VehicleColorOption.fromId(colorId)
-        val safeVariant = variantAr.trim().ifBlank { model.variantsAr.firstOrNull() ?: "بلاك إيديشن" }
-        val safeDisplayName = displayName.trim().ifBlank { buildVehicleDisplayName(model, safeVariant, color) }
+        val safeVariant = variantAr.trim().take(48).ifBlank { model.variantsAr.firstOrNull() ?: "بلاك إيديشن" }
+        val safeDisplayName = displayName.trim().take(48).ifBlank { buildVehicleDisplayName(model, safeVariant, color) }
         updatePrefs {
             it[Keys.SELECTED_VEHICLE_BRAND_ID] = brand.id
             it[Keys.SELECTED_VEHICLE_MODEL_ID] = model.id

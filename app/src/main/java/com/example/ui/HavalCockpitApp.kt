@@ -95,6 +95,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
     var showObdDeviceDialog by remember { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
+    var showNavAppPickerDialog by remember { mutableStateOf(false) }
     var isPostFirstFrame by remember { mutableStateOf(false) }
     var isAmbientEffectsReady by remember { mutableStateOf(false) }
 
@@ -105,7 +106,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             context.imageLoader
         }
         isPostFirstFrame = true
-        kotlinx.coroutines.delay(450L)
+        kotlinx.coroutines.delay(700L)
         isAmbientEffectsReady = true
     }
 
@@ -177,7 +178,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(950L)
+        kotlinx.coroutines.delay(1300L)
         val fineGranted = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
@@ -218,43 +219,23 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    fun openGoogleMaps(queryOverride: String? = null, adjacentSplit: Boolean = true) {
-        val telemetryNow = viewModel.uiState.value.telemetry
-        val lat = telemetryNow.latitude
-        val lon = telemetryNow.longitude
-        val encodedQuery = queryOverride?.takeIf { it.isNotBlank() }?.let { Uri.encode(it) }
-        val uri = when {
-            encodedQuery != null && lat != null && lon != null -> Uri.parse("geo:$lat,$lon?q=$encodedQuery")
-            encodedQuery != null -> Uri.parse("geo:0,0?q=$encodedQuery")
-            lat != null && lon != null -> Uri.parse("geo:$lat,$lon?q=$lat,$lon")
-            else -> Uri.parse("geo:0,0?q=")
-        }
-        val mapsIntent = Intent(Intent.ACTION_VIEW, uri).apply {
-            setPackage("com.google.android.apps.maps")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (adjacentSplit) {
-                addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-            }
-        }
-        try {
-            context.startActivity(mapsIntent)
-        } catch (_: Exception) {
-            val launchIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")
-            if (launchIntent != null) {
-                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (adjacentSplit) {
-                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
-                }
-                context.startActivity(launchIntent)
-            } else {
-                Toast.makeText(
-                    context,
-                    "خرائط قوقل غير مثبتة — تم فتح الخريطة الداخلية",
-                    Toast.LENGTH_SHORT
-                ).show()
+    fun openPreferredNavigationApp(queryOverride: String? = null, adjacentSplit: Boolean = true) {
+        val currentState = viewModel.uiState.value
+        val telemetryNow = currentState.telemetry
+        com.example.data.apps.DeviceAppsLoader.launchPreferredNavigationApp(
+            context = context,
+            preferredPackage = currentState.settings.preferredNavigationAppPackage,
+            latitude = telemetryNow.latitude,
+            longitude = telemetryNow.longitude,
+            queryOverride = queryOverride,
+            adjacentSplit = adjacentSplit,
+            onOpenBuiltinMap = {
+                showMiniMapOverlay = false
+                isEditLayoutMode = false
+                customizationSection = CustomizationSection.ALL
                 currentDestination = CockpitDestination.NAVIGATION
             }
-        }
+        )
     }
 
     val onBackToHomeAction = remember {
@@ -273,8 +254,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
     val onOpenScreenDimensionsAction = remember { { showScreenDimensionsDialog = true } }
-    val onLaunchExternalNavigationAction = remember(context) {
-        { openGoogleMaps(queryOverride = null, adjacentSplit = true) }
+    val onLaunchExternalNavigationAction = remember(context, viewModel) {
+        { openPreferredNavigationApp(queryOverride = null, adjacentSplit = true) }
     }
     val onDockSelectAction: (CockpitDestination) -> Unit = remember {
         { dest ->
@@ -432,7 +413,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     val opening = !showMiniMapOverlay
                                     showMiniMapOverlay = opening
                                     if (opening && state.settings.miniMapAutoLaunchGoogleMaps) {
-                                        openGoogleMaps(queryOverride = null, adjacentSplit = true)
+                                        openPreferredNavigationApp(queryOverride = null, adjacentSplit = true)
                                     }
                                 },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
@@ -560,6 +541,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 telemetry = state.telemetry,
                                                 hasLocationPermission = state.hasLocationPermission,
                                                 isInternetConnected = state.connectivity.isInternetConnected,
+                                                preferredNavAppPackage = state.settings.preferredNavigationAppPackage,
+                                                deviceApps = state.deviceApps,
+                                                onSelectPreferredNavApp = viewModel::setPreferredNavigationAppPackage,
+                                                onOpenPreferredNavApp = { query, adjacent ->
+                                                    openPreferredNavigationApp(queryOverride = query, adjacentSplit = adjacent)
+                                                },
                                                 onRequestLocationPermission = requestLocationPermissions
                                             )
                                         }
@@ -732,7 +719,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 state.settings.tabBackgroundAlpha,
                                 state.settings.bottomBarIconsScale,
                                 state.settings.visibleDockTabs,
-                                state.deviceApps.size,
+                                state.deviceApps,
+                                state.settings.preferredNavigationAppPackage,
                                 state.music.currentTrack.title,
                                 oilRemainingPercent,
                                 state.telemetry.engineTempC,
@@ -751,7 +739,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     oilRemainingPercent = oilRemainingPercent,
                                     engineTempC = state.telemetry.engineTempC,
                                     frontLeftTirePsi = state.telemetry.frontLeftTire.pressurePsi,
-                                    isBluetoothConnected = state.connectivity.isBluetoothConnected
+                                    isBluetoothConnected = state.connectivity.isBluetoothConnected,
+                                    deviceApps = state.deviceApps,
+                                    preferredNavigationAppPackage = state.settings.preferredNavigationAppPackage
                                 )
                             }
 
@@ -763,10 +753,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 availableWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp).coerceAtLeast(240.dp),
                                 onSelect = onDockSelectAction,
                                 onLaunchExternalNavigation = onLaunchExternalNavigationAction,
+                                onSelectPreferredNavApp = viewModel::setPreferredNavigationAppPackage,
                                 onOpenLayoutEditor = onOpenLayoutEditorAction,
                                 onMoveDockTab = viewModel::moveDockTab,
+                                onMoveDockTabToIndex = viewModel::moveDockTabToIndex,
                                 onSwapDockTabs = viewModel::swapDockTabs,
-                                onSetDockTabVisible = viewModel::setDockTabVisible
+                                onSetDockTabVisible = viewModel::setDockTabVisible,
+                                onAddDockAppShortcut = viewModel::addDockAppShortcut,
+                                onReplaceDockItemWithApp = viewModel::replaceDockItemWithApp
                             )
                         }
 
@@ -776,6 +770,15 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             accent = activeAccent,
                             alpha = state.settings.hudBackgroundAlpha
                         )
+                        val preferredNavLabel = remember(
+                            state.settings.preferredNavigationAppPackage,
+                            state.deviceApps
+                        ) {
+                            com.example.data.apps.resolvePreferredNavigationDisplayName(
+                                preferredPackage = state.settings.preferredNavigationAppPackage,
+                                installedApps = state.deviceApps
+                            )
+                        }
                         AnimatedVisibility(
                             visible = showMiniMapOverlay,
                             enter = fadeIn(),
@@ -802,8 +805,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     currentDestination = CockpitDestination.NAVIGATION
                                 },
                                 onOpenGoogleMaps = { query, adjacent ->
-                                    openGoogleMaps(queryOverride = query, adjacentSplit = adjacent)
+                                    openPreferredNavigationApp(queryOverride = query, adjacentSplit = adjacent)
                                 },
+                                preferredNavAppLabel = preferredNavLabel,
+                                onOpenNavAppPicker = { showNavAppPickerDialog = true },
                                 onDismiss = { showMiniMapOverlay = false }
                             )
                         }
@@ -878,6 +883,18 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 settings = state.settings,
                                 onConfirmSelection = viewModel::setSelectedVehicleProfile,
                                 onDismiss = { showVehicleSelectorDialog = false }
+                            )
+                        }
+
+                        if (showNavAppPickerDialog) {
+                            com.example.ui.components.NavigationAppPickerDialog(
+                                currentPreferredPackage = state.settings.preferredNavigationAppPackage,
+                                deviceApps = state.deviceApps,
+                                onSelectNavigationApp = viewModel::setPreferredNavigationAppPackage,
+                                onLaunchNow = {
+                                    openPreferredNavigationApp(queryOverride = null, adjacentSplit = true)
+                                },
+                                onDismiss = { showNavAppPickerDialog = false }
                             )
                         }
                     }

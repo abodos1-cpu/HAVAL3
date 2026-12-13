@@ -1,10 +1,20 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.audio.isSafeAudioStreamUrl
+import com.example.data.audio.isSafeLocalAudioUri
+import com.example.data.update.ApkInstallStatusBus
+import com.example.data.update.ApkInstallStatusReceiver
 import com.example.data.update.AppUpdateChecker
+import com.example.data.update.AppUpdateInstaller
 import com.example.data.update.UpdateCheckState
+import com.example.ui.components.isAllowedWebMapNavigation
+import com.example.ui.components.isAllowedWebMapOrigin
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,5 +91,54 @@ class ExampleRobolectricTest {
             android.content.pm.PackageInstaller.STATUS_SUCCESS,
             emitted?.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -1)
         )
+
+        // Spoofed/mismatched action broadcast must be ignored
+        val spoofIntent = Intent("com.evil.SPOOFED_ACTION").apply {
+            putExtra("spoof_marker", "untrusted_payload")
+        }
+        receiver.onReceive(context, spoofIntent)
+        assertTrue(
+            ApkInstallStatusBus.events.replayCache.none {
+                it.getStringExtra("spoof_marker") == "untrusted_payload"
+            }
+        )
+    }
+
+    @Test
+    fun webMapConfinementAudioSchemesAndInstallerFileGuardsWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // WebView origin and navigation confinement
+        assertTrue(isAllowedWebMapOrigin("https://localhost"))
+        assertTrue(isAllowedWebMapOrigin("https://localhost/"))
+        assertFalse(isAllowedWebMapOrigin("http://localhost"))
+        assertFalse(isAllowedWebMapOrigin("https://localhost:8080"))
+        assertFalse(isAllowedWebMapOrigin("https://evil.com"))
+        assertFalse(isAllowedWebMapOrigin("file:///"))
+
+        assertTrue(isAllowedWebMapNavigation(Uri.parse("https://localhost/index.html")))
+        assertFalse(isAllowedWebMapNavigation(Uri.parse("https://evil.example/phish")))
+        assertFalse(isAllowedWebMapNavigation(Uri.parse("file:///etc/passwd")))
+        assertFalse(isAllowedWebMapNavigation(Uri.parse("javascript:alert(1)")))
+
+        // Audio HTTPS & URI scheme validation
+        assertTrue(isSafeAudioStreamUrl("https://backup.qurango.net/radio/makkah"))
+        assertFalse(isSafeAudioStreamUrl("http://insecure.example/stream.mp3"))
+        assertFalse(isSafeAudioStreamUrl("file:///sdcard/evil.mp3"))
+        assertFalse(isSafeAudioStreamUrl("https://example.com/a b.mp3"))
+
+        assertTrue(isSafeLocalAudioUri(Uri.parse("content://media/external/audio/media/42")))
+        assertTrue(isSafeLocalAudioUri(Uri.parse("android.resource://com.example/raw/bell")))
+        assertFalse(isSafeLocalAudioUri(Uri.parse("file:///data/data/com.example/files/secret")))
+        assertFalse(isSafeLocalAudioUri(Uri.parse("http://example.com/audio.mp3")))
+
+        // APK filename sanitization & file:// prompt intent rejection
+        assertEquals("car-launcher-v3.4.apk", AppUpdateInstaller.sanitizeExportFileName("../../car-launcher-v3.4"))
+        assertEquals("update_1.apk", AppUpdateInstaller.sanitizeExportFileName("../evil dir/update?1.apk"))
+
+        val unsafePrompt = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse("file:///sdcard/Download/fake.apk"), AppUpdateInstaller.APK_MIME_TYPE)
+        }
+        assertFalse(AppUpdateInstaller.isSafePackageInstallerPromptIntent(context, unsafePrompt))
     }
 }

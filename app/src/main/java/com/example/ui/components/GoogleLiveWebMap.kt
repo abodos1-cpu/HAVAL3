@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.annotation.SuppressLint
+import android.net.Uri
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -24,6 +25,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import java.util.Locale
+
+internal fun isAllowedWebMapOrigin(origin: String?): Boolean {
+    if (origin.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(origin.trim()) }.getOrNull() ?: return false
+    return uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("localhost", ignoreCase = true) &&
+        uri.port == -1 &&
+        uri.userInfo.isNullOrEmpty()
+}
+
+internal fun isAllowedWebMapNavigation(uri: Uri?): Boolean {
+    if (uri == null) return false
+    return uri.scheme.equals("https", ignoreCase = true) &&
+        uri.host.equals("localhost", ignoreCase = true) &&
+        uri.port == -1 &&
+        uri.userInfo.isNullOrEmpty()
+}
 
 enum class LiveMapStyleMode(val id: String, val labelAr: String, val googleLayer: String) {
     NIGHT_TRAFFIC("night", "ليلي + زحام", "m,traffic"),
@@ -103,8 +121,14 @@ fun GoogleLiveWebMap(
                 domStorageEnabled = true
                 loadsImagesAutomatically = true
                 blockNetworkImage = false
+                allowFileAccess = false
+                allowContentAccess = false
+                @Suppress("DEPRECATION")
+                allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                allowUniversalAccessFromFileURLs = false
                 setGeolocationEnabled(true)
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 cacheMode = WebSettings.LOAD_DEFAULT
                 builtInZoomControls = false
                 displayZoomControls = false
@@ -141,11 +165,18 @@ fun GoogleLiveWebMap(
                     origin: String?,
                     callback: GeolocationPermissions.Callback?
                 ) {
-                    callback?.invoke(origin, true, false)
+                    callback?.invoke(origin, isAllowedWebMapOrigin(origin), false)
                 }
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    return !isAllowedWebMapNavigation(request?.url)
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     isPageReady = true
                 }
@@ -173,7 +204,9 @@ fun GoogleLiveWebMap(
 
     val lastSentPose = remember { doubleArrayOf(Double.NaN, Double.NaN, Double.NaN, Double.NaN) }
     LaunchedEffect(isPageReady, latitude, longitude, bearingDeg, speedKmh) {
-        if (!isPageReady) return@LaunchedEffect
+        if (!isPageReady || !latitude.isFinite() || !longitude.isFinite() || !bearingDeg.isFinite()) {
+            return@LaunchedEffect
+        }
         val prevLat = lastSentPose[0]
         val prevLon = lastSentPose[1]
         val prevBearing = lastSentPose[2]
@@ -228,8 +261,9 @@ fun GoogleLiveWebMap(
     DisposableEffect(webView) {
         onDispose {
             try {
-                webView.removeJavascriptInterface("AndroidMapBridge")
                 webView.stopLoading()
+                webView.removeJavascriptInterface("AndroidMapBridge")
+                webView.removeAllViews()
                 webView.destroy()
             } catch (_: Exception) {
             }

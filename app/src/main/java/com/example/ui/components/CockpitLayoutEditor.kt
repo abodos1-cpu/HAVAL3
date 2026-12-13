@@ -56,8 +56,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -212,7 +215,9 @@ fun CockpitLayoutEditorContent(
 ) {
     val accent = LocalCockpitAccent.current
     val context = LocalContext.current
-    val isDefaultLauncher = LauncherUtils.isDefaultHomeLauncher(context)
+    val isDefaultLauncher by produceState(initialValue = false, key1 = context) {
+        value = withContext(Dispatchers.IO) { LauncherUtils.isDefaultHomeLauncher(context) }
+    }
     var activeSection by remember { mutableStateOf(LayoutEditorSection.DOCK_TABS) }
 
     Column(
@@ -390,13 +395,17 @@ fun CockpitLayoutEditorContent(
             }
 
             LayoutEditorSection.DOCK_TABS -> {
-                Text("إظهار أو إخفاء وترتيب تبويبات الشريط السفلي:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Text("إظهار أو إخفاء وترتيب تبويبات واختصارات الشريط السفلي:", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                 val orderedRoutes = settings.visibleDockTabs + DEFAULT_DOCK_TABS_ORDER.filterNot { it in settings.visibleDockTabs }
                 orderedRoutes.forEach { route ->
-                    val meta = layoutTabsMeta.firstOrNull { it.route == route } ?: return@forEach
+                    val shortcutPkg = com.example.data.preferences.parseDockAppPackage(route)
+                    val meta = layoutTabsMeta.firstOrNull { it.route == route }
+                    if (meta == null && shortcutPkg == null) return@forEach
                     val isVisible = route in settings.visibleDockTabs
-                    val tabColor = settings.tabColors.colorForRoute(route)
+                    val tabColor = if (meta != null) settings.tabColors.colorForRoute(route) else accent.primary
                     val visibleIndex = settings.visibleDockTabs.indexOf(route)
+                    val displayTitle = meta?.titleAr ?: shortcutPkg!!.substringAfterLast('.')
+                    val subtitleText = if (meta != null) "اضغط للفتح السريع" else "اختصار تطبيق: $shortcutPkg"
 
                     Surface(
                         color = if (isVisible) CockpitCardElevated else CockpitCard.copy(alpha = 0.7f),
@@ -415,13 +424,20 @@ fun CockpitLayoutEditorContent(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onNavigate(meta.destination) }
+                                    .clickable(enabled = meta != null) {
+                                        meta?.let { onNavigate(it.destination) }
+                                    }
                                     .padding(vertical = 6.dp)
                             ) {
-                                Icon(meta.icon, contentDescription = meta.titleAr, tint = tabColor, modifier = Modifier.size(20.dp))
+                                Icon(
+                                    imageVector = meta?.icon ?: Icons.Rounded.Apps,
+                                    contentDescription = displayTitle,
+                                    tint = tabColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
                                 Column {
-                                    Text(meta.titleAr, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("اضغط للفتح السريع", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(displayTitle, style = MaterialTheme.typography.titleSmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(subtitleText, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 

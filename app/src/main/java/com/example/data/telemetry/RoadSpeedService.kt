@@ -5,9 +5,11 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -359,6 +361,7 @@ internal fun resolveEffectiveOsmSpeedLimit(
 class RoadSpeedService(private val context: Context) {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -378,6 +381,7 @@ class RoadSpeedService(private val context: Context) {
         val elements: JSONArray
     )
 
+    private val cacheLock = Any()
     private var cachedTile: CachedOverpassTile? = null
     private var lastNominatimLat: Double? = null
     private var lastNominatimLon: Double? = null
@@ -390,6 +394,9 @@ class RoadSpeedService(private val context: Context) {
         bearingDeg: Float? = null,
         speedKmh: Int = 0
     ): RoadSpeedInfo? = withContext(Dispatchers.IO) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            return@withContext null
+        }
         val osmInfo = queryOverpassRoad(lat, lon, bearingDeg, speedKmh)
         val nominatimCandidate = if (osmInfo == null || osmInfo.streetName.isNullOrBlank()) {
             queryNominatimRoadCandidate(lat, lon, speedKmh)
@@ -447,7 +454,7 @@ class RoadSpeedService(private val context: Context) {
         speedKmh: Int
     ): OsmRoadCandidate? {
         val now = System.currentTimeMillis()
-        val tile = cachedTile
+        val tile = synchronized(cacheLock) { cachedTile }
         if (tile != null && (now - tile.fetchedAtMillis) < 90_000L) {
             val res = FloatArray(1)
             Location.distanceBetween(tile.centerLat, tile.centerLon, lat, lon, res)
@@ -474,7 +481,9 @@ class RoadSpeedService(private val context: Context) {
         for (url in endpoints) {
             val elements = fetchOverpassElements(url)
             if (elements != null && elements.length() > 0) {
-                cachedTile = CachedOverpassTile(lat, lon, now, elements)
+                synchronized(cacheLock) {
+                    cachedTile = CachedOverpassTile(lat, lon, now, elements)
+                }
                 val evaluated = evaluateElements(elements, lat, lon, bearingDeg, speedKmh)
                 if (evaluated != null) return evaluated
             }
@@ -495,7 +504,8 @@ class RoadSpeedService(private val context: Context) {
                 val root = JSONObject(body)
                 root.optJSONArray("elements")
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             null
         }
     }
@@ -727,12 +737,17 @@ class RoadSpeedService(private val context: Context) {
 
     private fun queryNominatimRoadCandidate(lat: Double, lon: Double, speedKmh: Int): OsmRoadCandidate? {
         val now = System.currentTimeMillis()
-        val prevLat = lastNominatimLat
-        val prevLon = lastNominatimLon
-        if (prevLat != null && prevLon != null && (now - lastNominatimMillis) < 12_000L) {
+        val cachedSnapshot = synchronized(cacheLock) {
+            val prevLat = lastNominatimLat
+            val prevLon = lastNominatimLon
+            if (prevLat != null && prevLon != null && (now - lastNominatimMillis) < 12_000L) {
+                Triple(prevLat, prevLon, lastNominatimCandidate)
+            } else null
+        }
+        if (cachedSnapshot != null) {
             val res = FloatArray(1)
-            Location.distanceBetween(prevLat, prevLon, lat, lon, res)
-            if (res[0] < 70f) return lastNominatimCandidate
+            Location.distanceBetween(cachedSnapshot.first, cachedSnapshot.second, lat, lon, res)
+            if (res[0] < 70f) return cachedSnapshot.third
         }
         return try {
             val url = "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$lat&lon=$lon&zoom=16&addressdetails=1&extratags=1&namedetails=1&accept-language=ar"
@@ -790,13 +805,16 @@ class RoadSpeedService(private val context: Context) {
                     isExplicitMaxSpeed = isExplicit,
                     highwayType = highwayType
                 )
-                lastNominatimLat = lat
-                lastNominatimLon = lon
-                lastNominatimMillis = now
-                lastNominatimCandidate = candidate
+                synchronized(cacheLock) {
+                    lastNominatimLat = lat
+                    lastNominatimLon = lon
+                    lastNominatimMillis = now
+                    lastNominatimCandidate = candidate
+                }
                 candidate
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             null
         }
     }
@@ -828,7 +846,8 @@ class RoadSpeedService(private val context: Context) {
                             it.length >= 4
                     }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             null
         }
     }

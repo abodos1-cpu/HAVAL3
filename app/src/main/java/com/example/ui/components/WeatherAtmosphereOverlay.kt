@@ -206,27 +206,50 @@ fun WeatherAtmosphereOverlay(
         }
     }
 
-    val transition = rememberInfiniteTransition(label = "weather_atmosphere_overlay")
-    val flowPhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = LinearEasing)
-        ),
-        label = "weather_flow_phase"
-    )
-    val driftPhase by transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "weather_cloud_drift_phase"
-    )
+    val edgeOnly = effectStyle == WeatherScreenEffectStyle.MINIMAL_EDGE_AURA
+    val needsFlowAnimation = when (renderCondition) {
+        EffectiveWeatherCondition.RAIN,
+        EffectiveWeatherCondition.STORM,
+        EffectiveWeatherCondition.DUST,
+        EffectiveWeatherCondition.SNOW -> true
+        EffectiveWeatherCondition.CLEAR_NIGHT -> !edgeOnly
+        EffectiveWeatherCondition.CLOUDY,
+        EffectiveWeatherCondition.CLEAR_DAY -> false
+    }
+    val needsDriftAnimation = renderCondition == EffectiveWeatherCondition.CLOUDY && !edgeOnly
+
+    val transition = if (needsFlowAnimation || needsDriftAnimation) {
+        rememberInfiniteTransition(label = "weather_atmosphere_overlay")
+    } else {
+        null
+    }
+    val flowPhase = if (needsFlowAnimation && transition != null) {
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = LinearEasing)
+            ),
+            label = "weather_flow_phase"
+        ).value
+    } else {
+        0f
+    }
+    val driftPhase = if (needsDriftAnimation && transition != null) {
+        transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "weather_cloud_drift_phase"
+        ).value
+    } else {
+        0f
+    }
 
     val ribbonPath = remember { Path() }
-    val edgeOnly = effectStyle == WeatherScreenEffectStyle.MINIMAL_EDGE_AURA
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width

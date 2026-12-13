@@ -6,7 +6,10 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -20,6 +23,19 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal fun isSafeAudioStreamUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return false
+    val trimmed = url.trim()
+    if (trimmed.any(Char::isWhitespace)) return false
+    return trimmed.startsWith("https://", ignoreCase = true)
+}
+
+internal fun isSafeLocalAudioUri(uri: Uri?): Boolean {
+    if (uri == null) return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    return scheme == "content" || scheme == "android.resource"
+}
 
 enum class QuranStationCategory(val id: String, val labelAr: String) {
     ALL("all", "الكل"),
@@ -215,9 +231,24 @@ class CarAudioEngine(
         .newSingleThreadExecutor { r -> Thread(r, "HavalAudioPlayerThread").apply { isDaemon = true } }
         .asCoroutineDispatcher()
     private val playbackRequestSeq = AtomicLong(0L)
+    private val localTrackSeq = AtomicLong(0L)
+    private val isReleased = AtomicBoolean(false)
 
     private var tickerJob: Job? = null
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
+
+    private fun launchOnPlayerDispatcher(block: suspend () -> Unit) {
+        if (isReleased.get()) return
+        try {
+            scope.launch(playerDispatcher) {
+                if (!isReleased.get()) {
+                    block()
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+        }
+    }
 
     fun selectCategory(category: QuranStationCategory) {
         _state.update { it.copy(selectedCategory = category) }
@@ -288,7 +319,7 @@ class CarAudioEngine(
         val duration = currentTrack.durationSeconds
         val targetSec = (fraction.coerceIn(0f, 1f) * duration).toInt()
         _state.update { it.copy(positionSeconds = targetSec) }
-        scope.launch(playerDispatcher) {
+        launchOnPlayerDispatcher {
             try {
                 mediaPlayer?.seekTo(targetSec * 1000)
             } catch (_: Exception) {
@@ -297,9 +328,9 @@ class CarAudioEngine(
     }
 
     fun setVolume(volume: Float) {
-        val clamped = volume.coerceIn(0f, 1f)
+        val clamped = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.85f
         _state.update { it.copy(volume = clamped) }
-        scope.launch(playerDispatcher) {
+        launchOnPlayerDispatcher {
             try {
                 mediaPlayer?.setVolume(clamped, clamped)
             } catch (_: Exception) {
@@ -316,10 +347,20 @@ class CarAudioEngine(
     }
 
     fun addLocalAudioUri(uri: Uri) {
+        if (!isSafeLocalAudioUri(uri)) {
+            _state.update {
+                it.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    streamErrorAr = "مصدر الملف الصوتي غير مدعوم أمنياً"
+                )
+            }
+            return
+        }
         scope.launch(Dispatchers.IO) {
             val name = queryDisplayName(uri) ?: "تلاوة محلية"
             val customTrack = AudioTrackItem(
-                id = "local_${System.currentTimeMillis()}",
+                id = "local_${System.currentTimeMillis()}_${localTrackSeq.incrementAndGet()}",
                 title = name.substringBeforeLast('.'),
                 artist = "ملف صوتي من الجهاز",
                 category = QuranStationCategory.LOCAL,
@@ -353,44 +394,52 @@ class CarAudioEngine(
     }
 
     private fun startPlayback() {
+        if (isReleased.get()) return
         val track = _state.value.currentTrack
         val reqId = playbackRequestSeq.incrementAndGet()
         tickerJob?.cancel()
         _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
 
-        if (track.uri == null && track.streamUrl.isNullOrBlank()) {
+        val validUri = isSafeLocalAudioUri(track.uri)
+        val validUrl = isSafeAudioStreamUrl(track.streamUrl)
+        if (!validUri && !validUrl) {
             stopPlaybackResources(bumpSeq = false)
             _state.update {
                 it.copy(
                     isPlaying = false,
                     isBuffering = false,
-                    streamErrorAr = "لا يوجد رابط بث متاح لهذه القناة"
+                    streamErrorAr = "رابط البث غير صالح أو غير آمن"
                 )
             }
             return
         }
 
         // All MediaPlayer teardown and setup runs off the Main Thread on playerDispatcher
-        scope.launch(playerDispatcher) {
+        launchOnPlayerDispatcher {
             releasePlayerOnWorker()
-            if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launch
+            if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launchOnPlayerDispatcher
             createAndPreparePlayerOnWorker(track, reqId)
         }
 
         tickerJob = scope.launch {
-            while (isActive && _state.value.isPlaying) {
+            while (isActive && _state.value.isPlaying && !isReleased.get()) {
                 delay(1000L)
                 val current = _state.value
-                if (!current.isPlaying || current.isBuffering) continue
+                if (!current.isPlaying || current.isBuffering || isReleased.get()) continue
 
-                val mpPos = withContext(playerDispatcher) {
-                    mediaPlayer?.let { mp ->
-                        try {
-                            if (mp.isPlaying) mp.currentPosition / 1000 else null
-                        } catch (_: Exception) {
-                            null
+                val mpPos = try {
+                    withContext(playerDispatcher) {
+                        mediaPlayer?.let { mp ->
+                            try {
+                                if (mp.isPlaying) mp.currentPosition / 1000 else null
+                            } catch (_: Exception) {
+                                null
+                            }
                         }
                     }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    null
                 }
                 val nextPos = mpPos ?: (current.positionSeconds + 1)
                 if (!current.currentTrack.isLiveStream &&
@@ -437,22 +486,22 @@ class CarAudioEngine(
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                if (track.uri != null) {
-                    setDataSource(context, track.uri)
-                } else if (!track.streamUrl.isNullOrBlank()) {
-                    setDataSource(track.streamUrl)
+                if (isSafeLocalAudioUri(track.uri)) {
+                    setDataSource(context, track.uri!!)
+                } else if (isSafeAudioStreamUrl(track.streamUrl)) {
+                    setDataSource(track.streamUrl!!)
+                } else {
+                    throw IllegalArgumentException("Unsupported media source")
                 }
                 setOnPreparedListener { player ->
-                    if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
-                        scope.launch(playerDispatcher) {
-                            try {
-                                player.reset()
-                            } catch (_: Exception) {
-                            }
-                            try {
-                                player.release()
-                            } catch (_: Exception) {
-                            }
+                    if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
+                        try {
+                            player.reset()
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            player.release()
+                        } catch (_: Exception) {
                         }
                         return@setOnPreparedListener
                     }
@@ -533,16 +582,24 @@ class CarAudioEngine(
         }
         tickerJob?.cancel()
         _state.update { it.copy(isBuffering = false) }
-        scope.launch(playerDispatcher) {
+        launchOnPlayerDispatcher {
             releasePlayerOnWorker()
         }
     }
 
     fun release() {
-        stopPlaybackResources()
-        scope.launch(playerDispatcher) {
+        if (!isReleased.compareAndSet(false, true)) return
+        playbackRequestSeq.incrementAndGet()
+        tickerJob?.cancel()
+        _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        try {
+            scope.launch(playerDispatcher) {
+                releasePlayerOnWorker()
+                runCatching { playerDispatcher.close() }
+            }
+        } catch (_: RejectedExecutionException) {
             releasePlayerOnWorker()
-            playerDispatcher.close()
+            runCatching { playerDispatcher.close() }
         }
     }
 }

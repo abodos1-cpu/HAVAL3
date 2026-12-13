@@ -9,9 +9,12 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
+import okhttp3.ConnectionSpec
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -86,9 +89,12 @@ object AppUpdateChecker {
     const val EXPECTED_SIGNING_SHA256_PREFIX = "F0:75:A6:B4"
 
     private const val MIN_VALID_APK_BYTES = 1_000_000L
+    internal const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
+    private val VALID_RELEASE_TAG_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
@@ -141,7 +147,8 @@ object AppUpdateChecker {
                     currentVersionCode = currentVersionCode
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             checkLatestReleaseViaWebRedirect(currentVersionName, currentVersionCode)
                 ?: UpdateCheckState.Error("تعذر فحص التحديثات. تحقق من اتصال الإنترنت في شاشة السيارة.")
         }
@@ -205,7 +212,10 @@ object AppUpdateChecker {
             .substringBefore('#')
             .trim('/')
             .trim()
-        return tail.takeIf { it.isNotEmpty() && !it.equals("latest", ignoreCase = true) }
+        if (tail.isEmpty() || tail.equals("latest", ignoreCase = true) || tail.contains("..")) {
+            return null
+        }
+        return tail.takeIf { VALID_RELEASE_TAG_REGEX.matches(it) }
     }
 
     suspend fun downloadAndVerifyApk(
@@ -251,6 +261,11 @@ object AppUpdateChecker {
                 }
 
                 val totalBytes = body.contentLength().coerceAtLeast(-1L)
+                if (totalBytes > MAX_VALID_APK_BYTES) {
+                    return@withContext ApkDownloadResult.Failed(
+                        "حجم ملف التحديث يتجاوز الحد الأقصى المسموح به."
+                    )
+                }
                 var downloadedBytes = 0L
                 var lastReportedBytes = 0L
 
@@ -260,8 +275,14 @@ object AppUpdateChecker {
                         while (true) {
                             val read = input.read(buffer)
                             if (read == -1) break
-                            output.write(buffer, 0, read)
                             downloadedBytes += read
+                            if (downloadedBytes > MAX_VALID_APK_BYTES) {
+                                runCatching { partFile.delete() }
+                                return@withContext ApkDownloadResult.Failed(
+                                    "تجاوز حجم التنزيل الحد الأقصى المسموح به وتم إيقافه."
+                                )
+                            }
+                            output.write(buffer, 0, read)
                             if (downloadedBytes - lastReportedBytes >= 131_072L ||
                                 (totalBytes > 0L && downloadedBytes >= totalBytes)
                             ) {
@@ -302,6 +323,7 @@ object AppUpdateChecker {
             verifyApkArchive(context, finalApkFile)
         } catch (e: Exception) {
             runCatching { partFile.delete() }
+            if (e is CancellationException) throw e
             ApkDownloadResult.Failed(
                 "فشل تنزيل التحديث: ${e.localizedMessage ?: "خطأ في الاتصال"}."
             )
@@ -379,12 +401,17 @@ object AppUpdateChecker {
             )
         }
 
+        val archiveDigests = extractSigningSha256HexList(archiveInfo)
+        val installedDigests = getInstalledSigningSha256HexList(context)
+        if (archiveDigests.isEmpty()) {
+            runCatching { apkFile.delete() }
+            return ApkDownloadResult.Failed(
+                "حزمة التحديث غير موقّعة رقمياً أو تعذر التحقق من شهادتها."
+            )
+        }
         val archiveSigPrefix = extractSigningPrefixFromPackageInfo(archiveInfo)
         val installedSigPrefix = getInstalledSigningSha256Prefix(context)
-        val isSigCompatible =
-            installedSigPrefix == null ||
-                archiveSigPrefix == null ||
-                installedSigPrefix.equals(archiveSigPrefix, ignoreCase = true)
+        val isSigCompatible = isArchiveSignatureCompatible(installedDigests, archiveDigests)
 
         return ApkDownloadResult.ReadyToInstall(
             apkFile = apkFile,
@@ -489,29 +516,61 @@ object AppUpdateChecker {
 
     internal fun sanitizeRepoUrl(url: String): String? {
         val trimmed = url.trim()
-        return if (
-            trimmed.startsWith("https://github.com/$GITHUB_OWNER/$GITHUB_REPO/") ||
-            trimmed == "https://github.com/$GITHUB_OWNER/$GITHUB_REPO"
-        ) {
-            trimmed
+        if (trimmed.isEmpty() || trimmed.any(Char::isWhitespace) || trimmed.contains("..")) {
+            return null
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "https" || !parsed.host.equals("github.com", ignoreCase = true)) {
+            return null
+        }
+        if (parsed.encodedUsername.isNotEmpty() || parsed.encodedPassword.isNotEmpty()) {
+            return null
+        }
+        val basePath = "/$GITHUB_OWNER/$GITHUB_REPO"
+        val path = parsed.encodedPath
+        return if (path == basePath || path.startsWith("$basePath/")) {
+            parsed.toString()
         } else {
             null
         }
     }
 
+    internal fun isArchiveSignatureCompatible(
+        installedSha256Digests: List<String>,
+        archiveSha256Digests: List<String>
+    ): Boolean {
+        if (installedSha256Digests.isEmpty() || archiveSha256Digests.isEmpty()) {
+            return false
+        }
+        return installedSha256Digests.any { installed ->
+            archiveSha256Digests.any { archive -> installed.equals(archive, ignoreCase = true) }
+        }
+    }
+
     @Suppress("DEPRECATION")
-    private fun extractSigningPrefixFromPackageInfo(info: android.content.pm.PackageInfo): String? {
-        val rawBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+    private fun extractRawSigningCertBytes(info: android.content.pm.PackageInfo): List<ByteArray> {
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val signingInfo = info.signingInfo
-            val sigs = signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+            signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
                 ?: signingInfo?.signingCertificateHistory?.takeIf { it.isNotEmpty() }
                 ?: info.signatures?.takeIf { it.isNotEmpty() }
-            sigs?.firstOrNull()?.toByteArray()
         } else {
-            info.signatures?.takeIf { it.isNotEmpty() }?.firstOrNull()?.toByteArray()
+            info.signatures?.takeIf { it.isNotEmpty() }
         }
-        val bytes = rawBytes ?: return null
+        return sigs?.map { it.toByteArray() }.orEmpty()
+    }
+
+    private fun extractSigningSha256HexList(info: android.content.pm.PackageInfo): List<String> =
+        extractRawSigningCertBytes(info).map(::computeSha256Hex)
+
+    private fun extractSigningPrefixFromPackageInfo(info: android.content.pm.PackageInfo): String? {
+        val bytes = extractRawSigningCertBytes(info).firstOrNull() ?: return null
         return computeSha256Prefix(bytes)
+    }
+
+    internal fun computeSha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString(":") { b -> "%02X".format(b) }
     }
 
     internal fun computeSha256Prefix(bytes: ByteArray): String {
@@ -520,19 +579,36 @@ object AppUpdateChecker {
     }
 
     @Suppress("DEPRECATION")
-    fun getInstalledSigningSha256Prefix(context: Context): String? {
-        return try {
-            val pm = context.packageManager
-            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                PackageManager.GET_SIGNING_CERTIFICATES
-            } else {
-                PackageManager.GET_SIGNATURES
-            }
-            val info = pm.getPackageInfo(context.packageName, flags)
-            extractSigningPrefixFromPackageInfo(info)
-        } catch (_: Exception) {
-            null
+    private fun getInstalledPackageInfoWithSigners(context: Context): android.content.pm.PackageInfo? {
+        val pm = context.packageManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+                )
+            }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                }.getOrNull()
+                ?: runCatching {
+                    pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                }.getOrNull()
+        } else {
+            runCatching {
+                pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+            }.getOrNull()
         }
+    }
+
+    fun getInstalledSigningSha256HexList(context: Context): List<String> {
+        val info = getInstalledPackageInfoWithSigners(context) ?: return emptyList()
+        return extractSigningSha256HexList(info)
+    }
+
+    fun getInstalledSigningSha256Prefix(context: Context): String? {
+        val info = getInstalledPackageInfoWithSigners(context) ?: return null
+        return extractSigningPrefixFromPackageInfo(info)
     }
 
     fun isMatchingExpectedSignature(prefix: String?): Boolean =

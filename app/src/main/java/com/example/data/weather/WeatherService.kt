@@ -1,7 +1,9 @@
 package com.example.data.weather
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionSpec
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -45,6 +47,7 @@ sealed interface WeatherUiState {
 class WeatherService {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -56,6 +59,9 @@ class WeatherService {
         cityNameAr: String,
         isFromGps: Boolean
     ): WeatherUiState = withContext(Dispatchers.IO) {
+        if (!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0) {
+            return@withContext WeatherUiState.Error(cityNameAr, "إحداثيات غير صالحة")
+        }
         try {
             val url =
                 "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,weather_code,wind_speed_10m,is_day"
@@ -83,7 +89,8 @@ class WeatherService {
                     isFromGps = isFromGps
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
             WeatherUiState.Error(cityNameAr, "غير متصل")
         }
     }

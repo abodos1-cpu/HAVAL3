@@ -99,7 +99,7 @@ class SystemConnectivityMonitor(private val context: Context) {
                 addAction("android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED")
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
+                context.registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 context.registerReceiver(bluetoothReceiver, filter)

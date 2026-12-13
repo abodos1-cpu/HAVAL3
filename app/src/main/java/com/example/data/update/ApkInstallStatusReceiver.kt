@@ -21,6 +21,8 @@ object ApkInstallStatusBus {
 
 class ApkInstallStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val expectedAction = "${context.packageName}.ACTION_APK_INSTALL_STATUS"
+        if (intent.action != expectedAction) return
         ApkInstallStatusBus.emit(intent)
     }
 }

@@ -26,12 +26,17 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // Configure hidden system bars synchronously before setContent/initial ViewRootImpl attach
-        // so WMS does not trigger a delayed inset-resize SurfaceSyncGroup mid-startup.
-        hideSystemBars()
+
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
 
         setContent {
             HavalCockpitApp(viewModel = cockpitViewModel)
+        }
+
+        window.decorView.post {
+            hideSystemBarsIfVisible(force = true)
         }
     }
 
@@ -41,23 +46,23 @@ class MainActivity : ComponentActivity() {
             val now = android.os.SystemClock.uptimeMillis()
             if (lastSystemBarHideMillis != 0L && now - lastSystemBarHideMillis < 2500L) return
             window.decorView.post {
-                if (!isFinishing && !isDestroyed) {
-                    val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
-                    val barsVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) == true ||
-                        rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) == true
-                    if (barsVisible) {
-                        hideSystemBars()
-                    }
-                }
+                hideSystemBarsIfVisible(force = false)
             }
         }
     }
 
-    private fun hideSystemBars() {
+    private fun hideSystemBarsIfVisible(force: Boolean) {
+        if (isFinishing || isDestroyed) return
+        val rootInsets = ViewCompat.getRootWindowInsets(window.decorView)
+        val barsVisible = if (rootInsets != null) {
+            rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+                rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            force
+        }
+        if (!barsVisible && !force) return
         lastSystemBarHideMillis = android.os.SystemClock.uptimeMillis()
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.systemBars())
+        WindowCompat.getInsetsController(window, window.decorView)
+            .hide(WindowInsetsCompat.Type.systemBars())
     }
 }

@@ -37,6 +37,22 @@ import com.example.data.preferences.resolveDefaultMiddleWidgetPosition
 import com.example.data.preferences.resolveModelsForBrand
 import com.example.data.preferences.resolveVehicleModel
 import com.example.data.preferences.resolveVehicleTurntableDrawables
+import com.example.data.preferences.HudBackgroundStyle
+import com.example.data.preferences.resolveHudGlassColor
+import com.example.data.apps.InstalledAppInfo
+import com.example.data.apps.DeviceAppCategory
+import com.example.data.apps.isLikelyNavigationPackageOrLabel
+import com.example.data.apps.navigationAppPriorityScore
+import com.example.data.apps.resolvePreferredNavigationDisplayName
+import com.example.data.preferences.NAV_APP_BUILTIN_MAP
+import com.example.data.preferences.dockAppKey
+import com.example.data.preferences.isDockAppShortcutKey
+import com.example.data.preferences.isValidDockAppPackage
+import com.example.data.preferences.isValidDockEntryKey
+import com.example.data.preferences.moveDockKeyToIndex
+import com.example.data.preferences.normalizeDockKeys
+import com.example.data.preferences.parseDockAppPackage
+import com.example.data.preferences.swapDockKeys
 import com.example.data.preferences.swapOrderedKeys
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.TireInfo
@@ -45,6 +61,7 @@ import com.example.data.telemetry.detectObdAdapterProfile
 import com.example.data.telemetry.formatCoordinatesCompact
 import com.example.data.telemetry.inferSpeedLimitFromHighwayOrName
 import com.example.data.telemetry.isLikelyObdDeviceName
+import com.example.data.telemetry.isValidObdWifiHost
 import com.example.data.telemetry.parseAtRvVoltage
 import com.example.data.telemetry.parseControlModuleVoltage
 import com.example.data.telemetry.parseElmHexBytes
@@ -82,6 +99,7 @@ import com.example.ui.theme.resolveCockpitAccentPalette
 import com.example.ui.theme.resolveCockpitTextColors
 import java.util.Calendar
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -820,5 +838,130 @@ class ExampleUnitTest {
             EffectiveWeatherCondition.STORM,
             resolveEffectiveWeatherVisual(liveClear, WeatherEffectPreviewMode.THUNDERSTORM).category
         )
+    }
+
+    @Test
+    fun securityHardeningGuardsRejectSpoofedUrlsSignaturesHostsAndNonFiniteValues() {
+        // 1. Fail-closed full SHA-256 certificate compatibility check
+        val certA = AppUpdateChecker.computeSha256Hex("release-cert-a".toByteArray())
+        val certB = AppUpdateChecker.computeSha256Hex("release-cert-b".toByteArray())
+        assertTrue(AppUpdateChecker.isArchiveSignatureCompatible(listOf(certA), listOf(certA)))
+        assertFalse(AppUpdateChecker.isArchiveSignatureCompatible(listOf(certA), emptyList()))
+        assertFalse(AppUpdateChecker.isArchiveSignatureCompatible(emptyList(), listOf(certA)))
+        assertFalse(AppUpdateChecker.isArchiveSignatureCompatible(listOf(certA), listOf(certB)))
+
+        // 2. GitHub release redirect tag & URL validation (rejects traversal, userinfo, query injection, non-repo hosts)
+        assertNull(AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/tag/../../evil"))
+        assertNull(AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/tag/v1%20bad"))
+        assertNull(AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/tag/.."))
+        assertEquals(
+            "v3.4-b70",
+            AppUpdateChecker.parseLatestTagFromRedirectUrl("https://github.com/abodos1-cpu/HAVAL3/releases/tag/v3.4-b70?utm=1")
+        )
+        assertNull(AppUpdateChecker.sanitizeRepoUrl("https://github.com/other/HAVAL3/releases/download/v3.3/car-launcher.apk"))
+        assertNull(AppUpdateChecker.sanitizeRepoUrl("https://user:pass@github.com/abodos1-cpu/HAVAL3/releases/latest"))
+        assertNull(AppUpdateChecker.sanitizeRepoUrl("https://github.com/abodos1-cpu/HAVAL3/releases/../../other"))
+        assertNull(AppUpdateChecker.sanitizeRepoUrl("http://github.com/abodos1-cpu/HAVAL3/releases/latest"))
+
+        // 3. OBD-II Wi-Fi host validation
+        assertTrue(isValidObdWifiHost("192.168.0.10"))
+        assertTrue(isValidObdWifiHost("obd-adapter.local"))
+        assertFalse(isValidObdWifiHost(""))
+        assertFalse(isValidObdWifiHost("192.168.0.10; rm -rf /"))
+        assertFalse(isValidObdWifiHost(".."))
+        assertFalse(isValidObdWifiHost(".192.168.0.1"))
+        assertFalse(isValidObdWifiHost("192.168.0.1."))
+        assertFalse(isValidObdWifiHost("user@192.168.0.1"))
+
+        // 4. IEEE-754 NaN/Infinity sanitization on preference clamping & glass alpha
+        assertEquals(1.0f, clampMiddleWidgetScale(Float.NaN, "speedometer"), 0.001f)
+        assertEquals(1.0f, clampMiddleWidgetScale(Float.POSITIVE_INFINITY, "weather_widget"), 0.001f)
+        assertEquals(0.50f, clampFreeWidgetOffsetFrac(Float.NaN), 0.001f)
+        assertEquals(1.08f, clampBarIconScale(Float.NEGATIVE_INFINITY), 0.001f)
+        assertEquals(0.50f, clampMiniMapWidthFraction(Float.NaN), 0.001f)
+        assertEquals(0.78f, clampMiniMapHeightFraction(Float.NaN), 0.001f)
+        val glass = resolveHudGlassColor(HudBackgroundStyle.OBSIDIAN_GLASS, CockpitAccentTheme.LUXURY_GOLD, Float.NaN)
+        assertTrue(glass.alpha.isFinite())
+        assertEquals(0.28f, glass.alpha, 0.01f)
+    }
+
+    @Test
+    fun dockAppShortcutsCrossPageSwapAndNavigationAppClassificationWork() {
+        // 1. Dock shortcut package key encoding, validation, and sanitization
+        assertEquals("app:com.google.android.youtube", dockAppKey("com.google.android.youtube"))
+        assertEquals("app:net.osmand.plus", dockAppKey(" net.osmand.plus "))
+        assertNull(dockAppKey(""))
+        assertNull(dockAppKey("bad,pkg"))
+        assertNull(dockAppKey("app:bad"))
+        assertNull(dockAppKey("no_dots"))
+        assertTrue(isValidDockAppPackage("com.waze"))
+        assertFalse(isValidDockAppPackage("com.bad package"))
+        assertTrue(isDockAppShortcutKey("app:com.google.android.youtube"))
+        assertEquals("com.google.android.youtube", parseDockAppPackage("app:com.google.android.youtube"))
+        assertNull(parseDockAppPackage("navigation"))
+        assertNull(parseDockAppPackage("app:invalid,pkg"))
+        assertTrue(isValidDockEntryKey("navigation"))
+        assertTrue(isValidDockEntryKey("app:com.google.android.youtube"))
+        assertFalse(isValidDockEntryKey("unknown_route"))
+
+        // 2. Preserving app shortcuts alongside built-in dock routes across normalize / swap / move
+        val rawDock = listOf(
+            "apps",
+            "navigation",
+            "app:com.google.android.youtube",
+            "unknown_junk",
+            "media",
+            "app:com.google.android.youtube", // duplicate
+            "app:net.osmand",
+            "phone"
+        )
+        val normalizedDock = normalizeDockKeys(rawDock)
+        assertEquals(
+            listOf(
+                "apps",
+                "navigation",
+                "app:com.google.android.youtube",
+                "media",
+                "app:net.osmand",
+                "phone"
+            ),
+            normalizedDock
+        )
+
+        val swappedDock = swapDockKeys(normalizedDock, "app:com.google.android.youtube", "apps")
+        assertEquals("app:com.google.android.youtube", swappedDock[0])
+        assertEquals("apps", swappedDock[2])
+
+        val movedDock = moveDockKeyToIndex(normalizedDock, "phone", 1)
+        assertEquals("phone", movedDock[1])
+        assertEquals(6, movedDock.size)
+
+        // 3. Navigation app detection & display name resolution (Google Maps, OsmAnd, Waze, Built-in)
+        assertTrue(isLikelyNavigationPackageOrLabel("com.google.android.apps.maps", "Maps"))
+        assertTrue(isLikelyNavigationPackageOrLabel("net.osmand", "OsmAnd"))
+        assertTrue(isLikelyNavigationPackageOrLabel("net.osmand.plus", "OsmAnd+"))
+        assertTrue(isLikelyNavigationPackageOrLabel("com.waze", "Waze"))
+        assertTrue(isLikelyNavigationPackageOrLabel("com.custom.navigator", "خرائط البر"))
+        assertFalse(isLikelyNavigationPackageOrLabel("com.google.android.youtube", "YouTube"))
+        assertFalse(isLikelyNavigationPackageOrLabel("com.google.android.googlequicksearchbox", "Google"))
+
+        assertTrue(
+            navigationAppPriorityScore("com.google.android.apps.maps", "Maps") >
+                navigationAppPriorityScore("net.osmand", "OsmAnd")
+        )
+        assertTrue(
+            navigationAppPriorityScore("net.osmand", "OsmAnd") >
+                navigationAppPriorityScore("com.unknown.other", "خرائط")
+        )
+
+        val fakeInstalled = listOf(
+            InstalledAppInfo("net.osmand.plus", "أوسمند بلس", null, DeviceAppCategory.GOOGLE_NAV, 100),
+            InstalledAppInfo("com.waze", "ويز", null, DeviceAppCategory.GOOGLE_NAV, 90)
+        )
+        assertEquals("خريطة الشاشة", resolvePreferredNavigationDisplayName(NAV_APP_BUILTIN_MAP, fakeInstalled))
+        assertEquals("قوقل ماب", resolvePreferredNavigationDisplayName("", fakeInstalled))
+        assertEquals("أوسمند بلس", resolvePreferredNavigationDisplayName("net.osmand.plus", fakeInstalled))
+        assertEquals("OsmAnd", resolvePreferredNavigationDisplayName("net.osmand", emptyList()))
+        assertEquals("Waze", resolvePreferredNavigationDisplayName("com.waze", emptyList()))
     }
 }
