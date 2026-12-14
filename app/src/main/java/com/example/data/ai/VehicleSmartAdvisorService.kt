@@ -11,15 +11,22 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 
 private const val TAG = "VehicleSmartAdvisorAI"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -113,21 +120,6 @@ class VehicleSmartAdvisorService {
         )
     }
 
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) {
-            return true
-        }
-        if (e is ServerException) {
-            val message = e.message.orEmpty().lowercase()
-            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
-                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
-        }
-        return false
-    }
-
     private suspend fun runWithFallback(
         prompt: String,
         onStreamText: (String) -> Unit
@@ -146,7 +138,10 @@ class VehicleSmartAdvisorService {
 
         try {
             val result = withTimeout(PRIMARY_TIMEOUT_MS) { collectFromModel(primaryModel) }
-            return result to "gemini-4-hydrogen"
+            if (result.isNotBlank()) {
+                return result to "gemini-4-hydrogen"
+            }
+            Log.w(TAG, "Primary model returned blank stream; failing over to flash-lite")
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
@@ -156,19 +151,28 @@ class VehicleSmartAdvisorService {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient failure; failing over to flash-lite", e)
+            Log.w(TAG, "Primary model hit transient failure (${e.javaClass.simpleName}); failing over to flash-lite", e)
         }
 
-        val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) { collectFromModel(fallbackModel) }
+        val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
+            try {
+                val streamed = collectFromModel(fallbackModel)
+                if (streamed.isNotBlank()) streamed else fallbackModel.generateContent(prompt).text.orEmpty()
+            } catch (e: UnknownException) {
+                if (!isTransientAiFailure(e)) throw e
+                Log.w(TAG, "Fallback stream hit UnknownException; retrying unary generateContent", e)
+                fallbackModel.generateContent(prompt).text.orEmpty()
+            }
+        }
         return fallbackResult to "gemini-3.5-flash-lite"
     }
 
     suspend fun generateVehicleAdvice(
         ctx: VehicleAdvicePromptContext,
         onStreamingChunk: (String) -> Unit
-    ): AiAdviceUiState {
+    ): AiAdviceUiState = withContext(Dispatchers.IO) {
         val prompt = buildStructuredPrompt(ctx)
-        return try {
+        try {
             val (rawJson, modelUsed) = runWithFallback(prompt, onStreamingChunk)
             if (rawJson.isBlank()) {
                 AiAdviceUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة. حاول مرة أخرى.")
@@ -182,9 +186,12 @@ class VehicleSmartAdvisorService {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini smart advice generation failed", e)
-            val detail = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "تعذر الاتصال بخدمة الذكاء الاصطناعي."
-            AiAdviceUiState.Error("تعذر توليد النصيحة الذكية: $detail")
+            Log.e(
+                TAG,
+                "Gemini smart advice generation failed (cause=${e.cause?.javaClass?.simpleName}: ${e.cause?.message})",
+                e
+            )
+            AiAdviceUiState.Error(formatAiFailureMessageAr(e))
         }
     }
 
@@ -248,6 +255,78 @@ class VehicleSmartAdvisorService {
                 isAiGenerated = true,
                 modelTag = modelUsed
             )
+        }
+
+        internal fun isTransientAiFailure(e: Exception): Boolean {
+            val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
+            val anyNonTransient = causes.any { cause ->
+                val msg = cause.message.orEmpty().lowercase()
+                cause is IllegalArgumentException ||
+                    cause is SecurityException ||
+                    msg.contains("app check") ||
+                    msg.contains("appcheck") ||
+                    NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)
+            }
+            if (anyNonTransient) return false
+
+            return when (e) {
+                is RequestTimeoutException,
+                is QuotaExceededException -> true
+                is ServerException -> {
+                    val msg = e.message.orEmpty().lowercase()
+                    TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                        TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> msg.contains(phrase) }
+                }
+                is UnknownException -> true
+                else -> causes.any {
+                    it is IOException ||
+                        it is ConnectException ||
+                        it is SocketTimeoutException ||
+                        it is UnknownHostException
+                }
+            }
+        }
+
+        internal fun formatAiFailureMessageAr(e: Throwable): String {
+            val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
+            val combinedMessages = causes.joinToString(" | ") { it.message.orEmpty() }.lowercase()
+
+            if (combinedMessages.contains("app check") ||
+                combinedMessages.contains("appcheck") ||
+                Regex("\\b403\\b").containsMatchIn(combinedMessages)
+            ) {
+                return "تعذر التحقق الأمني (App Check) لخدمة الذكاء الاصطناعي."
+            }
+            if (Regex("\\b429\\b").containsMatchIn(combinedMessages) ||
+                combinedMessages.contains("quota")
+            ) {
+                return "تم بلوغ حد الطلبات المؤقت للذكاء الاصطناعي. حاول بعد قليل."
+            }
+            if (causes.any {
+                    it is UnknownHostException ||
+                        it is ConnectException ||
+                        it is SocketTimeoutException ||
+                        it is IOException
+                }
+            ) {
+                return "تعذر الاتصال بخدمة الذكاء الاصطناعي مؤقتاً — تحقق من استقرار الإنترنت وأعد المحاولة."
+            }
+            if (e is UnknownException) {
+                val rootCauseMsg = causes.drop(1)
+                    .mapNotNull { it.localizedMessage?.trim() }
+                    .firstOrNull {
+                        it.isNotBlank() && !it.equals("Something unexpected happened.", ignoreCase = true)
+                    }
+                return if (rootCauseMsg != null) {
+                    "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي ($rootCauseMsg). حاول مجدداً."
+                } else {
+                    "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي. حاول مجدداً."
+                }
+            }
+            return e.localizedMessage
+                ?.takeIf { it.isNotBlank() }
+                ?.let { "تعذر توليد النصيحة الذكية: $it" }
+                ?: "تعذر الاتصال بخدمة الذكاء الاصطناعي."
         }
     }
 }

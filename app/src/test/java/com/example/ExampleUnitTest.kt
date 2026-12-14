@@ -5,6 +5,10 @@ import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.UnknownException
+import java.io.IOException
+import java.net.SocketTimeoutException
 import com.example.data.audio.defaultQuranStations
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.phone.HeadUnitPhoneAppCategory
@@ -1083,5 +1087,47 @@ class ExampleUnitTest {
         assertTrue(defaults.athkarScreenBannerEnabled)
         assertNull(defaults.homeLatitude)
         assertNull(defaults.homeLongitude)
+
+        // 7. Transient UnknownException classification & non-transient AppCheck/400 protection
+        fun newUnknownAiException(msg: String, cause: Throwable?): UnknownException =
+            UnknownException::class.java
+                .getDeclaredConstructor(String::class.java, Throwable::class.java)
+                .newInstance(msg, cause)
+
+        fun newServerAiException(msg: String, cause: Throwable? = null): ServerException =
+            ServerException::class.java
+                .getDeclaredConstructor(String::class.java, Throwable::class.java)
+                .newInstance(msg, cause)
+
+        assertTrue(
+            VehicleSmartAdvisorService.isTransientAiFailure(
+                newUnknownAiException("Something unexpected happened.", IOException("Connection reset"))
+            )
+        )
+        assertTrue(
+            VehicleSmartAdvisorService.isTransientAiFailure(
+                newUnknownAiException("Something unexpected happened.", SocketTimeoutException("timeout"))
+            )
+        )
+        assertFalse(
+            VehicleSmartAdvisorService.isTransientAiFailure(
+                newUnknownAiException("Something unexpected happened.", IllegalStateException("HTTP 403 App Check token invalid"))
+            )
+        )
+        assertFalse(
+            VehicleSmartAdvisorService.isTransientAiFailure(
+                newServerAiException("400 Bad Request")
+            )
+        )
+        assertTrue(
+            VehicleSmartAdvisorService.formatAiFailureMessageAr(
+                newUnknownAiException("Something unexpected happened.", IOException("Connection reset"))
+            ).contains("الإنترنت")
+        )
+        assertTrue(
+            VehicleSmartAdvisorService.formatAiFailureMessageAr(
+                newUnknownAiException("Something unexpected happened.", IllegalStateException("HTTP 403 App Check token invalid"))
+            ).contains("App Check")
+        )
     }
 }
