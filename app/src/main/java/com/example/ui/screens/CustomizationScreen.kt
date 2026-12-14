@@ -215,6 +215,7 @@ fun CustomizationScreen(
     onPressureUnitChange: (TirePressureUnit) -> Unit,
     onSpeedLimitChange: (Int) -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit,
+    onToggleOverspeedAlert: (Boolean) -> Unit = {},
     onToggleSpeedAlertSound: (Boolean) -> Unit,
     onEngineTempWarningChange: (Int) -> Unit = {},
     onGearboxTempWarningChange: (Int) -> Unit = {},
@@ -1862,15 +1863,52 @@ fun CustomizationScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Warning, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                         Column {
-                            Text("منبه صوتي (5 ثوانٍ) عند تجاوز السرعة فقط", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                            Text("تفعيل تنبيهات تجاوز سرعة الشارع", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                            Text("إظهار التنبيه المرئي والمنبه عند تخطي سرعة الشارع — يمكنك إلغاء الخاصية بالكامل من هنا", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                        }
+                    }
+                    Switch(
+                        checked = settings.overspeedAlertEnabled,
+                        onCheckedChange = onToggleOverspeedAlert,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianBlack,
+                            checkedTrackColor = accent.primary
+                        ),
+                        modifier = Modifier.testTag("settings_overspeed_alert_enabled_switch")
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (settings.overspeedAlertEnabled) accent.primary else textColors.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                "منبه صوتي (5 ثوانٍ) عند تجاوز السرعة فقط",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (settings.overspeedAlertEnabled) textColors.heading else textColors.secondary
+                            )
                             Text("إشعار دخول الشارع يظهر بصمت بدون نغمة تنبيه، والتنبيه الصوتي مخصص للسرعة فقط", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                         }
                     }
                     Switch(
                         checked = settings.speedAlertSoundEnabled,
                         onCheckedChange = onToggleSpeedAlertSound,
+                        enabled = settings.overspeedAlertEnabled,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = ObsidianBlack,
                             checkedTrackColor = accent.primary

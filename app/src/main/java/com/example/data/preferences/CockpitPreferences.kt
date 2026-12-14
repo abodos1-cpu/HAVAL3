@@ -489,6 +489,7 @@ data class CockpitSettings(
     val showTopConnectivity: Boolean = true,
     val showTopMiniMap: Boolean = true,
     val gpsAutoSpeedLimit: Boolean = true,
+    val overspeedAlertEnabled: Boolean = true,
     val speedAlertSoundEnabled: Boolean = true,
     val topBarAutoMode: Boolean = true,
     val topBarIconsAlignment: TopIconsAlignment = TopIconsAlignment.LEFT,
@@ -619,6 +620,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_TOP_CONNECTIVITY = booleanPreferencesKey("show_top_connectivity")
         val SHOW_TOP_MINI_MAP = booleanPreferencesKey("show_top_mini_map")
         val GPS_AUTO_SPEED_LIMIT = booleanPreferencesKey("gps_auto_speed_limit")
+        val OVERSPEED_ALERT_ENABLED = booleanPreferencesKey("overspeed_alert_enabled")
         val SPEED_ALERT_SOUND_ENABLED = booleanPreferencesKey("speed_alert_sound_enabled")
         val TOP_BAR_AUTO_MODE = booleanPreferencesKey("top_bar_auto_mode")
         val TOP_BAR_ICONS_ALIGNMENT = stringPreferencesKey("top_bar_icons_alignment")
@@ -827,6 +829,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             showTopConnectivity = prefs[Keys.SHOW_TOP_CONNECTIVITY] ?: true,
             showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true,
             gpsAutoSpeedLimit = prefs[Keys.GPS_AUTO_SPEED_LIMIT] ?: true,
+            overspeedAlertEnabled = prefs[Keys.OVERSPEED_ALERT_ENABLED] ?: true,
             speedAlertSoundEnabled = prefs[Keys.SPEED_ALERT_SOUND_ENABLED] ?: true,
             topBarAutoMode = prefs[Keys.TOP_BAR_AUTO_MODE] ?: true,
             topBarIconsAlignment = TopIconsAlignment.fromId(
@@ -1527,6 +1530,10 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setGpsAutoSpeedLimit(enabled: Boolean) {
         updatePrefs { it[Keys.GPS_AUTO_SPEED_LIMIT] = enabled }
+    }
+
+    suspend fun setOverspeedAlertEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OVERSPEED_ALERT_ENABLED] = enabled }
     }
 
     suspend fun setSpeedAlertSoundEnabled(enabled: Boolean) {

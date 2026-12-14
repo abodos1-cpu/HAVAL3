@@ -91,6 +91,7 @@ fun VehicleTelemetryScreen(
                         style = state.settings.speedometerStyle,
                         size = state.settings.speedometerSize,
                         barColor = speedBarColor,
+                        overspeedAlertEnabled = state.settings.overspeedAlertEnabled,
                         onSelectStyle = onSelectSpeedometerStyle,
                         onSelectSize = onSelectSpeedometerSize,
                         modifier = Modifier.weight(1f)
@@ -130,6 +131,7 @@ fun VehicleTelemetryScreen(
                     style = state.settings.speedometerStyle,
                     size = state.settings.speedometerSize,
                     barColor = speedBarColor,
+                    overspeedAlertEnabled = state.settings.overspeedAlertEnabled,
                     onSelectStyle = onSelectSpeedometerStyle,
                     onSelectSize = onSelectSpeedometerSize
                 )

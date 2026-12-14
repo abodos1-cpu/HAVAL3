@@ -58,6 +58,7 @@ import com.example.data.preferences.moveDockKeyToIndex
 import com.example.data.preferences.normalizeDockKeys
 import com.example.data.preferences.parseDockAppPackage
 import com.example.data.preferences.swapDockKeys
+import com.example.ui.components.shouldTriggerOverspeedAlert
 import com.example.data.preferences.swapOrderedKeys
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.TireInfo
@@ -462,6 +463,10 @@ class ExampleUnitTest {
 
         val defaults = CockpitSettings()
         assertEquals(80, defaults.speedLimitKmh)
+        assertTrue(defaults.overspeedAlertEnabled)
+        assertTrue(shouldTriggerOverspeedAlert(overspeedAlertEnabled = true, speedKmh = 100, effectiveLimitKmh = 80))
+        assertTrue(!shouldTriggerOverspeedAlert(overspeedAlertEnabled = false, speedKmh = 120, effectiveLimitKmh = 80))
+        assertTrue(!shouldTriggerOverspeedAlert(overspeedAlertEnabled = true, speedKmh = 80, effectiveLimitKmh = 80))
         assertEquals(105, defaults.engineTempWarningC)
         assertEquals(105, defaults.gearboxTempWarningC)
         assertEquals(25, defaults.tirePressureAlertPsi)

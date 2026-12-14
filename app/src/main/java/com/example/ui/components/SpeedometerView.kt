@@ -55,6 +55,12 @@ import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+fun shouldTriggerOverspeedAlert(
+    overspeedAlertEnabled: Boolean,
+    speedKmh: Int,
+    effectiveLimitKmh: Int
+): Boolean = overspeedAlertEnabled && speedKmh > effectiveLimitKmh && speedKmh > 0
+
 @Composable
 fun SpeedometerCard(
     speedKmh: Int,
@@ -66,6 +72,7 @@ fun SpeedometerCard(
     style: SpeedometerStyle,
     size: SpeedometerSize,
     barColor: Color = LocalCockpitAccent.current.primary,
+    overspeedAlertEnabled: Boolean = true,
     onSelectStyle: (SpeedometerStyle) -> Unit,
     onSelectSize: (SpeedometerSize) -> Unit,
     modifier: Modifier = Modifier
@@ -92,7 +99,11 @@ fun SpeedometerCard(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "speedometer_card_scale"
     )
-    val isOverLimit = speedKmh > speedLimitKmh
+    val isOverLimit = shouldTriggerOverspeedAlert(
+        overspeedAlertEnabled = overspeedAlertEnabled,
+        speedKmh = speedKmh,
+        effectiveLimitKmh = speedLimitKmh
+    )
     val headingText = "${compassDirectionAr(compassBearingDeg)} ${compassBearingDeg.toInt() % 360}°"
 
     Surface(

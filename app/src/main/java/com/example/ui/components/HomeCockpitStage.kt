@@ -211,6 +211,7 @@ fun HomeCockpitStage(
     onSelectWeatherEffectPreviewMode: (WeatherEffectPreviewMode) -> Unit = {},
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit = {},
+    onToggleOverspeedAlert: (Boolean) -> Unit = {},
     onToggleSpeedAlertSound: (Boolean) -> Unit = {},
     onStopAlertTone: () -> Unit = {},
     onDismissAlerts: () -> Unit = {},
@@ -246,7 +247,11 @@ fun HomeCockpitStage(
     } else {
         settings.speedLimitKmh
     }
-    val isOverSpeedLimit = telemetry.speedKmh > effectiveSpeedLimitKmh && telemetry.speedKmh > 0
+    val isOverSpeedLimit = shouldTriggerOverspeedAlert(
+        overspeedAlertEnabled = settings.overspeedAlertEnabled,
+        speedKmh = telemetry.speedKmh,
+        effectiveLimitKmh = effectiveSpeedLimitKmh
+    )
 
     val hasAnyBottomTile = settings.showTileEngineTemp ||
         settings.showTileGearboxTemp ||
@@ -403,6 +408,7 @@ fun HomeCockpitStage(
                                                 isGpsLimitActive = isGpsLimitActive,
                                                 currentStreetName = telemetry.currentStreetName,
                                                 gpsAutoSpeedLimit = settings.gpsAutoSpeedLimit,
+                                                overspeedAlertEnabled = settings.overspeedAlertEnabled,
                                                 speedAlertSoundEnabled = settings.speedAlertSoundEnabled,
                                                 style = settings.speedometerStyle,
                                                 size = settings.speedometerSize,
@@ -427,6 +433,7 @@ fun HomeCockpitStage(
                                                 onHudBackgroundAlphaChange = onHudBackgroundAlphaChange,
                                                 onCycleStreetSpeedLimit = onCycleStreetSpeedLimit,
                                                 onToggleGpsAutoSpeedLimit = onToggleGpsAutoSpeedLimit,
+                                                onToggleOverspeedAlert = onToggleOverspeedAlert,
                                                 onToggleSpeedAlertSound = onToggleSpeedAlertSound,
                                                 availableWidth = slotW,
                                                 availableHeight = slotH,
@@ -548,7 +555,7 @@ fun HomeCockpitStage(
 
                 // Floating Safety Alerts
                 SpeedAndStreetAlertOverlay(
-                    isOverSpeedLimit = isOverSpeedLimit || state.overspeedAlertActive,
+                    isOverSpeedLimit = settings.overspeedAlertEnabled && (isOverSpeedLimit || state.overspeedAlertActive),
                     engineTempAlertActive = state.engineTempAlertActive,
                     gearboxTempAlertActive = state.gearboxTempAlertActive,
                     tirePressureAlertActive = state.tirePressureAlertActive,
@@ -3150,6 +3157,7 @@ private fun HomeSpeedometerWidget(
     isGpsLimitActive: Boolean,
     currentStreetName: String?,
     gpsAutoSpeedLimit: Boolean,
+    overspeedAlertEnabled: Boolean,
     speedAlertSoundEnabled: Boolean,
     style: SpeedometerStyle,
     size: SpeedometerSize,
@@ -3172,6 +3180,7 @@ private fun HomeSpeedometerWidget(
     onHudBackgroundAlphaChange: (Float) -> Unit,
     onCycleStreetSpeedLimit: () -> Unit,
     onToggleGpsAutoSpeedLimit: (Boolean) -> Unit,
+    onToggleOverspeedAlert: (Boolean) -> Unit,
     onToggleSpeedAlertSound: (Boolean) -> Unit,
     availableWidth: Dp = 180.dp,
     availableHeight: Dp = 180.dp,
@@ -3585,16 +3594,51 @@ private fun HomeSpeedometerWidget(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                                Text("منبه صوتي (5 ثوانٍ) لتجاوز السرعة فقط", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                Text("تفعيل تنبيه تجاوز سرعة الشارع", style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+                            }
+                            Switch(
+                                checked = overspeedAlertEnabled,
+                                onCheckedChange = onToggleOverspeedAlert,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = accentColor
+                                ),
+                                modifier = Modifier.testTag("home_overspeed_alert_switch")
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.VolumeUp,
+                                    contentDescription = null,
+                                    tint = if (overspeedAlertEnabled) accentColor else TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    "منبه صوتي (5 ثوانٍ) لتجاوز السرعة فقط",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (overspeedAlertEnabled) TextPrimary else TextSecondary
+                                )
                             }
                             Switch(
                                 checked = speedAlertSoundEnabled,
                                 onCheckedChange = onToggleSpeedAlertSound,
+                                enabled = overspeedAlertEnabled,
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = ObsidianBlack,
                                     checkedTrackColor = accentColor
-                                )
+                                ),
+                                modifier = Modifier.testTag("home_speed_alert_sound_switch")
                             )
                         }
 

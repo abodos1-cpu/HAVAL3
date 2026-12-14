@@ -63,6 +63,7 @@ import com.example.data.weather.WeatherUiState
 import com.example.data.update.ApkDownloadResult
 import com.example.data.update.ApkInstallStatusBus
 import com.example.data.update.ApkInstallUiState
+import com.example.ui.components.shouldTriggerOverspeedAlert
 import com.example.data.update.AppUpdateChecker
 import com.example.data.update.AppUpdateInstaller
 import com.example.data.update.UpdateCheckState
@@ -294,6 +295,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
+    @Volatile
     private var wasOverSpeedLimit: Boolean = false
     private var wasEngineOverheated: Boolean = false
     private var lastEngineAlarmMillis: Long = 0L
@@ -629,19 +631,32 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private data class SpeedAlertConfig(
+        val overspeedAlertEnabled: Boolean,
+        val soundEnabled: Boolean,
+        val gpsAutoSpeedLimit: Boolean,
+        val manualSpeedLimit: Int
+    )
+
     private fun observeSpeedAndStreetAlerts() {
         viewModelScope.launch(Dispatchers.Default) {
             val speedConfigFlow = prefsRepo.settingsFlow
-                .map { s -> Triple(s.speedAlertSoundEnabled, s.gpsAutoSpeedLimit, s.speedLimitKmh) }
+                .map { s ->
+                    SpeedAlertConfig(
+                        overspeedAlertEnabled = s.overspeedAlertEnabled,
+                        soundEnabled = s.speedAlertSoundEnabled,
+                        gpsAutoSpeedLimit = s.gpsAutoSpeedLimit,
+                        manualSpeedLimit = s.speedLimitKmh
+                    )
+                }
                 .distinctUntilChanged()
             combine(speedConfigFlow, telemetryManager.state) { cfg, telemetry ->
                 cfg to telemetry
             }.collect { (cfg, telemetry) ->
-                val (soundEnabled, gpsAutoSpeedLimit, manualSpeedLimit) = cfg
-                val effectiveLimit = if (gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null) {
+                val effectiveLimit = if (cfg.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null) {
                     telemetry.gpsRoadSpeedLimitKmh
                 } else {
-                    manualSpeedLimit
+                    cfg.manualSpeedLimit
                 }
 
                 // Street entry is now a silent visual notification ONLY (no audio tone on street entry)
@@ -649,13 +664,31 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     lastHandledStreetEventId = telemetry.streetEntryEventId
                 }
 
+                if (!cfg.overspeedAlertEnabled) {
+                    overspeedLingerJob?.cancel()
+                    overspeedAlertActiveFlow.value = false
+                    if (wasOverSpeedLimit &&
+                        !tirePressureAlertActiveFlow.value &&
+                        !engineTempAlertActiveFlow.value &&
+                        !gearboxTempAlertActiveFlow.value
+                    ) {
+                        stopAlertTone()
+                    }
+                    wasOverSpeedLimit = false
+                    return@collect
+                }
+
                 // Trigger 5-second loud alarm & 5-second visual warning ONLY when exceeding speed limit
-                val isOver = telemetry.speedKmh > effectiveLimit && telemetry.speedKmh > 0
+                val isOver = shouldTriggerOverspeedAlert(
+                    overspeedAlertEnabled = cfg.overspeedAlertEnabled,
+                    speedKmh = telemetry.speedKmh,
+                    effectiveLimitKmh = effectiveLimit
+                )
                 val now = System.currentTimeMillis()
                 if (isOver) {
                     overspeedAlertActiveFlow.value = true
                     overspeedLingerJob?.cancel()
-                    if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 15_000L) && soundEnabled) {
+                    if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 15_000L) && cfg.soundEnabled) {
                         lastOverspeedAlarmMillis = now
                         playLoudFiveSecondAlert()
                     }
@@ -1338,6 +1371,23 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setGpsAutoSpeedLimit(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setGpsAutoSpeedLimit(enabled) }
+    }
+
+    fun setOverspeedAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setOverspeedAlertEnabled(enabled)
+            if (!enabled) {
+                overspeedLingerJob?.cancel()
+                overspeedAlertActiveFlow.value = false
+                wasOverSpeedLimit = false
+                if (!tirePressureAlertActiveFlow.value &&
+                    !engineTempAlertActiveFlow.value &&
+                    !gearboxTempAlertActiveFlow.value
+                ) {
+                    stopAlertTone()
+                }
+            }
+        }
     }
 
     fun setSpeedAlertSoundEnabled(enabled: Boolean) {
