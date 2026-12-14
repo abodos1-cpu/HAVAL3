@@ -237,6 +237,23 @@ class CarAudioEngine(
     private var tickerJob: Job? = null
     @Volatile
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
+    private var isTransientDucked: Boolean = false
+
+    private fun effectiveVolume(baseVol: Float): Float =
+        if (isTransientDucked) (baseVol * 0.22f).coerceIn(0f, 1f) else baseVol
+
+    fun setTransientDuck(ducked: Boolean) {
+        if (isReleased.get() || isTransientDucked == ducked) return
+        isTransientDucked = ducked
+        val targetVol = effectiveVolume(_state.value.volume)
+        launchOnPlayerDispatcher {
+            try {
+                mediaPlayer?.setVolume(targetVol, targetVol)
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     private fun launchOnPlayerDispatcher(block: suspend () -> Unit) {
         if (isReleased.get()) return
@@ -330,9 +347,10 @@ class CarAudioEngine(
     fun setVolume(volume: Float) {
         val clamped = if (volume.isFinite()) volume.coerceIn(0f, 1f) else 0.85f
         _state.update { it.copy(volume = clamped) }
+        val targetVol = effectiveVolume(clamped)
         launchOnPlayerDispatcher {
             try {
-                mediaPlayer?.setVolume(clamped, clamped)
+                mediaPlayer?.setVolume(targetVol, targetVol)
             } catch (_: Exception) {
             }
         }
@@ -521,7 +539,7 @@ class CarAudioEngine(
                         }
                         state.copy(tracks = updated, isBuffering = false, streamErrorAr = null)
                     }
-                    val vol = _state.value.volume
+                    val vol = effectiveVolume(_state.value.volume)
                     try {
                         player.setVolume(vol, vol)
                         player.start()

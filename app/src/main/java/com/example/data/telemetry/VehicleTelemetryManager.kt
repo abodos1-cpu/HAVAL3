@@ -10,6 +10,7 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -141,6 +142,10 @@ class VehicleTelemetryManager(
 
     private val gravity = FloatArray(3)
     private val geomagnetic = FloatArray(3)
+    private val sensorRotMatrix = FloatArray(9)
+    private val sensorInclinationMatrix = FloatArray(9)
+    private val sensorOrientation = FloatArray(3)
+    private val distanceScratch = FloatArray(1)
     private var hasGravity = false
     private var hasMagnetic = false
     private var smoothedAzimuth = 0f
@@ -163,11 +168,9 @@ class VehicleTelemetryManager(
             var rawAzimuthDeg: Float? = null
             when (event.sensor.type) {
                 Sensor.TYPE_ROTATION_VECTOR -> {
-                    val rotationMatrix = FloatArray(9)
-                    val orientation = FloatArray(3)
-                    SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                    SensorManager.getOrientation(rotationMatrix, orientation)
-                    val deg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+                    SensorManager.getRotationMatrixFromVector(sensorRotMatrix, event.values)
+                    SensorManager.getOrientation(sensorRotMatrix, sensorOrientation)
+                    val deg = Math.toDegrees(sensorOrientation[0].toDouble()).toFloat()
                     rawAzimuthDeg = ((deg % 360f) + 360f) % 360f
                 }
 
@@ -212,12 +215,9 @@ class VehicleTelemetryManager(
 
     private fun computeFallbackAzimuth(): Float? {
         if (!hasGravity || !hasMagnetic) return null
-        val r = FloatArray(9)
-        val i = FloatArray(9)
-        if (!SensorManager.getRotationMatrix(r, i, gravity, geomagnetic)) return null
-        val orientation = FloatArray(3)
-        SensorManager.getOrientation(r, orientation)
-        val deg = Math.toDegrees(orientation[0].toDouble()).toFloat()
+        if (!SensorManager.getRotationMatrix(sensorRotMatrix, sensorInclinationMatrix, gravity, geomagnetic)) return null
+        SensorManager.getOrientation(sensorRotMatrix, sensorOrientation)
+        val deg = Math.toDegrees(sensorOrientation[0].toDouble()).toFloat()
         return ((deg % 360f) + 360f) % 360f
     }
 
@@ -427,9 +427,10 @@ class VehicleTelemetryManager(
         val prevLat = lastRoadLookupLat
         val prevLon = lastRoadLookupLon
         val distMeters = if (prevLat != null && prevLon != null) {
-            val res = FloatArray(1)
-            Location.distanceBetween(prevLat, prevLon, lat, lon, res)
-            res[0]
+            synchronized(distanceScratch) {
+                Location.distanceBetween(prevLat, prevLon, lat, lon, distanceScratch)
+                distanceScratch[0]
+            }
         } else {
             Float.MAX_VALUE
         }
@@ -555,15 +556,16 @@ class VehicleTelemetryManager(
         try {
             val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
             sensorManager = sm
+            val mainHandler = Handler(Looper.getMainLooper())
             val rotVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             if (rotVector != null) {
-                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL)
+                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
             } else {
                 val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
                 val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
                 if (accel != null && magnet != null) {
-                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL)
-                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL)
+                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
+                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
                 }
             }
         } catch (_: Exception) {

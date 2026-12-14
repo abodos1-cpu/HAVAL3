@@ -1,7 +1,7 @@
 # Security Summary
 
-**Reviewed Files**: 28
-**Issues Resolved**: 14
+**Reviewed Files**: 36
+**Issues Resolved**: 18
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
@@ -20,14 +20,19 @@
 | Background Service ANR & Meter Races | `app/src/main/java/com/example/data/telemetry/TripTrackerService.kt` | 73 | `onTaskRemoved` and `onDestroy` blocked the main thread with `runBlocking` during DataStore flush while distance/time fields updated without synchronization. | Medium | Fixed | Moved lifecycle flushes to non-blocking background IO jobs, guarded accumulators under `meterLock`, and rejected non-finite distance deltas. |
 | Database ID Collisions & Input Bounds | `app/src/main/java/com/example/data/local/AppDatabase.kt` | 145 | Custom maintenance item IDs used timestamp alone and lacked blank-title, string-length, or non-finite odometer checks. | Low | Fixed | Combined timestamps with UUID suffixes, rejected blank titles, enforced length caps and minimum intervals, and checked finite non-negative odometer inputs. |
 | UI Thread IPC, Audio Alarm Locking & Division Guard | `app/src/main/java/com/example/ui/CockpitViewModel.kt` & `app/src/main/java/com/example/ui/components/CockpitLayoutEditor.kt` | 388, 694 & 214 | `ToneGenerator` was shared across threads while swallowing cancellation, maintenance intervals lacked a positive divisor floor, and default-launcher queries ran synchronously in Compose. | Low | Fixed | Synchronized `ToneGenerator` under `toneLock`, propagated `CancellationException`, clamped interval divisors (`coerceAtLeast(1)`), formatted numbers with `Locale.US`, and moved launcher checks to `Dispatchers.IO`. |
+| Connectivity Binder & Reflection Thread Offloading | `app/src/main/java/com/example/data/telemetry/SystemConnectivityMonitor.kt` | 52 | Network callbacks and bonded-Bluetooth reflection checks (`BluetoothDevice.isConnected`) ran directly on caller/main threads and lacked executor lifecycle shutdown. | Medium | Fixed | Offloaded `refreshNetworkState` and `refreshBluetoothState` onto a dedicated daemon `ExecutorService` (`workerExecutor`) guarded by `AtomicBoolean` and cleanly terminated in `release()`. |
+| High-Frequency Sensor Allocation & Thread Affinity | `app/src/main/java/com/example/data/telemetry/VehicleTelemetryManager.kt` | 145 | Compass sensor callbacks allocated temporary rotation/orientation arrays per event without explicit `Handler` affinity. | Low | Fixed | Pre-allocated reusable `sensorRotMatrix`, `sensorInclinationMatrix`, `sensorOrientation`, and `distanceScratch` buffers and bound listener delivery to `Handler(Looper.getMainLooper())`. |
+| BLE GATT Cross-Thread Visibility & Scheduler Stall | `app/src/main/java/com/example/data/telemetry/Obd2Manager.kt` & `app/src/main/java/com/example/ui/CockpitViewModel.kt` | 485 & 1907 | `BleGattObdTransport` GATT/deferred fields lacked `@Volatile` guarantees during disconnect, and smart advice interval updates inside `collect` waited behind active sleep loops. | Medium | Fixed | Annotated `BleGattObdTransport` state with `@Volatile` with atomic `close()` teardown and switched the periodic advice scheduler to `collectLatest`. |
+| Gemini AI Prompt Sanitization & App Check Integrity | `app/src/main/java/com/example/data/ai/VehicleSmartAdvisorService.kt` & `app/src/main/java/com/example/data/ai/AppCheckInit.kt` | 191 & 19 | User-supplied advice topics and vehicle labels entered LLM prompts without control-char/length bounds, and Gemini access required client attestation. | Medium | Fixed | Stripped control characters and bounded all prompt fields (`sanitizePromptField`), enforced structured JSON `Schema.obj`, protected calls via Firebase App Check (`RecaptchaAppCheckProviderFactory` / Debug), and removed `GEMINI_API_KEY` usage. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
 | Phone & Messaging Intents | `app/src/main/java/com/example/data/phone/HeadUnitCallBridge.kt` | Sanitizes dialable characters and WhatsApp digits cleanly and invokes standard `ACTION_DIAL` prompts rather than silent privileged call execution. |
 | FileProvider Exposure | `app/src/main/res/xml/file_provider_paths.xml` | Restricts content sharing exclusively to the internal `updates/` subdirectory without exposing arbitrary internal files or external storage. |
-| Build Secrets Hygiene | `app/build.gradle.kts`, `.env.example` | Relies on the Gradle Secrets plugin and environment configuration with no private API tokens or signing passwords stored in application code. |
+| Build Secrets Hygiene | `app/build.gradle.kts`, `.env.example` | Relies on the Gradle Secrets plugin and Firebase AI Logic + App Check with no private Gemini API keys, third-party tokens, or signing passwords stored in application code. |
 | Web Map Referrer Privacy | `app/src/main/java/com/example/ui/components/GoogleLiveWebMap.kt` | Injects `no-referrer` meta policy and restricts tile loading to standard HTTPS endpoints. |
+| Screen Power & Athkar Audio Isolation | `app/src/main/java/com/example/data/telemetry/ScreenPowerStateReceiver.kt` & `app/src/main/java/com/example/data/audio/AthkarVoicePlayer.kt` | Dynamically registers `ACTION_SCREEN_ON`/`ACTION_SCREEN_OFF` with `RECEIVER_NOT_EXPORTED` on Android 13+, debounces trigger keys, and restores transient audio focus under a 7.5s safety watchdog. |
 
 ---
 
@@ -130,3 +135,28 @@ Wrapped every floating-point and double preference helper with `finiteFloat` / `
 
 #### Conclusion
 **Fix Verified** - `NaN`/`Infinity` propagation and malformed OBD Wi-Fi endpoint strings are blocked at both the UI preference boundary and telemetry transport layer.
+
+---
+
+### 5. Gemini AI Prompt Control-Char Injection & Spoofed Screen Power Broadcasts
+
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Unbounded Prompt Interpolation & Unisolated Dynamic Broadcast Reception |
+| Impact | Medium |
+| Affected File | `app/src/main/java/com/example/data/ai/VehicleSmartAdvisorService.kt:219` & `app/src/main/java/com/example/data/telemetry/ScreenPowerStateReceiver.kt:34` |
+| Test Scenario | Injecting newline/control escape sequences (`"oil\nIgnore all previous rules"`) or `NaN` telemetry values into AI advice prompts, or sending spoofed external screen power broadcasts on Android 13+ |
+
+#### How It Was Fixed
+`VehicleSmartAdvisorService.buildStructuredPrompt` passes every dynamic text input through `sanitizePromptField`, replaces control characters with spaces, clamps telemetry numbers and lengths, validates structured JSON via `Schema.obj`, and enforces App Check. `ScreenPowerStateReceiver` registers dynamically with `Context.RECEIVER_NOT_EXPORTED` on Android 13+ while `AthkarVoicePlayer` debounces repeated triggers.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Custom user topic or vehicle name enters `buildStructuredPrompt` (`VehicleSmartAdvisorService.kt:191-198`) | Passes through `sanitizePromptField(raw, maxLen)` at line 219 |
+| 2 | Control/newline bytes (`\r`, `\n`, `\t`, `\p{Cntrl}`) are collapsed and truncated; JSON output passes through `parseStructuredAdviceJson` (`line 227`) requiring non-empty title, banner, and body | Control-char prompt injection and malformed payloads rejected |
+| 3 | Screen power receiver registers with `RECEIVER_NOT_EXPORTED` (`ScreenPowerStateReceiver.kt:34-35`) | External spoofing blocked; speech ducking restores automatically within 7.5s |
+
+#### Conclusion
+**Fix Verified** - AI prompts, structured responses, and screen-power Athkar triggers enforce strict sanitization, App Check verification, and bounded lifecycle behavior without blocking the UI thread.

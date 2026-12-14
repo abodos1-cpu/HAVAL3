@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.advisor.SmartAdviceCategory
+import com.example.data.ai.VehicleSmartAdvisorService
+import com.example.data.audio.AthkarVoicePlayer
 import com.example.data.audio.isSafeAudioStreamUrl
 import com.example.data.audio.isSafeLocalAudioUri
 import com.example.data.update.ApkInstallStatusBus
@@ -140,5 +143,50 @@ class ExampleRobolectricTest {
             setDataAndType(Uri.parse("file:///sdcard/Download/fake.apk"), AppUpdateInstaller.APK_MIME_TYPE)
         }
         assertFalse(AppUpdateInstaller.isSafePackageInstallerPromptIntent(context, unsafePrompt))
+    }
+
+    @Test
+    fun smartAdvisorJsonParsingAndAthkarDebounceWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val validJson = """
+            {
+              "titleAr": "حافظ على زيت القير",
+              "categoryId": "maintenance",
+              "shortBannerAr": "تبديل زيت قير H9 كل 60 ألف كم يمنع الحرارة",
+              "fullBodyAr": "تفاصيل الصيانة الوقائية لناقل الحركة ZF 8HP.",
+              "actionHintAr": "افحص مستوى الزيت",
+              "isWarning": true
+            }
+        """.trimIndent()
+
+        val parsed = VehicleSmartAdvisorService.parseStructuredAdviceJson(validJson, "gemini-4-hydrogen")
+        assertEquals("حافظ على زيت القير", parsed.titleAr)
+        assertEquals(SmartAdviceCategory.MAINTENANCE, parsed.category)
+        assertTrue(parsed.isWarning)
+        assertTrue(parsed.isAiGenerated)
+        assertEquals("gemini-4-hydrogen", parsed.modelTag)
+
+        var threwOnEmpty = false
+        try {
+            VehicleSmartAdvisorService.parseStructuredAdviceJson(
+                """{"titleAr":"","shortBannerAr":"x","fullBodyAr":"y"}""",
+                "gemini-4-hydrogen"
+            )
+        } catch (_: IllegalArgumentException) {
+            threwOnEmpty = true
+        }
+        assertTrue(threwOnEmpty)
+
+        val player = AthkarVoicePlayer(
+            context = context,
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined),
+            onSpeechDuckActive = {}
+        )
+        assertTrue(player.shouldAcceptTrigger("screen_power_on", nowElapsedMs = 5_000L))
+        assertFalse(player.shouldAcceptTrigger("screen_power_on", nowElapsedMs = 5_500L))
+        assertTrue(player.shouldAcceptTrigger("screen_power_off", nowElapsedMs = 5_600L))
+        assertTrue(player.shouldAcceptTrigger("screen_power_off", nowElapsedMs = 7_000L))
+        player.release()
     }
 }

@@ -526,7 +526,15 @@ data class CockpitSettings(
     val selectedVehicleColorId: String = "black",
     val weatherIconStyle: WeatherIconStyle = WeatherIconStyle.VOLUMETRIC_3D,
     val weatherScreenEffectStyle: WeatherScreenEffectStyle = WeatherScreenEffectStyle.DYNAMIC_AUTO,
-    val weatherEffectPreviewMode: WeatherEffectPreviewMode = WeatherEffectPreviewMode.LIVE_AUTO
+    val weatherEffectPreviewMode: WeatherEffectPreviewMode = WeatherEffectPreviewMode.LIVE_AUTO,
+    val smartTipsEnabled: Boolean = true,
+    val smartTipsAiAutoEnabled: Boolean = true,
+    val smartTipsAutoIntervalMinutes: Int = 20,
+    val athkarStartupEnabled: Boolean = true,
+    val athkarScreenToggleAudioEnabled: Boolean = true,
+    val athkarScreenBannerEnabled: Boolean = true,
+    val homeLatitude: Double? = null,
+    val homeLongitude: Double? = null
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -649,6 +657,14 @@ class CockpitPreferencesRepository(private val context: Context) {
         val WEATHER_ICON_STYLE = stringPreferencesKey("weather_icon_style")
         val WEATHER_SCREEN_EFFECT_STYLE = stringPreferencesKey("weather_screen_effect_style")
         val WEATHER_EFFECT_PREVIEW_MODE = stringPreferencesKey("weather_effect_preview_mode")
+        val SMART_TIPS_ENABLED = booleanPreferencesKey("smart_tips_enabled")
+        val SMART_TIPS_AI_AUTO_ENABLED = booleanPreferencesKey("smart_tips_ai_auto_enabled")
+        val SMART_TIPS_INTERVAL_MIN = intPreferencesKey("smart_tips_interval_min")
+        val ATHKAR_STARTUP_ENABLED = booleanPreferencesKey("athkar_startup_enabled")
+        val ATHKAR_SCREEN_AUDIO_ENABLED = booleanPreferencesKey("athkar_screen_audio_enabled")
+        val ATHKAR_SCREEN_BANNER_ENABLED = booleanPreferencesKey("athkar_screen_banner_enabled")
+        val HOME_LATITUDE = doublePreferencesKey("home_latitude")
+        val HOME_LONGITUDE = doublePreferencesKey("home_longitude")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -862,7 +878,21 @@ class CockpitPreferencesRepository(private val context: Context) {
             ),
             weatherEffectPreviewMode = WeatherEffectPreviewMode.fromId(
                 prefs[Keys.WEATHER_EFFECT_PREVIEW_MODE] ?: WeatherEffectPreviewMode.LIVE_AUTO.id
-            )
+            ),
+            smartTipsEnabled = prefs[Keys.SMART_TIPS_ENABLED] ?: true,
+            smartTipsAiAutoEnabled = prefs[Keys.SMART_TIPS_AI_AUTO_ENABLED] ?: true,
+            smartTipsAutoIntervalMinutes = (prefs[Keys.SMART_TIPS_INTERVAL_MIN] ?: 20).coerceIn(5, 120),
+            athkarStartupEnabled = prefs[Keys.ATHKAR_STARTUP_ENABLED] ?: true,
+            athkarScreenToggleAudioEnabled = prefs[Keys.ATHKAR_SCREEN_AUDIO_ENABLED] ?: true,
+            athkarScreenBannerEnabled = prefs[Keys.ATHKAR_SCREEN_BANNER_ENABLED] ?: true,
+            homeLatitude = prefs[Keys.HOME_LATITUDE]?.takeIf {
+                it.isFinite() && it in -90.0..90.0 &&
+                    prefs[Keys.HOME_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
+            },
+            homeLongitude = prefs[Keys.HOME_LONGITUDE]?.takeIf {
+                it.isFinite() && it in -180.0..180.0 &&
+                    prefs[Keys.HOME_LATITUDE]?.let { lat -> lat.isFinite() && lat in -90.0..90.0 } == true
+            }
         )
     }
 
@@ -1707,5 +1737,46 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setWeatherEffectPreviewMode(mode: WeatherEffectPreviewMode) {
         updatePrefs { it[Keys.WEATHER_EFFECT_PREVIEW_MODE] = mode.id }
+    }
+
+    suspend fun setSmartTipsEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.SMART_TIPS_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartTipsAiAutoEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.SMART_TIPS_AI_AUTO_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartTipsAutoIntervalMinutes(minutes: Int) {
+        updatePrefs { it[Keys.SMART_TIPS_INTERVAL_MIN] = minutes.coerceIn(5, 120) }
+    }
+
+    suspend fun setAthkarStartupEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ATHKAR_STARTUP_ENABLED] = enabled }
+    }
+
+    suspend fun setAthkarScreenToggleAudioEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ATHKAR_SCREEN_AUDIO_ENABLED] = enabled }
+    }
+
+    suspend fun setAthkarScreenBannerEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ATHKAR_SCREEN_BANNER_ENABLED] = enabled }
+    }
+
+    suspend fun setHomeLocation(latitude: Double, longitude: Double): Boolean {
+        if (!latitude.isFinite() || !longitude.isFinite()) return false
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return false
+        updatePrefs {
+            it[Keys.HOME_LATITUDE] = latitude
+            it[Keys.HOME_LONGITUDE] = longitude
+        }
+        return true
+    }
+
+    suspend fun clearHomeLocation() {
+        updatePrefs {
+            it.remove(Keys.HOME_LATITUDE)
+            it.remove(Keys.HOME_LONGITUDE)
+        }
     }
 }

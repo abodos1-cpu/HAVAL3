@@ -16,6 +16,9 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,39 +46,65 @@ class SystemConnectivityMonitor(private val context: Context) {
     }
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    private val workerLock = Any()
+    private var workerExecutor: ExecutorService? = null
+
+    private fun getOrCreateExecutor(): ExecutorService {
+        synchronized(workerLock) {
+            val current = workerExecutor
+            if (current != null && !current.isShutdown) {
+                return current
+            }
+            return Executors.newSingleThreadExecutor { r ->
+                Thread(r, "SystemConnectivityWorker").apply { isDaemon = true }
+            }.also { workerExecutor = it }
+        }
+    }
+
+    private fun scheduleRefresh(block: () -> Unit) {
+        if (!started.get()) return
+        try {
+            getOrCreateExecutor().execute {
+                if (started.get()) {
+                    block()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = refreshNetworkState()
-        override fun onLost(network: Network) = refreshNetworkState()
+        override fun onAvailable(network: Network) = scheduleRefresh(::refreshNetworkState)
+        override fun onLost(network: Network) = scheduleRefresh(::refreshNetworkState)
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-            refreshNetworkState()
+            scheduleRefresh(::refreshNetworkState)
         }
     }
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            refreshBluetoothState()
+            scheduleRefresh(::refreshBluetoothState)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            refreshBluetoothState()
+            scheduleRefresh(::refreshBluetoothState)
         }
     }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
-            refreshBluetoothState()
+            scheduleRefresh(::refreshBluetoothState)
         }
     }
 
-    @Volatile
-    private var started = false
+    private val started = AtomicBoolean(false)
 
     fun startMonitoring() {
-        if (started) return
-        started = true
-        refreshNetworkState()
-        refreshBluetoothState()
+        if (!started.compareAndSet(false, true)) return
+        scheduleRefresh {
+            refreshNetworkState()
+            refreshBluetoothState()
+        }
 
         try {
             connectivityManager?.registerDefaultNetworkCallback(networkCallback)
@@ -109,8 +138,10 @@ class SystemConnectivityMonitor(private val context: Context) {
     }
 
     fun refreshAll() {
-        refreshNetworkState()
-        refreshBluetoothState()
+        scheduleRefresh {
+            refreshNetworkState()
+            refreshBluetoothState()
+        }
     }
 
     private fun refreshNetworkState() {
@@ -212,6 +243,7 @@ class SystemConnectivityMonitor(private val context: Context) {
     }
 
     fun release() {
+        started.set(false)
         try {
             connectivityManager?.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {
@@ -223,6 +255,10 @@ class SystemConnectivityMonitor(private val context: Context) {
         try {
             context.unregisterReceiver(bluetoothReceiver)
         } catch (_: Exception) {
+        }
+        synchronized(workerLock) {
+            runCatching { workerExecutor?.shutdownNow() }
+            workerExecutor = null
         }
     }
 }

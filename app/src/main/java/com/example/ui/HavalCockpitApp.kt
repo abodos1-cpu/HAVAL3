@@ -69,6 +69,8 @@ import com.example.ui.components.Obd2DevicePickerDialog
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
+import com.example.ui.components.SmartFiveSecondBannerOverlay
+import com.example.ui.components.SmartVehicleLibraryDialog
 import com.example.ui.components.TopStatusBar
 import com.example.ui.components.VehicleSelectorDialog
 import com.example.ui.components.WeatherAtmosphereOverlay
@@ -417,7 +419,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
                                 },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
-                                onRefreshWeather = viewModel::refreshWeather
+                                onRefreshWeather = viewModel::refreshWeather,
+                                onOpenSmartLibrary = { viewModel.openSmartLibrary() }
                             )
 
                             Box(
@@ -689,6 +692,19 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 )
                                             },
                                             onInstallUpdateFallback = viewModel::installPendingApkViaSystemChooser,
+                                            hasLocationPermission = state.hasLocationPermission,
+                                            hasGpsLock = state.telemetry.hasGpsLock,
+                                            onOpenSmartLibrary = { viewModel.openSmartLibrary() },
+                                            onTriggerTestSmartBanner = { viewModel.showNextSmartBannerNow(preferAiIfOnline = false) },
+                                            onToggleSmartTips = viewModel::setSmartTipsEnabled,
+                                            onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
+                                            onSmartIntervalChange = viewModel::setSmartTipsAutoIntervalMinutes,
+                                            onToggleAthkarStartup = viewModel::setAthkarStartupEnabled,
+                                            onToggleAthkarScreenAudio = viewModel::setAthkarScreenToggleAudioEnabled,
+                                            onToggleAthkarScreenBanner = viewModel::setAthkarScreenBannerEnabled,
+                                            onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
+                                            onClearHomeLocation = viewModel::clearSavedHomeLocation,
+                                            onRequestLocationPermission = requestLocationPermissions,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -895,6 +911,46 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     openPreferredNavigationApp(queryOverride = null, adjacentSplit = false)
                                 },
                                 onDismiss = { showNavAppPickerDialog = false }
+                            )
+                        }
+
+                        SmartFiveSecondBannerOverlay(
+                            banner = state.activeSmartBanner,
+                            settings = state.settings,
+                            onDismiss = viewModel::dismissSmartBanner,
+                            onReadMore = viewModel::openReaderFromActiveBanner,
+                            onSpeakAthkar = viewModel::speakAthkarEntry,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 62.dp, start = 14.dp, end = 14.dp)
+                        )
+
+                        if (state.isSmartLibraryDialogOpen) {
+                            SmartVehicleLibraryDialog(
+                                settings = state.settings,
+                                hasLocationPermission = state.hasLocationPermission,
+                                hasGpsLock = state.telemetry.hasGpsLock,
+                                isInternetConnected = state.connectivity.isInternetConnected,
+                                aiAdviceState = state.aiAdviceState,
+                                selectedAdvice = state.selectedSmartAdviceForReader,
+                                onSelectAdvice = viewModel::selectSmartAdviceForReader,
+                                onShowAdviceBanner = viewModel::showSmartAdviceAsBanner,
+                                onShowNextBannerNow = {
+                                    viewModel.showNextSmartBannerNow(
+                                        preferAiIfOnline = state.settings.smartTipsAiAutoEnabled
+                                    )
+                                },
+                                onAskGeminiAdvice = { topic ->
+                                    viewModel.requestAiSmartAdvice(
+                                        topicHint = topic,
+                                        showAsBannerWhenReady = false
+                                    )
+                                },
+                                onSpeakAthkar = viewModel::speakAthkarEntry,
+                                onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
+                                onClearHomeLocation = viewModel::clearSavedHomeLocation,
+                                onRequestLocationPermission = requestLocationPermissions,
+                                onDismiss = viewModel::closeSmartLibrary
                             )
                         }
                     }

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -34,18 +35,21 @@ import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tab
 import androidx.compose.material.icons.rounded.TextFormat
@@ -228,6 +232,19 @@ fun CustomizationScreen(
     onCheckUpdatesOnly: () -> Unit = {},
     onDirectDownloadUpdate: (String?) -> Unit = {},
     onInstallUpdateFallback: (ApkDownloadResult.ReadyToInstall) -> Unit = {},
+    hasLocationPermission: Boolean = false,
+    hasGpsLock: Boolean = false,
+    onOpenSmartLibrary: () -> Unit = {},
+    onTriggerTestSmartBanner: () -> Unit = {},
+    onToggleSmartTips: (Boolean) -> Unit = {},
+    onToggleSmartAiAuto: (Boolean) -> Unit = {},
+    onSmartIntervalChange: (Int) -> Unit = {},
+    onToggleAthkarStartup: (Boolean) -> Unit = {},
+    onToggleAthkarScreenAudio: (Boolean) -> Unit = {},
+    onToggleAthkarScreenBanner: (Boolean) -> Unit = {},
+    onSaveHomeLocation: () -> Boolean = { false },
+    onClearHomeLocation: () -> Unit = {},
+    onRequestLocationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -2061,6 +2078,27 @@ fun CustomizationScreen(
             }
         }
         }
+
+        // 5.6 Smart Vehicle Library, Gemini AI Coach & Athkar Audio Controls
+        item(key = "smart_coach_athkar_card") {
+            SmartCoachAndAthkarSettingsCard(
+                settings = settings,
+                cardGlassColor = cardGlassColor,
+                hasLocationPermission = hasLocationPermission,
+                hasGpsLock = hasGpsLock,
+                onOpenSmartLibrary = onOpenSmartLibrary,
+                onTriggerTestSmartBanner = onTriggerTestSmartBanner,
+                onToggleSmartTips = onToggleSmartTips,
+                onToggleSmartAiAuto = onToggleSmartAiAuto,
+                onSmartIntervalChange = onSmartIntervalChange,
+                onToggleAthkarStartup = onToggleAthkarStartup,
+                onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
+                onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
+                onSaveHomeLocation = onSaveHomeLocation,
+                onClearHomeLocation = onClearHomeLocation,
+                onRequestLocationPermission = onRequestLocationPermission
+            )
+        }
         } // end ALL post-themes settings
     }
 
@@ -2938,6 +2976,265 @@ private fun UnifiedBarsIconAndTabSizeCard(
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = textColors.heading
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartCoachAndAthkarSettingsCard(
+    settings: CockpitSettings,
+    cardGlassColor: Color,
+    hasLocationPermission: Boolean,
+    hasGpsLock: Boolean,
+    onOpenSmartLibrary: () -> Unit,
+    onTriggerTestSmartBanner: () -> Unit,
+    onToggleSmartTips: (Boolean) -> Unit,
+    onToggleSmartAiAuto: (Boolean) -> Unit,
+    onSmartIntervalChange: (Int) -> Unit,
+    onToggleAthkarStartup: (Boolean) -> Unit,
+    onToggleAthkarScreenAudio: (Boolean) -> Unit,
+    onToggleAthkarScreenBanner: (Boolean) -> Unit,
+    onSaveHomeLocation: () -> Boolean,
+    onClearHomeLocation: () -> Unit,
+    onRequestLocationPermission: () -> Unit
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
+    val hasSavedHome = settings.homeLatitude != null && settings.homeLongitude != null
+
+    Surface(
+        color = cardGlassColor,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.2.dp, accent.primary.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("smart_coach_athkar_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SectionHeaderWithSave(
+                icon = Icons.Rounded.SmartToy,
+                title = "المكتبة الذكية والأذكار والذكاء الاصطناعي",
+                saveTag = "save_smart_coach_button",
+                toastText = "تم حفظ إعدادات النصائح الذكية والأذكار ✓"
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onOpenSmartLibrary,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = ObsidianBlack
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("settings_open_smart_library_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("فتح المكتبة ومستشار AI", fontWeight = FontWeight.Bold)
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            onTriggerTestSmartBanner()
+                            Toast.makeText(context, "تم إظهار إشعار نصيحة لمدة 5 ثوانٍ ✓", Toast.LENGTH_SHORT).show()
+                        }
+                        .testTag("settings_trigger_5s_banner_button"),
+                    color = CockpitCardElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = "تجربة شعار 5 ثوانٍ", tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Text("تجربة 5ث", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = accent.primary)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("شعار النصائح الذكية التلقائي (5 ثوانٍ)", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("يظهر تلقائياً مع إمكانية إغلاقه بالضغط على × أو فتحه لإكمال القراءة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.smartTipsEnabled,
+                    onCheckedChange = onToggleSmartTips,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = accent.primary),
+                    modifier = Modifier.testTag("settings_smart_tips_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("توليد نصائح بالذكاء الاصطناعي (Gemini AI)", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("تخصيص النصائح آلياً حسب نوع سيارتك والحرارة والطقس عند توفر الإنترنت", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.smartTipsAiAutoEnabled,
+                    onCheckedChange = onToggleSmartAiAuto,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = accent.primary),
+                    modifier = Modifier.testTag("settings_smart_ai_switch")
+                )
+            }
+
+            Text(
+                text = "الفاصل الزمني بين النصائح الدورية: ${settings.smartTipsAutoIntervalMinutes} دقيقة",
+                style = MaterialTheme.typography.labelLarge,
+                color = textColors.primary
+            )
+            Slider(
+                value = settings.smartTipsAutoIntervalMinutes.coerceIn(5, 120).toFloat(),
+                onValueChange = { onSmartIntervalChange(it.roundToInt().coerceIn(5, 120)) },
+                valueRange = 5f..120f,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent.primary,
+                    activeTrackColor = accent.primary,
+                    inactiveTrackColor = CockpitOutline
+                ),
+                modifier = Modifier.testTag("settings_smart_interval_slider")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("دعاء الخروج من المنزل عند التوقف بالبيت", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("يظهر عند بداية تشغيل الشاشة إذا كانت السيارة متوقفة عند موقع المنزل", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.athkarStartupEnabled,
+                    onCheckedChange = onToggleAthkarStartup,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StatusOptimal),
+                    modifier = Modifier.testTag("settings_athkar_startup_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("قراءة (بسم الله توكلت على الله) بالصوت دائماً", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("تُقرأ صوتياً عند كل تشغيل أو إطفاء للشاشة مع خفض صوت الإذاعة مؤقتاً", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.athkarScreenToggleAudioEnabled,
+                    onCheckedChange = onToggleAthkarScreenAudio,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StatusOptimal),
+                    modifier = Modifier.testTag("settings_athkar_audio_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("إظهار شعار الذكر 5 ثوانٍ عند التشغيل", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("عرض نص الذكر أعلى الشاشة لمدة 5 ثوانٍ عند فتحها", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.athkarScreenBannerEnabled,
+                    onCheckedChange = onToggleAthkarScreenBanner,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StatusOptimal),
+                    modifier = Modifier.testTag("settings_athkar_banner_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            if (!hasLocationPermission) {
+                                onRequestLocationPermission()
+                                Toast.makeText(context, "يرجى تفعيل صلاحية GPS أولاً", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val saved = onSaveHomeLocation()
+                                Toast.makeText(
+                                    context,
+                                    if (saved) "تم حفظ موقع المنزل ✓" else if (!hasGpsLock) "بانتظار إشارة GPS الحالية…" else "تعذر قراءة الموقع",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                        .testTag("settings_save_home_location_button"),
+                    color = StatusOptimal.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, StatusOptimal.copy(alpha = 0.65f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = StatusOptimal, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (hasSavedHome) "تحديث موقع المنزل" else "تحديد موقع المنزل",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = StatusOptimal
+                        )
+                    }
+                }
+
+                if (hasSavedHome) {
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                onClearHomeLocation()
+                                Toast.makeText(context, "تم مسح موقع المنزل", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("settings_clear_home_location_button"),
+                        color = CockpitCardElevated,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "مسح موقع المنزل", tint = StatusCritical, modifier = Modifier.size(18.dp))
+                            Text("مسح", style = MaterialTheme.typography.labelLarge, color = StatusCritical)
+                        }
+                    }
                 }
             }
         }

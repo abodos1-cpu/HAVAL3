@@ -14,8 +14,16 @@ import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.advisor.AthkarEntry
+import com.example.data.advisor.AthkarKind
+import com.example.data.advisor.SmartAdviceItem
+import com.example.data.advisor.SmartVehicleLibrary
+import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.VehicleAdvicePromptContext
+import com.example.data.ai.VehicleSmartAdvisorService
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
+import com.example.data.audio.AthkarVoicePlayer
 import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
@@ -43,6 +51,7 @@ import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.telemetry.ScreenPowerStateReceiver
 import com.example.data.telemetry.SystemConnectivityMonitor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.TripTrackerService
@@ -59,6 +68,7 @@ import com.example.data.update.AppUpdateInstaller
 import com.example.data.update.UpdateCheckState
 import java.lang.ref.WeakReference
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
@@ -70,6 +80,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -154,6 +165,18 @@ data class MaintenanceReminderBanner(
 )
 
 @Immutable
+data class SmartCoachBannerState(
+    val id: String,
+    val isAthkar: Boolean,
+    val titleAr: String,
+    val shortTextAr: String,
+    val adviceItem: SmartAdviceItem? = null,
+    val athkarEntry: AthkarEntry? = null,
+    val durationMs: Long = 5_000L,
+    val eventToken: Long = 0L
+)
+
+@Immutable
 data class AppUpdateUiBundle(
     val checkState: UpdateCheckState = UpdateCheckState.Idle,
     val installState: ApkInstallUiState = ApkInstallUiState.Idle,
@@ -185,7 +208,11 @@ data class CockpitUiState(
     val isBackgroundTripTrackerRunning: Boolean = false,
     val obdSnapshot: ObdLiveSnapshot = ObdLiveSnapshot(),
     val obdDevices: List<ObdDeviceCandidate> = emptyList(),
-    val appUpdate: AppUpdateUiBundle = AppUpdateUiBundle()
+    val appUpdate: AppUpdateUiBundle = AppUpdateUiBundle(),
+    val activeSmartBanner: SmartCoachBannerState? = null,
+    val aiAdviceState: AiAdviceUiState = AiAdviceUiState.Idle,
+    val selectedSmartAdviceForReader: SmartAdviceItem? = null,
+    val isSmartLibraryDialogOpen: Boolean = false
 )
 
 class CockpitViewModel(application: Application) : AndroidViewModel(application) {
@@ -196,6 +223,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val audioEngine = CarAudioEngine(application, viewModelScope)
     private val connectivityMonitor = SystemConnectivityMonitor(application)
     private val obd2Manager = Obd2Manager(application, viewModelScope)
+    private val smartAdvisorService = VehicleSmartAdvisorService()
+    private val athkarVoicePlayer = AthkarVoicePlayer(
+        context = application,
+        scope = viewModelScope,
+        onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
+    )
+    private val screenPowerReceiver = ScreenPowerStateReceiver(
+        context = application,
+        onScreenOn = { handleScreenTurnedOn() },
+        onScreenOff = { handleScreenTurnedOff() }
+    )
 
     private val telemetryManager = VehicleTelemetryManager(
         context = application,
@@ -229,6 +267,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val apkInstallStateFlow = MutableStateFlow<ApkInstallUiState>(ApkInstallUiState.Idle)
     private val dismissedUpdateBannerTagFlow = MutableStateFlow<String?>(null)
 
+    private val activeSmartBannerFlow = MutableStateFlow<SmartCoachBannerState?>(null)
+    private val aiAdviceStateFlow = MutableStateFlow<AiAdviceUiState>(AiAdviceUiState.Idle)
+    private val selectedSmartAdviceFlow = MutableStateFlow<SmartAdviceItem?>(null)
+    private val isSmartLibraryOpenFlow = MutableStateFlow(false)
+
     private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
     private val toneLock = Any()
@@ -240,7 +283,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var gearboxAlertJob: Job? = null
     private var maintenanceBannerJob: Job? = null
     private var installSessionWatchdogJob: Job? = null
+    private var smartBannerTimerJob: Job? = null
+    private var smartAdviceSchedulerJob: Job? = null
+    private var aiGenerationJob: Job? = null
     private var foregroundActivityRef: WeakReference<Activity>? = null
+
+    private val smartBannerSeq = AtomicLong(0L)
+    private val recentSmartAdviceLock = Any()
+    private val recentSmartAdviceIds = ArrayDeque<String>()
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
@@ -362,6 +412,27 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    private data class SmartCoachUiBundle(
+        val activeBanner: SmartCoachBannerState?,
+        val aiAdviceState: AiAdviceUiState,
+        val selectedAdvice: SmartAdviceItem?,
+        val isDialogOpen: Boolean
+    )
+
+    private val smartCoachBundleFlow = combine(
+        activeSmartBannerFlow,
+        aiAdviceStateFlow,
+        selectedSmartAdviceFlow,
+        isSmartLibraryOpenFlow
+    ) { banner, aiState, selectedAdvice, isDialogOpen ->
+        SmartCoachUiBundle(
+            activeBanner = banner,
+            aiAdviceState = aiState,
+            selectedAdvice = selectedAdvice,
+            isDialogOpen = isDialogOpen
+        )
+    }
+
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
         telemetryManager.state,
@@ -375,7 +446,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         deviceAppsFlow,
         deviceAppsLoadingFlow,
         alertsFlow,
-        appUpdateBundleFlow
+        appUpdateBundleFlow,
+        smartCoachBundleFlow
     ) { values ->
         val settings = values[0] as CockpitSettings
         val telemetry = values[1] as VehicleTelemetryState
@@ -393,6 +465,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val appsLoading = values[10] as Boolean
         val alertBundle = values[11] as AlertUiBundle
         val appUpdateBundle = values[12] as AppUpdateUiBundle
+        val smartCoachBundle = values[13] as SmartCoachUiBundle
 
         val safeOdometerKm = if (settings.odometerKm.isFinite()) settings.odometerKm else 0.0
         val cards = items.map { item ->
@@ -441,7 +514,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             isBackgroundTripTrackerRunning = alertBundle.isTrackerRunning,
             obdSnapshot = alertBundle.obdSnapshot,
             obdDevices = alertBundle.obdDevices,
-            appUpdate = appUpdateBundle
+            appUpdate = appUpdateBundle,
+            activeSmartBanner = smartCoachBundle.activeBanner,
+            aiAdviceState = smartCoachBundle.aiAdviceState,
+            selectedSmartAdviceForReader = smartCoachBundle.selectedAdvice,
+            isSmartLibraryDialogOpen = smartCoachBundle.isDialogOpen
         )
     }
         .flowOn(Dispatchers.Default)
@@ -472,6 +549,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             delay(750L)
             connectivityMonitor.startMonitoring()
             telemetryManager.startCompassUpdates()
+            screenPowerReceiver.register()
             delay(750L)
             obd2Manager.startMonitoring(
                 autoConnect = initialSettings.obdAutoConnect,
@@ -486,6 +564,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             delay(2_800L)
             checkForAppUpdates(silentIfError = true)
         }
+        runStartupAthkarAndSmartCoachSequence()
     }
 
     private data class ObdConfigKey(
@@ -1758,8 +1837,366 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    // =========================================================================
+    // Smart Vehicle Advice Library, Gemini AI Coach & Athkar Audio Integration
+    // =========================================================================
+
+    private fun runStartupAthkarAndSmartCoachSequence() {
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(1_750L)
+            val s = prefsRepo.settingsFlow.first()
+            val tel = telemetryManager.state.value
+            val isAtHome = SmartVehicleLibrary.isParkedAtHome(
+                currentLat = tel.latitude,
+                currentLon = tel.longitude,
+                homeLat = s.homeLatitude,
+                homeLon = s.homeLongitude,
+                speedKmh = tel.speedKmh
+            )
+
+            if (s.athkarStartupEnabled && isAtHome) {
+                val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
+                if (s.athkarScreenToggleAudioEnabled) {
+                    athkarVoicePlayer.speakArabic(
+                        text = exitEntry.spokenText,
+                        triggerKey = "startup_athkar"
+                    )
+                }
+                showSmartBanner(
+                    SmartCoachBannerState(
+                        id = exitEntry.id,
+                        isAthkar = true,
+                        titleAr = exitEntry.titleAr,
+                        shortTextAr = exitEntry.arabicText,
+                        athkarEntry = exitEntry,
+                        durationMs = 5_000L
+                    )
+                )
+            } else if (s.athkarScreenToggleAudioEnabled) {
+                val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
+                athkarVoicePlayer.speakArabic(
+                    text = powerEntry.spokenText,
+                    triggerKey = "startup_athkar"
+                )
+                if (s.athkarScreenBannerEnabled) {
+                    showSmartBanner(
+                        SmartCoachBannerState(
+                            id = powerEntry.id,
+                            isAthkar = true,
+                            titleAr = "ذكر تشغيل الشاشة",
+                            shortTextAr = powerEntry.arabicText,
+                            athkarEntry = powerEntry,
+                            durationMs = 5_000L
+                        )
+                    )
+                }
+            }
+
+            delay(7_500L)
+            if (uiState.value.settings.smartTipsEnabled && activeSmartBannerFlow.value == null) {
+                showNextSmartBannerNow(preferAiIfOnline = false)
+            }
+            startSmartAdvicePeriodicScheduler()
+        }
+    }
+
+    private fun startSmartAdvicePeriodicScheduler() {
+        smartAdviceSchedulerJob?.cancel()
+        smartAdviceSchedulerJob = viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                prefsRepo.settingsFlow.map { it.smartTipsEnabled }.distinctUntilChanged(),
+                prefsRepo.settingsFlow.map { it.smartTipsAutoIntervalMinutes }.distinctUntilChanged()
+            ) { enabled, mins -> enabled to mins }.collectLatest { (enabled, intervalMins) ->
+                if (!enabled) return@collectLatest
+                while (isActive) {
+                    delay(intervalMins.coerceIn(5, 120) * 60_000L)
+                    if (!isActive || !uiState.value.settings.smartTipsEnabled) break
+                    if (activeSmartBannerFlow.value == null && !isSmartLibraryOpenFlow.value) {
+                        val shouldTryAi = uiState.value.settings.smartTipsAiAutoEnabled &&
+                            connectivityMonitor.state.value.isInternetConnected
+                        showNextSmartBannerNow(preferAiIfOnline = shouldTryAi)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleScreenTurnedOn() {
+        val current = uiState.value
+        val s = current.settings
+        val tel = telemetryManager.state.value
+        val isAtHome = SmartVehicleLibrary.isParkedAtHome(
+            currentLat = tel.latitude,
+            currentLon = tel.longitude,
+            homeLat = s.homeLatitude,
+            homeLon = s.homeLongitude,
+            speedKmh = tel.speedKmh
+        )
+        if (s.athkarStartupEnabled && isAtHome) {
+            val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
+            if (s.athkarScreenToggleAudioEnabled) {
+                athkarVoicePlayer.speakArabic(
+                    text = exitEntry.spokenText,
+                    triggerKey = "screen_power_on"
+                )
+            }
+            if (s.athkarScreenBannerEnabled || s.athkarStartupEnabled) {
+                showSmartBanner(
+                    SmartCoachBannerState(
+                        id = exitEntry.id,
+                        isAthkar = true,
+                        titleAr = exitEntry.titleAr,
+                        shortTextAr = exitEntry.arabicText,
+                        athkarEntry = exitEntry,
+                        durationMs = 5_000L
+                    )
+                )
+            }
+        } else if (s.athkarScreenToggleAudioEnabled) {
+            val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
+            athkarVoicePlayer.speakArabic(
+                text = powerEntry.spokenText,
+                triggerKey = "screen_power_on"
+            )
+            if (s.athkarScreenBannerEnabled) {
+                showSmartBanner(
+                    SmartCoachBannerState(
+                        id = powerEntry.id,
+                        isAthkar = true,
+                        titleAr = "ذكر تشغيل الشاشة",
+                        shortTextAr = powerEntry.arabicText,
+                        athkarEntry = powerEntry,
+                        durationMs = 5_000L
+                    )
+                )
+            }
+        }
+    }
+
+    private fun handleScreenTurnedOff() {
+        val s = uiState.value.settings
+        if (s.athkarScreenToggleAudioEnabled) {
+            athkarVoicePlayer.speakArabic(
+                text = SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT,
+                triggerKey = "screen_power_off"
+            )
+        }
+    }
+
+    private fun showSmartBanner(banner: SmartCoachBannerState) {
+        val token = smartBannerSeq.incrementAndGet()
+        activeSmartBannerFlow.value = banner.copy(eventToken = token)
+        smartBannerTimerJob?.cancel()
+        smartBannerTimerJob = viewModelScope.launch {
+            delay(banner.durationMs.coerceIn(2_000L, 10_000L))
+            if (activeSmartBannerFlow.value?.eventToken == token) {
+                activeSmartBannerFlow.value = null
+            }
+        }
+    }
+
+    fun dismissSmartBanner() {
+        smartBannerTimerJob?.cancel()
+        activeSmartBannerFlow.value = null
+    }
+
+    fun openSmartLibrary(initialItem: SmartAdviceItem? = null) {
+        if (initialItem != null) {
+            selectedSmartAdviceFlow.value = initialItem
+            dismissSmartBanner()
+        }
+        isSmartLibraryOpenFlow.value = true
+    }
+
+    fun openReaderFromActiveBanner() {
+        val active = activeSmartBannerFlow.value ?: return
+        dismissSmartBanner()
+        if (active.adviceItem != null) {
+            selectedSmartAdviceFlow.value = active.adviceItem
+        }
+        isSmartLibraryOpenFlow.value = true
+    }
+
+    fun closeSmartLibrary() {
+        isSmartLibraryOpenFlow.value = false
+    }
+
+    fun selectSmartAdviceForReader(item: SmartAdviceItem?) {
+        selectedSmartAdviceFlow.value = item
+    }
+
+    fun speakAthkarEntry(entry: AthkarEntry) {
+        athkarVoicePlayer.speakArabic(
+            text = entry.spokenText,
+            triggerKey = "manual_${entry.id}",
+            debounceMs = 450L
+        )
+    }
+
+    fun showNextSmartBannerNow(preferAiIfOnline: Boolean = false) {
+        viewModelScope.launch(Dispatchers.Default) {
+            if (preferAiIfOnline && connectivityMonitor.state.value.isInternetConnected) {
+                val ctx = buildVehicleAdvicePromptContext()
+                val aiResult = smartAdvisorService.generateVehicleAdvice(ctx) { /* background preview unused */ }
+                if (aiResult is AiAdviceUiState.Success) {
+                    aiAdviceStateFlow.value = aiResult
+                    showSmartAdviceAsBanner(aiResult.advice)
+                    return@launch
+                }
+            }
+            val picked = pickNextCuratedSmartAdvice()
+            showSmartAdviceAsBanner(picked)
+        }
+    }
+
+    fun showSmartAdviceAsBanner(advice: SmartAdviceItem) {
+        showSmartBanner(
+            SmartCoachBannerState(
+                id = advice.id,
+                isAthkar = false,
+                titleAr = advice.titleAr,
+                shortTextAr = advice.shortBannerAr,
+                adviceItem = advice,
+                durationMs = 5_000L
+            )
+        )
+    }
+
+    private fun pickNextCuratedSmartAdvice(): SmartAdviceItem {
+        val current = uiState.value
+        val tel = current.telemetry
+        val minTire = minOf(
+            tel.frontLeftTire.pressurePsi,
+            tel.frontRightTire.pressurePsi,
+            tel.rearLeftTire.pressurePsi,
+            tel.rearRightTire.pressurePsi
+        )
+        val readyWeather = current.weather as? WeatherUiState.Ready
+        val topMaint = current.maintenanceCards.maxByOrNull { it.consumedPercent }
+        val recentSet = synchronized(recentSmartAdviceLock) { recentSmartAdviceIds.toSet() }
+        val chosen = SmartVehicleLibrary.selectContextualAdvice(
+            vehicleModelId = current.settings.selectedVehicleModelId,
+            engineTempC = tel.engineTempC,
+            gearboxTempC = tel.gearboxTempC,
+            minTirePsi = minTire,
+            speedKmh = tel.speedKmh,
+            weatherTempC = readyWeather?.temperatureC,
+            weatherConditionAr = readyWeather?.conditionAr,
+            mostConsumedMaintenanceTitleAr = topMaint?.entity?.titleAr,
+            mostConsumedMaintenancePercent = topMaint?.consumedPercent ?: 0,
+            recentlyShownIds = recentSet
+        )
+        synchronized(recentSmartAdviceLock) {
+            recentSmartAdviceIds.remove(chosen.id)
+            recentSmartAdviceIds.addLast(chosen.id)
+            while (recentSmartAdviceIds.size > 6) {
+                recentSmartAdviceIds.removeFirst()
+            }
+        }
+        return chosen
+    }
+
+    private fun buildVehicleAdvicePromptContext(topicHint: String = ""): VehicleAdvicePromptContext {
+        val current = uiState.value
+        val tel = current.telemetry
+        val readyWeather = current.weather as? WeatherUiState.Ready
+        val minTire = minOf(
+            tel.frontLeftTire.pressurePsi,
+            tel.frontRightTire.pressurePsi,
+            tel.rearLeftTire.pressurePsi,
+            tel.rearRightTire.pressurePsi
+        )
+        val topMaint = current.maintenanceCards.maxByOrNull { it.consumedPercent }
+        val maintSummary = if (topMaint != null) {
+            "${topMaint.entity.titleAr} (مستهلك ${topMaint.consumedPercent}%، متبقي ${topMaint.remainingKm.roundToInt()} كم)"
+        } else {
+            "جميع بنود الصيانة منتظمة"
+        }
+        return VehicleAdvicePromptContext(
+            vehicleDisplayName = current.settings.vehicleName,
+            vehicleModelId = current.settings.selectedVehicleModelId,
+            odometerKm = current.settings.odometerKm,
+            speedKmh = tel.speedKmh,
+            engineTempC = tel.engineTempC,
+            gearboxTempC = tel.gearboxTempC,
+            minTirePsi = minTire,
+            batteryVolts = tel.batteryVolts,
+            weatherTempC = readyWeather?.temperatureC,
+            weatherConditionAr = readyWeather?.conditionAr,
+            weatherWindKmh = readyWeather?.windKmh,
+            topDueMaintenanceSummaryAr = maintSummary,
+            userTopicHint = topicHint
+        )
+    }
+
+    fun requestAiSmartAdvice(
+        topicHint: String = "",
+        showAsBannerWhenReady: Boolean = false
+    ) {
+        aiGenerationJob?.cancel()
+        aiAdviceStateFlow.value = AiAdviceUiState.Loading
+        aiGenerationJob = viewModelScope.launch(Dispatchers.IO) {
+            val ctx = buildVehicleAdvicePromptContext(topicHint)
+            val finalState = smartAdvisorService.generateVehicleAdvice(ctx) { partial ->
+                aiAdviceStateFlow.value = AiAdviceUiState.Streaming(partial)
+            }
+            aiAdviceStateFlow.value = finalState
+            if (finalState is AiAdviceUiState.Success) {
+                selectedSmartAdviceFlow.value = finalState.advice
+                if (showAsBannerWhenReady) {
+                    showSmartAdviceAsBanner(finalState.advice)
+                }
+            }
+        }
+    }
+
+    fun setSmartTipsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSmartTipsEnabled(enabled) }
+    }
+
+    fun setSmartTipsAiAutoEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setSmartTipsAiAutoEnabled(enabled) }
+    }
+
+    fun setSmartTipsAutoIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { prefsRepo.setSmartTipsAutoIntervalMinutes(minutes) }
+    }
+
+    fun setAthkarStartupEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAthkarStartupEnabled(enabled) }
+    }
+
+    fun setAthkarScreenToggleAudioEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAthkarScreenToggleAudioEnabled(enabled) }
+    }
+
+    fun setAthkarScreenBannerEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAthkarScreenBannerEnabled(enabled) }
+    }
+
+    fun saveCurrentLocationAsHome(): Boolean {
+        val tel = telemetryManager.state.value
+        val lat = tel.latitude
+        val lon = tel.longitude
+        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) {
+            return false
+        }
+        viewModelScope.launch {
+            prefsRepo.setHomeLocation(lat, lon)
+        }
+        return true
+    }
+
+    fun clearSavedHomeLocation() {
+        viewModelScope.launch { prefsRepo.clearHomeLocation() }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        screenPowerReceiver.unregister()
+        smartBannerTimerJob?.cancel()
+        smartAdviceSchedulerJob?.cancel()
+        aiGenerationJob?.cancel()
         alertToneJob?.cancel()
         continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()
@@ -1767,6 +2204,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
         installSessionWatchdogJob?.cancel()
+        athkarVoicePlayer.release()
         obd2Manager.release()
         audioEngine.release()
         telemetryManager.release()

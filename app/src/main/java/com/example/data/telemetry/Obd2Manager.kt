@@ -416,9 +416,13 @@ private class BleGattObdTransport(
     )
     private val cccdUuid = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
+    @Volatile
     private var gatt: BluetoothGatt? = null
+    @Volatile
     private var writeChar: BluetoothGattCharacteristic? = null
+    @Volatile
     private var readyDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile
     private var commandDeferred: CompletableDeferred<String>? = null
     private val responseBuffer = StringBuilder()
 
@@ -549,15 +553,20 @@ private class BleGattObdTransport(
 
     @SuppressLint("MissingPermission")
     override fun close() {
-        readyDeferred?.complete(false)
+        val pendingReady = readyDeferred
         readyDeferred = null
-        commandDeferred?.complete("")
+        pendingReady?.complete(false)
+
+        val pendingCommand = commandDeferred
         commandDeferred = null
+        pendingCommand?.complete("")
+
         synchronized(responseBuffer) { responseBuffer.clear() }
-        try { gatt?.disconnect() } catch (_: Exception) {}
-        try { gatt?.close() } catch (_: Exception) {}
+        val activeGatt = gatt
         gatt = null
         writeChar = null
+        try { activeGatt?.disconnect() } catch (_: Exception) {}
+        try { activeGatt?.close() } catch (_: Exception) {}
     }
 }
 
