@@ -232,8 +232,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     )
     private val screenPowerReceiver = ScreenPowerStateReceiver(
         context = application,
-        onScreenOn = { handleScreenTurnedOn() },
-        onScreenOff = { handleScreenTurnedOff() }
+        onScreenOn = { viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOn() } },
+        onScreenOff = { viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOff() } }
     )
 
     private val telemetryManager = VehicleTelemetryManager(
@@ -292,6 +292,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val smartBannerSeq = AtomicLong(0L)
     private val recentSmartAdviceLock = Any()
     private val recentSmartAdviceIds = ArrayDeque<String>()
+    private val powerAthkarLock = Any()
+    private var lastPowerAthkarTriggeredElapsedMs: Long = 0L
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
@@ -1891,6 +1893,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     // Smart Vehicle Advice Library, Gemini AI Coach & Athkar Audio Integration
     // =========================================================================
 
+    private fun shouldRunPowerAthkarNow(minCooldownMs: Long = 3_500L): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(powerAthkarLock) {
+            if (lastPowerAthkarTriggeredElapsedMs != 0L && (now - lastPowerAthkarTriggeredElapsedMs) < minCooldownMs) {
+                return false
+            }
+            lastPowerAthkarTriggeredElapsedMs = now
+            return true
+        }
+    }
+
     private fun runStartupAthkarAndSmartCoachSequence() {
         viewModelScope.launch(Dispatchers.Default) {
             delay(1_750L)
@@ -1905,44 +1918,48 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             )
 
             if (s.athkarStartupEnabled && isAtHome) {
-                val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
-                if (s.athkarScreenToggleAudioEnabled) {
-                    athkarVoicePlayer.speakArabic(
-                        text = exitEntry.spokenText,
-                        triggerKey = "startup_athkar"
-                    )
-                }
-                showSmartBanner(
-                    SmartCoachBannerState(
-                        id = exitEntry.id,
-                        isAthkar = true,
-                        titleAr = exitEntry.titleAr,
-                        shortTextAr = exitEntry.arabicText,
-                        athkarEntry = exitEntry,
-                        durationMs = 5_000L
-                    )
-                )
-            } else if (s.athkarScreenToggleAudioEnabled) {
-                val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
-                athkarVoicePlayer.speakArabic(
-                    text = powerEntry.spokenText,
-                    triggerKey = "startup_athkar"
-                )
-                if (s.athkarScreenBannerEnabled) {
+                if (shouldRunPowerAthkarNow()) {
+                    val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
+                    if (s.athkarScreenToggleAudioEnabled) {
+                        athkarVoicePlayer.speakArabic(
+                            text = exitEntry.spokenText,
+                            triggerKey = "startup_athkar"
+                        )
+                    }
                     showSmartBanner(
                         SmartCoachBannerState(
-                            id = powerEntry.id,
+                            id = exitEntry.id,
                             isAthkar = true,
-                            titleAr = "ذكر تشغيل الشاشة",
-                            shortTextAr = powerEntry.arabicText,
-                            athkarEntry = powerEntry,
-                            durationMs = 5_000L
+                            titleAr = exitEntry.titleAr,
+                            shortTextAr = exitEntry.arabicText,
+                            athkarEntry = exitEntry,
+                            durationMs = 10_000L
                         )
                     )
                 }
+            } else if (s.athkarScreenToggleAudioEnabled) {
+                if (shouldRunPowerAthkarNow()) {
+                    val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
+                    athkarVoicePlayer.speakArabic(
+                        text = powerEntry.spokenText,
+                        triggerKey = "startup_athkar"
+                    )
+                    if (s.athkarScreenBannerEnabled) {
+                        showSmartBanner(
+                            SmartCoachBannerState(
+                                id = powerEntry.id,
+                                isAthkar = true,
+                                titleAr = powerEntry.titleAr,
+                                shortTextAr = powerEntry.arabicText,
+                                athkarEntry = powerEntry,
+                                durationMs = 10_000L
+                            )
+                        )
+                    }
+                }
             }
 
-            delay(7_500L)
+            delay(12_500L)
             if (uiState.value.settings.smartTipsEnabled && activeSmartBannerFlow.value == null) {
                 showNextSmartBannerNow(preferAiIfOnline = false)
             }
@@ -1971,9 +1988,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun handleScreenTurnedOn() {
-        val current = uiState.value
-        val s = current.settings
+    private suspend fun handleScreenTurnedOn() {
+        if (!shouldRunPowerAthkarNow(minCooldownMs = 3_000L)) return
+        val s = prefsRepo.settingsFlow.first()
         val tel = telemetryManager.state.value
         val isAtHome = SmartVehicleLibrary.isParkedAtHome(
             currentLat = tel.latitude,
@@ -1998,7 +2015,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         titleAr = exitEntry.titleAr,
                         shortTextAr = exitEntry.arabicText,
                         athkarEntry = exitEntry,
-                        durationMs = 5_000L
+                        durationMs = 10_000L
                     )
                 )
             }
@@ -2013,18 +2030,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     SmartCoachBannerState(
                         id = powerEntry.id,
                         isAthkar = true,
-                        titleAr = "ذكر تشغيل الشاشة",
+                        titleAr = powerEntry.titleAr,
                         shortTextAr = powerEntry.arabicText,
                         athkarEntry = powerEntry,
-                        durationMs = 5_000L
+                        durationMs = 10_000L
                     )
                 )
             }
         }
     }
 
-    private fun handleScreenTurnedOff() {
-        val s = uiState.value.settings
+    private suspend fun handleScreenTurnedOff() {
+        val s = prefsRepo.settingsFlow.first()
         if (s.athkarScreenToggleAudioEnabled) {
             athkarVoicePlayer.speakArabic(
                 text = SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT,
@@ -2187,8 +2204,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         aiAdviceStateFlow.value = AiAdviceUiState.Loading
         aiGenerationJob = viewModelScope.launch(Dispatchers.IO) {
             val ctx = buildVehicleAdvicePromptContext(topicHint)
+            var lastStreamEmitElapsed = 0L
             val finalState = smartAdvisorService.generateVehicleAdvice(ctx) { partial ->
-                aiAdviceStateFlow.value = AiAdviceUiState.Streaming(partial)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastStreamEmitElapsed >= 180L) {
+                    lastStreamEmitElapsed = now
+                    aiAdviceStateFlow.value = AiAdviceUiState.Streaming(partial)
+                }
             }
             aiAdviceStateFlow.value = finalState
             if (finalState is AiAdviceUiState.Success) {

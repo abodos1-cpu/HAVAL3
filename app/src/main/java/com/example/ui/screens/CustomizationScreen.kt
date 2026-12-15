@@ -3197,8 +3197,8 @@ private fun SmartCoachAndAthkarSettingsCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("إظهار شعار الذكر 5 ثوانٍ عند التشغيل", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
-                    Text("عرض نص الذكر أعلى الشاشة لمدة 5 ثوانٍ عند فتحها", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    Text("إظهار شعار الذكر 10 ثوانٍ عند التشغيل", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("عرض نص الذكر أعلى الشاشة بخط كبير لمدة 10 ثوانٍ عند فتحها", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 }
                 Switch(
                     checked = settings.athkarScreenBannerEnabled,

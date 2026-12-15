@@ -9,7 +9,10 @@ import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.UnknownException
 import java.io.IOException
 import java.net.SocketTimeoutException
+import com.example.data.audio.VoiceCandidateInfo
 import com.example.data.audio.defaultQuranStations
+import com.example.data.audio.prepareAthkarSpeechText
+import com.example.data.audio.selectPreferredMaleArabicVoiceName
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.phone.HeadUnitPhoneAppCategory
 import com.example.data.phone.classifyHeadUnitPhonePackage
@@ -706,30 +709,30 @@ class ExampleUnitTest {
 
         // 3. Middle-widget ordering, Z-order, free 2D coordinates & widened scale clamping
         assertEquals(
-            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k"),
+            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
             DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
         )
         val normalized = normalizeOrderedKeys(listOf("prayer_qibla", "invalid"), DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
         assertEquals(
-            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k"),
+            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
             normalized
         )
 
         val moved = moveOrderedKey(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "prayer_qibla", -1)
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k"),
+            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
             moved
         )
 
         val swapped = swapOrderedKeys(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "speedometer", "vehicle_hero")
         assertEquals(
-            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k"),
+            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k", "smart_library"),
             swapped
         )
 
         val broughtFront = bringKeyToEnd(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "weather_widget")
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "weather_widget"),
+            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "weather_widget"),
             broughtFront
         )
 
@@ -746,14 +749,20 @@ class ExampleUnitTest {
 
         val wideBadgeDefault = resolveDefaultMiddleWidgetPosition("vehicle_badge", isWide = true)
         val wideThemesDefault = resolveDefaultMiddleWidgetPosition("themes_4k", isWide = true)
+        val wideSmartLibraryDefault = resolveDefaultMiddleWidgetPosition("smart_library", isWide = true)
         assertTrue(wideBadgeDefault.first < 0.25f)
         assertTrue(wideThemesDefault.first < 0.25f)
         assertTrue(wideThemesDefault.second > wideBadgeDefault.second)
+        assertEquals(wideThemesDefault.first, wideSmartLibraryDefault.first, 0.001f)
+        assertTrue(wideSmartLibraryDefault.second > wideThemesDefault.second)
 
         val compactBadgeDefault = resolveDefaultMiddleWidgetPosition("vehicle_badge", isWide = false)
         val compactThemesDefault = resolveDefaultMiddleWidgetPosition("themes_4k", isWide = false)
+        val compactSmartLibraryDefault = resolveDefaultMiddleWidgetPosition("smart_library", isWide = false)
         assertTrue(compactBadgeDefault.first < 0.30f)
         assertTrue(compactThemesDefault.second > compactBadgeDefault.second)
+        assertEquals(compactThemesDefault.first, compactSmartLibraryDefault.first, 0.001f)
+        assertTrue(compactSmartLibraryDefault.second > compactThemesDefault.second)
     }
 
     @Test
@@ -1085,6 +1094,8 @@ class ExampleUnitTest {
         assertTrue(defaults.athkarStartupEnabled)
         assertTrue(defaults.athkarScreenToggleAudioEnabled)
         assertTrue(defaults.athkarScreenBannerEnabled)
+        assertTrue(defaults.showHomeSmartLibrary)
+        assertEquals(0.90f, defaults.homeSmartLibraryScale, 0.001f)
         assertNull(defaults.homeLatitude)
         assertNull(defaults.homeLongitude)
 
@@ -1129,5 +1140,34 @@ class ExampleUnitTest {
                 newUnknownAiException("Something unexpected happened.", IllegalStateException("HTTP 403 App Check token invalid"))
             ).contains("App Check")
         )
+
+        // 8. Male Arabic TTS voice ranking & calm Athkar phrasing
+        val selectedVoice = selectPreferredMaleArabicVoiceName(
+            listOf(
+                VoiceCandidateInfo(
+                    name = "ar-xa-x-arz-local",
+                    languageTag = "ar-XA",
+                    isNetworkRequired = false,
+                    features = setOf("female")
+                ),
+                VoiceCandidateInfo(
+                    name = "ar-xa-x-ard-network",
+                    languageTag = "ar-XA",
+                    isNetworkRequired = true,
+                    features = setOf("male")
+                ),
+                VoiceCandidateInfo(
+                    name = "ar-sa-x-arc-local",
+                    languageTag = "ar-SA",
+                    isNetworkRequired = false,
+                    features = emptySet()
+                )
+            )
+        )
+        assertEquals("ar-sa-x-arc-local", selectedVoice)
+
+        val preparedPowerAthkar = prepareAthkarSpeechText(SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT)
+        assertTrue(preparedPowerAthkar.contains("تَوَكَّلْتُ"))
+        assertTrue(preparedPowerAthkar.contains("،،"))
     }
 }

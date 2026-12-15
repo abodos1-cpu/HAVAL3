@@ -501,6 +501,7 @@ fun CockpitLayoutEditorContent(
                 val middleMeta = mapOf(
                     "vehicle_badge" to Triple("أيقونة اسم السيارة (هافال H9)", Icons.Rounded.Edit, settings.showHomeVehicleBadge),
                     "themes_4k" to Triple("أيقونة الثيمات 4K", Icons.Rounded.Wallpaper, settings.showHomeThemesShortcut),
+                    "smart_library" to Triple("أيقونة المكتبة الذكية والأذكار", Icons.Rounded.MenuBook, settings.showHomeSmartLibrary),
                     "speedometer" to Triple("عداد السرعة وحد الطريق", Icons.Rounded.Speed, settings.showHomeSpeedometer),
                     "prayer_qibla" to Triple("الصلاة القادمة واتجاه القبلة", Icons.Rounded.Mosque, settings.showHomePrayerWidget),
                     "weather_widget" to Triple("الطقس ودرجة الحرارة", Icons.Rounded.WbSunny, settings.showHomeWeatherWidget),

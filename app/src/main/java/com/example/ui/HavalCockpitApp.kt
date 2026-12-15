@@ -419,8 +419,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
                                 },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
-                                onRefreshWeather = viewModel::refreshWeather,
-                                onOpenSmartLibrary = { viewModel.openSmartLibrary() }
+                                onRefreshWeather = viewModel::refreshWeather
                             )
 
                             Box(
@@ -501,6 +500,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 customizationSection = CustomizationSection.THEMES
                                                 currentDestination = CockpitDestination.CUSTOMIZE
                                             },
+                                            onOpenSmartLibrary = { viewModel.openSmartLibrary() },
                                             availableStageHeightDp = (scaledMaxHeight - 132.dp).coerceAtLeast(220.dp),
                                             availableStageWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp - marginDp * 2).coerceAtLeast(280.dp),
                                             isPostFirstFrame = isPostFirstFrame,

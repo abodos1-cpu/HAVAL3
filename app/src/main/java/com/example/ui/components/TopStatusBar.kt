@@ -44,7 +44,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
@@ -191,7 +190,6 @@ fun TopStatusBar(
     onToggleMiniMap: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
-    onOpenSmartLibrary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -238,24 +236,12 @@ fun TopStatusBar(
                             onClick = onBackToHome,
                             onFiveSecondHold = onOpenVehicleSelector
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            SmartLibraryTopButton(
-                                accentColor = accent.topIconColor,
-                                surfaceColor = glassColor,
-                                scale = activeIconScale,
-                                compact = true,
-                                onClick = onOpenSmartLibrary
-                            )
-                            TopClockAndDateBlock(
-                                clockDate = clockDate,
-                                headingColor = textColors.heading,
-                                accentColor = accent.topIconColor,
-                                compact = true
-                            )
-                        }
+                        TopClockAndDateBlock(
+                            clockDate = clockDate,
+                            headingColor = textColors.heading,
+                            accentColor = accent.topIconColor,
+                            compact = true
+                        )
                     }
                 }
                 if (showTopLayoutEditor || showTopConnectivity || showTopMiniMap || showTopDimensions || showTopCompass) {
@@ -368,16 +354,6 @@ fun TopStatusBar(
                         onOpenObdPicker = onOpenObdPicker,
                         onToggleMiniMap = onToggleMiniMap,
                         modifier = Modifier.weight(1f)
-                    )
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    SmartLibraryTopButton(
-                        accentColor = accent.topIconColor,
-                        surfaceColor = glassColor,
-                        scale = activeIconScale,
-                        compact = false,
-                        onClick = onOpenSmartLibrary
                     )
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -1772,63 +1748,6 @@ private fun ScreenDimensionsButton(
                     color = textColors.primary,
                     maxLines = 1
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SmartLibraryTopButton(
-    accentColor: Color,
-    surfaceColor: Color,
-    scale: Float = 1.0f,
-    compact: Boolean = false,
-    onClick: () -> Unit
-) {
-    val textColors = LocalCockpitTextColors.current
-    val uiStyle = LocalCockpitUiStyle.current
-    val chipShape = uiStyle.cardShape(compact = true)
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(
-            modifier = Modifier
-                .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
-                .clip(chipShape)
-                .clickable(onClick = onClick)
-                .testTag("top_smart_library_button"),
-            color = surfaceColor,
-            shape = chipShape,
-            border = BorderStroke(uiStyle.borderWidthDp.dp, accentColor.copy(alpha = 0.55f))
-        ) {
-            Row(
-                modifier = Modifier
-                    .themeSurfaceDecorator(
-                        mode = uiStyle.surfaceDecoratorMode,
-                        highlightColor = accentColor,
-                        isActive = false
-                    )
-                    .padding(horizontal = (8f * scale).dp, vertical = (5f * scale.coerceIn(0.85f, 1.25f)).dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
-            ) {
-                ThemeDecoratedIcon(
-                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                    contentDescription = "المكتبة الذكية والأذكار والذكاء الاصطناعي",
-                    tint = accentColor,
-                    badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = (18f * scale).dp,
-                    containerSize = (25f * scale).dp
-                )
-                if (!compact) {
-                    Text(
-                        text = "المكتبة الذكية",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = (11f * scale.coerceIn(0.82f, 1.30f)).sp
-                        ),
-                        color = textColors.primary,
-                        maxLines = 1
-                    )
-                }
             }
         }
     }

@@ -282,7 +282,8 @@ val DEFAULT_HOME_MIDDLE_WIDGETS_ORDER = listOf(
     "prayer_qibla",
     "speedometer",
     "vehicle_badge",
-    "themes_4k"
+    "themes_4k",
+    "smart_library"
 )
 
 val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
@@ -317,6 +318,7 @@ fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair
         when (widgetKey) {
             "vehicle_badge" -> 0.11f to 0.08f
             "themes_4k" -> 0.10f to 0.25f
+            "smart_library" -> 0.10f to 0.37f
             "weather_widget" -> 0.46f to 0.16f
             "vehicle_hero" -> 0.45f to 0.60f
             "speedometer" -> 0.83f to 0.50f
@@ -327,6 +329,7 @@ fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair
         when (widgetKey) {
             "vehicle_badge" -> 0.21f to 0.06f
             "themes_4k" -> 0.19f to 0.16f
+            "smart_library" -> 0.19f to 0.25f
             "weather_widget" -> 0.68f to 0.11f
             "vehicle_hero" -> 0.50f to 0.46f
             "prayer_qibla" -> 0.25f to 0.81f
@@ -471,12 +474,14 @@ data class CockpitSettings(
     val showHomeWeatherWidget: Boolean = true,
     val showHomeVehicleBadge: Boolean = true,
     val showHomeThemesShortcut: Boolean = true,
+    val showHomeSmartLibrary: Boolean = true,
     val showHomeTripMeter: Boolean = true,
     val homeCarScale: Float = 1.04f,
     val homePrayerScale: Float = 0.88f,
     val homeWeatherScale: Float = 1.0f,
     val homeVehicleBadgeScale: Float = 1.0f,
     val homeThemesShortcutScale: Float = 1.0f,
+    val homeSmartLibraryScale: Float = 0.90f,
     val showTileEngineTemp: Boolean = true,
     val showTileGearboxTemp: Boolean = true,
     val showTileTirePressure: Boolean = true,
@@ -590,12 +595,14 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_HOME_WEATHER_WIDGET = booleanPreferencesKey("show_home_weather_widget")
         val SHOW_HOME_VEHICLE_BADGE = booleanPreferencesKey("show_home_vehicle_badge")
         val SHOW_HOME_THEMES_SHORTCUT = booleanPreferencesKey("show_home_themes_shortcut")
+        val SHOW_HOME_SMART_LIBRARY = booleanPreferencesKey("show_home_smart_library")
         val SHOW_HOME_TRIP_METER = booleanPreferencesKey("show_home_trip_meter")
         val HOME_CAR_SCALE = floatPreferencesKey("home_car_scale")
         val HOME_PRAYER_SCALE = floatPreferencesKey("home_prayer_scale")
         val HOME_WEATHER_SCALE = floatPreferencesKey("home_weather_scale")
         val HOME_VEHICLE_BADGE_SCALE = floatPreferencesKey("home_vehicle_badge_scale")
         val HOME_THEMES_SHORTCUT_SCALE = floatPreferencesKey("home_themes_shortcut_scale")
+        val HOME_SMART_LIBRARY_SCALE = floatPreferencesKey("home_smart_library_scale")
         val POS_CAR_X = floatPreferencesKey("pos_car_x")
         val POS_CAR_Y = floatPreferencesKey("pos_car_y")
         val POS_SPEED_X = floatPreferencesKey("pos_speed_x")
@@ -608,6 +615,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val POS_VEHICLE_BADGE_Y = floatPreferencesKey("pos_vehicle_badge_y")
         val POS_THEMES_4K_X = floatPreferencesKey("pos_themes_4k_x")
         val POS_THEMES_4K_Y = floatPreferencesKey("pos_themes_4k_y")
+        val POS_SMART_LIBRARY_X = floatPreferencesKey("pos_smart_library_x")
+        val POS_SMART_LIBRARY_Y = floatPreferencesKey("pos_smart_library_y")
         val SHOW_TILE_ENGINE_TEMP = booleanPreferencesKey("show_tile_engine_temp")
         val SHOW_TILE_GEARBOX_TEMP = booleanPreferencesKey("show_tile_gearbox_temp")
         val SHOW_TILE_TIRE_PRESSURE = booleanPreferencesKey("show_tile_tire_pressure")
@@ -753,6 +762,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             if (thX != null && thY != null) {
                 put("themes_4k", clampFreeWidgetOffsetFrac(thX) to clampFreeWidgetOffsetFrac(thY))
             }
+            val slX = prefs[Keys.POS_SMART_LIBRARY_X]
+            val slY = prefs[Keys.POS_SMART_LIBRARY_Y]
+            if (slX != null && slY != null) {
+                put("smart_library", clampFreeWidgetOffsetFrac(slX) to clampFreeWidgetOffsetFrac(slY))
+            }
         }
 
         CockpitSettings(
@@ -811,12 +825,14 @@ class CockpitPreferencesRepository(private val context: Context) {
             showHomeWeatherWidget = prefs[Keys.SHOW_HOME_WEATHER_WIDGET] ?: true,
             showHomeVehicleBadge = prefs[Keys.SHOW_HOME_VEHICLE_BADGE] ?: true,
             showHomeThemesShortcut = prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] ?: true,
+            showHomeSmartLibrary = prefs[Keys.SHOW_HOME_SMART_LIBRARY] ?: true,
             showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
             homeCarScale = clampMiddleWidgetScale(prefs[Keys.HOME_CAR_SCALE] ?: 1.04f, "vehicle_hero"),
             homePrayerScale = clampMiddleWidgetScale(prefs[Keys.HOME_PRAYER_SCALE] ?: 0.88f, "prayer_qibla"),
             homeWeatherScale = clampMiddleWidgetScale(prefs[Keys.HOME_WEATHER_SCALE] ?: 1.0f, "weather_widget"),
             homeVehicleBadgeScale = clampMiddleWidgetScale(prefs[Keys.HOME_VEHICLE_BADGE_SCALE] ?: 1.0f, "vehicle_badge"),
             homeThemesShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] ?: 1.0f, "themes_4k"),
+            homeSmartLibraryScale = clampMiddleWidgetScale(prefs[Keys.HOME_SMART_LIBRARY_SCALE] ?: 0.90f, "smart_library"),
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
             showTileGearboxTemp = prefs[Keys.SHOW_TILE_GEARBOX_TEMP] ?: true,
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
@@ -1150,6 +1166,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             "weather_widget" -> updatePrefs { it[Keys.HOME_WEATHER_SCALE] = clampMiddleWidgetScale(scale, "weather_widget") }
             "vehicle_badge" -> updatePrefs { it[Keys.HOME_VEHICLE_BADGE_SCALE] = clampMiddleWidgetScale(scale, "vehicle_badge") }
             "themes_4k" -> updatePrefs { it[Keys.HOME_THEMES_SHORTCUT_SCALE] = clampMiddleWidgetScale(scale, "themes_4k") }
+            "smart_library" -> updatePrefs { it[Keys.HOME_SMART_LIBRARY_SCALE] = clampMiddleWidgetScale(scale, "smart_library") }
         }
     }
 
@@ -1182,6 +1199,10 @@ class CockpitPreferencesRepository(private val context: Context) {
                     prefs[Keys.POS_THEMES_4K_X] = sx
                     prefs[Keys.POS_THEMES_4K_Y] = sy
                 }
+                "smart_library" -> {
+                    prefs[Keys.POS_SMART_LIBRARY_X] = sx
+                    prefs[Keys.POS_SMART_LIBRARY_Y] = sy
+                }
             }
             val current = prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER]?.split(",") ?: DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
             prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER] = bringKeyToEnd(current, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, widgetKey).joinToString(",")
@@ -1204,6 +1225,7 @@ class CockpitPreferencesRepository(private val context: Context) {
                 "weather_widget" -> prefs[Keys.SHOW_HOME_WEATHER_WIDGET] = visible
                 "vehicle_badge" -> prefs[Keys.SHOW_HOME_VEHICLE_BADGE] = visible
                 "themes_4k" -> prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] = visible
+                "smart_library" -> prefs[Keys.SHOW_HOME_SMART_LIBRARY] = visible
                 "trip_meter" -> prefs[Keys.SHOW_HOME_TRIP_METER] = visible
                 "tile_engine_temp" -> prefs[Keys.SHOW_TILE_ENGINE_TEMP] = visible
                 "tile_gearbox_temp" -> prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = visible
@@ -1246,18 +1268,22 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.POS_VEHICLE_BADGE_Y)
             prefs.remove(Keys.POS_THEMES_4K_X)
             prefs.remove(Keys.POS_THEMES_4K_Y)
+            prefs.remove(Keys.POS_SMART_LIBRARY_X)
+            prefs.remove(Keys.POS_SMART_LIBRARY_Y)
             prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
             prefs[Keys.SHOW_HOME_PRAYER_WIDGET] = true
             prefs[Keys.SHOW_HOME_WEATHER_WIDGET] = true
             prefs[Keys.SHOW_HOME_VEHICLE_BADGE] = true
             prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] = true
+            prefs[Keys.SHOW_HOME_SMART_LIBRARY] = true
             prefs[Keys.SHOW_HOME_TRIP_METER] = true
             prefs[Keys.HOME_CAR_SCALE] = 1.04f
             prefs[Keys.HOME_PRAYER_SCALE] = 0.88f
             prefs[Keys.HOME_WEATHER_SCALE] = 1.0f
             prefs[Keys.HOME_VEHICLE_BADGE_SCALE] = 1.0f
             prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] = 1.0f
+            prefs[Keys.HOME_SMART_LIBRARY_SCALE] = 0.90f
             prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] = 1.18f
             prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
             prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = true

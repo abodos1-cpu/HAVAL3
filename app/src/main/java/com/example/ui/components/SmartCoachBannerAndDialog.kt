@@ -104,7 +104,6 @@ import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.StatusCaution
-import java.util.Locale
 
 @Composable
 fun SmartFiveSecondBannerOverlay(
@@ -143,7 +142,7 @@ fun SmartFiveSecondBannerOverlay(
                 progressAnim.animateTo(
                     targetValue = 0f,
                     animationSpec = tween(
-                        durationMillis = banner.durationMs.coerceIn(2_000L, 10_000L).toInt(),
+                        durationMillis = banner.durationMs.coerceIn(2_000L, 12_000L).toInt(),
                         easing = LinearEasing
                     )
                 )
@@ -153,7 +152,7 @@ fun SmartFiveSecondBannerOverlay(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 600.dp)
+                        .widthIn(max = 620.dp)
                         .testTag("smart_five_second_banner"),
                     color = glassColor,
                     shape = RoundedCornerShape(20.dp),
@@ -174,13 +173,13 @@ fun SmartFiveSecondBannerOverlay(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 6.dp, top = 10.dp, bottom = 8.dp),
+                                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
                                     .background(badgeAccent.copy(alpha = 0.20f)),
                                 contentAlignment = Alignment.Center
@@ -192,92 +191,31 @@ fun SmartFiveSecondBannerOverlay(
                                         isAi -> Icons.Rounded.AutoAwesome
                                         else -> Icons.Rounded.Lightbulb
                                     },
-                                    contentDescription = banner.titleAr,
+                                    contentDescription = banner.shortTextAr,
                                     tint = badgeAccent,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
 
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClick = onReadMore)
-                                    .padding(vertical = 2.dp, horizontal = 2.dp)
-                                    .testTag("smart_banner_card"),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    .padding(vertical = 4.dp, horizontal = 4.dp)
+                                    .testTag("smart_banner_card")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        color = badgeAccent.copy(alpha = 0.18f),
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                banner.isAthkar -> "ذكر السيارة"
-                                                else -> banner.adviceItem?.category?.labelAr ?: "نصيحة ذكية"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 10.sp
-                                            ),
-                                            color = badgeAccent,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    if (isAi) {
-                                        Surface(
-                                            color = accent.primary.copy(alpha = 0.18f),
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Text(
-                                                text = "Gemini AI",
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 10.sp
-                                                ),
-                                                color = accent.primary,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    val secRemaining = ((progressAnim.value * banner.durationMs) / 1000f)
-                                        .coerceAtLeast(0.1f)
-                                    Text(
-                                        text = String.format(Locale.US, "%.0fث", kotlin.math.ceil(secRemaining.toDouble())),
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = FontWeight.Bold,
-                                            fontFeatureSettings = "tnum"
-                                        ),
-                                        color = textColors.secondary
-                                    )
-                                }
-
+                                val displayContent = banner.shortTextAr.ifBlank { banner.titleAr }
                                 Text(
-                                    text = banner.titleAr,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    text = displayContent,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = if (banner.isAthkar) 22.sp else 19.sp,
+                                        lineHeight = if (banner.isAthkar) 31.sp else 27.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
                                     color = textColors.heading,
-                                    maxLines = 1,
+                                    maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = banner.shortTextAr,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = textColors.primary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (banner.isAthkar) {
-                                        "اضغط لفتح مكتبة الأذكار والنصائح الذكية"
-                                    } else {
-                                        "اضغط لقراءة باقي التفاصيل ←"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = badgeAccent
                                 )
                             }
 
