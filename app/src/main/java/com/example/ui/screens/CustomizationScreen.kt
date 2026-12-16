@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -495,6 +496,16 @@ fun CustomizationScreen(
         }
         }
 
+        item(key = "topic_divider_system") {
+            SettingsTopicSectionHeader(
+                icon = Icons.Rounded.Home,
+                title = "النظام والشاشة الرئيسية والتحديثات",
+                subtitle = "تعيين الواجهة الافتراضية، التحديثات، واتصال OBD-II",
+                showTopDivider = false,
+                tag = "settings_topic_system"
+            )
+        }
+
         // 0. Android Car Home Launcher Mode & Instant Revert
         item(key = "home_launcher_card") {
         Surface(
@@ -511,11 +522,32 @@ fun CustomizationScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.Home, contentDescription = null, tint = accent.primary)
-                    Text("التشغيل كشاشة رئيسية بديلة للسيارة", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.Home, contentDescription = null, tint = accent.primary, modifier = Modifier.size(20.dp))
+                    }
+                    Text(
+                        text = "التشغيل كشاشة رئيسية بديلة للسيارة",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = textColors.heading
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(accent.primary.copy(alpha = 0.20f))
+                )
                 Text(
                     text = if (isDefaultLauncher) {
                         "الحالة الحالية: هذا التطبيق معيّن الآن كالشاشة الرئيسية الافتراضية. يمكنك العودة للشاشة الأصلية في أي وقت."
@@ -609,6 +641,15 @@ fun CustomizationScreen(
             )
         }
 
+        item(key = "topic_divider_layout") {
+            SettingsTopicSectionHeader(
+                icon = Icons.Rounded.AspectRatio,
+                title = "أبعاد الشاشة وتخطيط التبويبات",
+                subtitle = "تكييف مقاس الشاشة وترتيب الأيقونات والتنقل",
+                tag = "settings_topic_layout"
+            )
+        }
+
         // 0.2 Screen Dimensions, Top Bar Alignment/Size/Auto Mode & All-Screen Adaptation
         item(key = "screen_dimensions_card") {
         Surface(
@@ -625,11 +666,32 @@ fun CustomizationScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = accent.primary)
-                    Text("أبعاد الشاشة وأيقونات الشريط العلوي", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.AspectRatio, contentDescription = null, tint = accent.primary, modifier = Modifier.size(20.dp))
+                    }
+                    Text(
+                        text = "أبعاد الشاشة وأيقونات الشريط العلوي",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = textColors.heading
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(accent.primary.copy(alpha = 0.20f))
+                )
 
                 ScreenDimensionsControlsBody(
                     settings = settings,
@@ -665,11 +727,32 @@ fun CustomizationScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accent.primary)
-                    Text("تعديل التبويبات والأيقونات والتنقل السهل", style = MaterialTheme.typography.titleMedium, color = textColors.heading)
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accent.primary, modifier = Modifier.size(20.dp))
+                    }
+                    Text(
+                        text = "تعديل التبويبات والأيقونات والتنقل السهل",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = textColors.heading
+                    )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(accent.primary.copy(alpha = 0.20f))
+                )
 
                 CockpitLayoutEditorContent(
                     settings = settings,
@@ -687,6 +770,15 @@ fun CustomizationScreen(
                 )
             }
         }
+        }
+
+        item(key = "topic_divider_appearance") {
+            SettingsTopicSectionHeader(
+                icon = Icons.Rounded.Palette,
+                title = "المظهر والثيمات والألوان والخطوط",
+                subtitle = "الثيمات، صور الخلفية، الألوان، الشفافية، ونوع الخط",
+                tag = "settings_topic_appearance"
+            )
         }
         } // end ALL pre-themes settings
 
@@ -1460,6 +1552,15 @@ fun CustomizationScreen(
         }
         }
 
+        item(key = "topic_divider_gauges_safety") {
+            SettingsTopicSectionHeader(
+                icon = Icons.Rounded.Speed,
+                title = "الطقس والعدادات وتنبيهات الأمان",
+                subtitle = "شكل الطقس، عداد السرعة، تنبيه السرعة، والحرارة والإطارات",
+                tag = "settings_topic_gauges_safety"
+            )
+        }
+
         // 3.5 Weather Icon Style & Full-Screen Atmospheric Effects
         item(key = "weather_visuals_card") {
         Surface(
@@ -2117,6 +2218,15 @@ fun CustomizationScreen(
         }
         }
 
+        item(key = "topic_divider_smart_athkar") {
+            SettingsTopicSectionHeader(
+                icon = Icons.Rounded.SmartToy,
+                title = "المكتبة الذكية والأذكار والذكاء الاصطناعي",
+                subtitle = "التنبيهات الصوتية، دعاء الخروج من المنزل، ونصائح القيادة الذكية",
+                tag = "settings_topic_smart_athkar"
+            )
+        }
+
         // 5.6 Smart Vehicle Library, Gemini AI Coach & Athkar Audio Controls
         item(key = "smart_coach_athkar_card") {
             SmartCoachAndAthkarSettingsCard(
@@ -2292,6 +2402,82 @@ private fun AlertThresholdStepperControl(
 }
 
 @Composable
+private fun SettingsTopicSectionHeader(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    showTopDivider: Boolean = true,
+    tag: String
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (showTopDivider) 14.dp else 4.dp, bottom = 2.dp)
+            .testTag(tag),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (showTopDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                accent.primary.copy(alpha = 0.85f),
+                                accent.primary.copy(alpha = 0.25f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.primary.copy(alpha = 0.20f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = accent.primary
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = textColors.secondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SectionHeaderWithSave(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     title: String,
@@ -2302,43 +2488,75 @@ private fun SectionHeaderWithSave(
     val textColors = LocalCockpitTextColors.current
     val context = LocalContext.current
 
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f)
-        ) {
-            Icon(icon, contentDescription = null, tint = accent.primary)
-            Text(title, style = MaterialTheme.typography.titleMedium, color = textColors.heading)
-        }
-        Surface(
-            modifier = Modifier
-                .heightIn(min = 42.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .clickable {
-                    Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
-                }
-                .testTag(saveTag),
-            color = accent.primary,
-            shape = RoundedCornerShape(10.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(accent.primary.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 Text(
-                    text = "حفظ",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = ObsidianBlack
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    ),
+                    color = textColors.heading
                 )
             }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable {
+                        Toast.makeText(context, toastText, Toast.LENGTH_SHORT).show()
+                    }
+                    .testTag(saveTag),
+                color = accent.primary,
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "حفظ",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = ObsidianBlack
+                    )
+                }
+            }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(accent.primary.copy(alpha = 0.20f))
+        )
     }
 }
 

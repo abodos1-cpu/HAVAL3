@@ -52,12 +52,14 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.preferences.CockpitSettings
@@ -400,8 +402,17 @@ private fun VehiclePreviewStageBox(
                     .padding(top = 28.dp, bottom = 32.dp, start = 8.dp, end = 8.dp)
             )
 
-            Image(
-                painter = painterResource(id = brand.logoRes),
+            val previewContext = LocalContext.current
+            val previewLogoRequest = remember(previewContext, brand.logoRes) {
+                ImageRequest.Builder(previewContext)
+                    .data(brand.logoRes)
+                    .size(256, 72)
+                    .precision(Precision.INEXACT)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = previewLogoRequest,
                 contentDescription = brand.nameEn,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
@@ -460,14 +471,14 @@ private fun VehicleSelectorStepsColumn(
     Text("1. اختر نوع الشركة:", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accentColor)
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         VehicleBrand.entries.forEach { brand ->
             val selected = brand == selectedBrand
             Surface(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 50.dp)
+                    .heightIn(min = 56.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onSelectBrand(brand) }
                     .testTag("brand_option_${brand.id}"),
@@ -478,18 +489,26 @@ private fun VehicleSelectorStepsColumn(
                     color = if (selected) accentColor else CockpitOutline
                 )
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                Column(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    Image(
-                        painter = painterResource(id = brand.logoRes),
+                    val brandContext = LocalContext.current
+                    val brandLogoRequest = remember(brandContext, brand.logoRes) {
+                        ImageRequest.Builder(brandContext)
+                            .data(brand.logoRes)
+                            .size(192, 64)
+                            .precision(Precision.INEXACT)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = brandLogoRequest,
                         contentDescription = brand.nameEn,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(width = 76.dp, height = 20.dp)
+                        modifier = Modifier.size(width = 56.dp, height = 20.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = brand.nameAr,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),

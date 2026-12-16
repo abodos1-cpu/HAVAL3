@@ -11,8 +11,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -40,8 +38,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -104,11 +104,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     LaunchedEffect(Unit) {
         withFrameNanos { }
         withFrameNanos { }
+        // Yield briefly so WindowManager SurfaceSyncGroup receives the clean first frame immediately
+        kotlinx.coroutines.delay(90L)
         withContext(Dispatchers.IO) {
             context.imageLoader
         }
         isPostFirstFrame = true
-        kotlinx.coroutines.delay(700L)
+        kotlinx.coroutines.delay(650L)
         isAmbientEffectsReady = true
     }
 
@@ -426,14 +428,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .clipToBounds()
                                     .padding(horizontal = marginDp, vertical = (marginDp / 2).coerceAtLeast(0.dp))
                             ) {
-                                Crossfade(
-                                    targetState = currentDestination,
-                                    animationSpec = tween(durationMillis = 85),
-                                    label = "cockpit_tab_switch"
-                                ) { activeDestination ->
-                                when (activeDestination) {
+                                when (currentDestination) {
                                     CockpitDestination.COCKPIT -> {
                                         HomeCockpitStage(
                                             state = state,
@@ -725,7 +723,6 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                         )
                                     }
                                 }
-                                }
                             }
 
                             val oilRemainingPercent = state.maintenanceCards
@@ -778,7 +775,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onSwapDockTabs = viewModel::swapDockTabs,
                                 onSetDockTabVisible = viewModel::setDockTabVisible,
                                 onAddDockAppShortcut = viewModel::addDockAppShortcut,
-                                onReplaceDockItemWithApp = viewModel::replaceDockItemWithApp
+                                onReplaceDockItemWithApp = viewModel::replaceDockItemWithApp,
+                                modifier = Modifier.zIndex(20f)
                             )
                         }
 

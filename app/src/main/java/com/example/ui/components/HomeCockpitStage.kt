@@ -95,6 +95,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -334,6 +335,7 @@ fun HomeCockpitStage(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
                     .zIndex(2f)
             ) {
                 Box(
@@ -355,10 +357,23 @@ fun HomeCockpitStage(
                     val canvasH = if (measuredCanvasH.value > 0f) measuredCanvasH else estimatedMiddleH
                     val useWideFreeDefaults = isWide && canvasW >= 560.dp
 
+                    var isSecondaryMiddleReady by remember(isPostFirstFrame) { mutableStateOf(false) }
+                    androidx.compose.runtime.LaunchedEffect(isPostFirstFrame) {
+                        if (isPostFirstFrame) {
+                            androidx.compose.runtime.withFrameNanos { }
+                            isSecondaryMiddleReady = true
+                        } else {
+                            isSecondaryMiddleReady = false
+                        }
+                    }
+
                     if (isPostFirstFrame && orderedVisibleMiddleKeys.isNotEmpty()) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 orderedVisibleMiddleKeys.forEachIndexed { idx, key ->
+                                    if (!isSecondaryMiddleReady && key != "vehicle_hero" && key != "speedometer") {
+                                        return@forEachIndexed
+                                    }
                                     val baseSize = resolveBaseSizeForMiddleWidget(
                                         key = key,
                                         canvasWidth = canvasW,

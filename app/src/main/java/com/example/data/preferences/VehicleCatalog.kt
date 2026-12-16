@@ -20,6 +20,18 @@ enum class VehicleBrand(
         nameEn = "TOYOTA",
         nameAr = "تويوتا",
         logoRes = R.drawable.img_brand_toyota_logo
+    ),
+    KIA(
+        id = "kia",
+        nameEn = "KIA",
+        nameAr = "كيا",
+        logoRes = R.drawable.img_brand_kia_logo
+    ),
+    JEEP(
+        id = "jeep",
+        nameEn = "Jeep",
+        nameAr = "جيب",
+        logoRes = R.drawable.img_brand_jeep_logo
     );
 
     companion object {
@@ -110,6 +122,28 @@ val VEHICLE_CATALOG_MODELS: List<VehicleModelSpec> = listOf(
         primaryDrawableRes = R.drawable.img_toyota_prado_2012,
         nativeColor = VehicleColorOption.WHITE,
         supports360Turntable = true
+    ),
+    VehicleModelSpec(
+        id = "kia_optima_2015",
+        brand = VehicleBrand.KIA,
+        modelYearLabel = "2014–2015",
+        shortTitleAr = "كيا أوبتيما 2014–2015",
+        subtitleAr = "سيدان بانوراما • عرض 360° 3D",
+        variantsAr = listOf("فل كامل بانوراما", "نص فل", "ستاندرد"),
+        primaryDrawableRes = R.drawable.car_kia_optima_grey_front_side,
+        nativeColor = VehicleColorOption.GREY,
+        supports360Turntable = true
+    ),
+    VehicleModelSpec(
+        id = "jeep_cherokee_2015",
+        brand = VehicleBrand.JEEP,
+        modelYearLabel = "2014–2018",
+        shortTitleAr = "جيب شيروكي 2014–2018",
+        subtitleAr = "دفع رباعي • عرض 360° 3D",
+        variantsAr = listOf("ليميتد", "تريل هوك", "لاتيتود"),
+        primaryDrawableRes = R.drawable.car_jeep_cherokee_grey_front_side,
+        nativeColor = VehicleColorOption.GREY,
+        supports360Turntable = true
     )
 )
 
@@ -196,6 +230,54 @@ fun resolveVehicleTurntableDrawables(
         )
     }
 
+    "kia_optima_2015" -> when (color) {
+        VehicleColorOption.BLACK -> VehicleTurntableDrawables(
+            front = R.drawable.car_kia_optima_black_front,
+            frontSide = R.drawable.car_kia_optima_black_front_side,
+            side = R.drawable.car_kia_optima_black_side,
+            rearSide = R.drawable.car_kia_optima_black_rear_side,
+            rear = R.drawable.car_kia_optima_black_rear
+        )
+        VehicleColorOption.WHITE -> VehicleTurntableDrawables(
+            front = R.drawable.car_kia_optima_white_front,
+            frontSide = R.drawable.car_kia_optima_white_front_side,
+            side = R.drawable.car_kia_optima_white_side,
+            rearSide = R.drawable.car_kia_optima_white_rear_side,
+            rear = R.drawable.car_kia_optima_white_rear
+        )
+        VehicleColorOption.GREY -> VehicleTurntableDrawables(
+            front = R.drawable.car_kia_optima_grey_front,
+            frontSide = R.drawable.car_kia_optima_grey_front_side,
+            side = R.drawable.car_kia_optima_grey_side,
+            rearSide = R.drawable.car_kia_optima_grey_rear_side,
+            rear = R.drawable.car_kia_optima_grey_rear
+        )
+    }
+
+    "jeep_cherokee_2015" -> when (color) {
+        VehicleColorOption.BLACK -> VehicleTurntableDrawables(
+            front = R.drawable.car_jeep_cherokee_black_front,
+            frontSide = R.drawable.car_jeep_cherokee_black_front_side,
+            side = R.drawable.car_jeep_cherokee_black_side,
+            rearSide = R.drawable.car_jeep_cherokee_black_rear_side,
+            rear = R.drawable.car_jeep_cherokee_black_rear
+        )
+        VehicleColorOption.WHITE -> VehicleTurntableDrawables(
+            front = R.drawable.car_jeep_cherokee_white_front,
+            frontSide = R.drawable.car_jeep_cherokee_white_front_side,
+            side = R.drawable.car_jeep_cherokee_white_side,
+            rearSide = R.drawable.car_jeep_cherokee_white_rear_side,
+            rear = R.drawable.car_jeep_cherokee_white_rear
+        )
+        VehicleColorOption.GREY -> VehicleTurntableDrawables(
+            front = R.drawable.car_jeep_cherokee_grey_front,
+            frontSide = R.drawable.car_jeep_cherokee_grey_front_side,
+            side = R.drawable.car_jeep_cherokee_grey_side,
+            rearSide = R.drawable.car_jeep_cherokee_grey_rear_side,
+            rear = R.drawable.car_jeep_cherokee_grey_rear
+        )
+    }
+
     else -> when (color) {
         VehicleColorOption.BLACK -> VehicleTurntableDrawables(
             front = R.drawable.img_h9_angle_front,
@@ -232,6 +314,8 @@ fun buildVehicleDisplayName(
         "haval_h9_2022" -> "هافال H9 $cleanVariant"
         "toyota_prado_2014" -> "تويوتا برادو 2014–2018 $cleanVariant"
         "toyota_prado_2012" -> "تويوتا برادو 2012 $cleanVariant"
+        "kia_optima_2015" -> "كيا أوبتيما $cleanVariant"
+        "jeep_cherokee_2015" -> "جيب شيروكي $cleanVariant"
         else -> "${model.brand.nameAr} ${model.modelYearLabel} $cleanVariant"
     }.trim()
 }

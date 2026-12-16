@@ -310,7 +310,9 @@ fun MediaScreen(
     }
 
     val currentTrack = music.currentTrack
-    val visibleTracks = music.filteredTracksWithIndices
+    val visibleTracks = remember(music.tracks, music.selectedCategory) {
+        music.filteredTracksWithIndices
+    }
 
     LazyColumn(
         modifier = modifier

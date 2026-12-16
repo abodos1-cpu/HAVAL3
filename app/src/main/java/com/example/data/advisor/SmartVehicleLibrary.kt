@@ -243,9 +243,49 @@ object SmartVehicleLibrary {
         )
     )
 
+    private val kiaOptimaItems: List<SmartAdviceItem> = listOf(
+        SmartAdviceItem(
+            id = "optima_gdi_oil_care",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "كيا أوبتيما: زيت محرك GDI وتنظيف البخاخات",
+            shortBannerAr = "استخدم زيت تخليقي أصلي 5W-30 وغيره بانتظام كل 5–7 آلاف كم لحماية محرك أوبتيما",
+            fullBodyAr = "محركات كيا أوبتيما (2.4L GDI / 2.0L) حساسة جداً لنظافة الزيت ومستواه، خاصة في الصيف والزحام.\n\nللحفاظ على هدوء المحرك ومنع التكتكة أو نقص الزيت: استخدم زيتاً تخليقياً بالكامل معتمداً (5W-30 API SP) مع فلتر زيت أصلي من الوكالة، وعاير مستوى الزيت كل 2,000 كم، مع تنظيف البوابة (الثروتل) دورياً.",
+            actionHintAr = "زيت تخليقي أصلي + معايرة منتظمة"
+        ),
+        SmartAdviceItem(
+            id = "optima_panoramic_roof_care",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "كيا أوبتيما: صيانة السقف البانورامي والجلد",
+            shortBannerAr = "شحّم مجاري السقف البانورامي ونظّف جلد الربل كل 6 شهور لمنع صوت الهواء أو التعليق",
+            fullBodyAr = "السقف البانورامي في كيا أوبتيما يمنح السيارة طابعاً فاخراً، لكن الغبار والحرارة العالية تجفف ربل السقف ومجاري الحركة.\n\nنظّف مجاري السقف بقطعة قماش ناعمة وضع شحماً سيليكونياً مخصصاً كل 6 أشهر للحفاظ على سلاسة الفتح والإغلاق ومنع أصوات الهواء على الطرق السريعة.",
+            actionHintAr = "تشحيم وتنظيف كل 6 شهور"
+        )
+    )
+
+    private val jeepCherokeeItems: List<SmartAdviceItem> = listOf(
+        SmartAdviceItem(
+            id = "jeep_cherokee_zf9_care",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "جيب شيروكي: قير 9 سرعات ونظام الدفع الرباعي",
+            shortBannerAr = "بدّل زيت قير جيب شيروكي ZF 9HP بالزيت الأصلي Mopar كل 60 ألف كم لسلاسة التبديل",
+            fullBodyAr = "يعتمد جيب شيروكي KL على ناقل حركة أوتوماتيكي ZF من 9 سرعات ونظام دفع رباعي ذكي (Selec-Terrain).\n\nلتجنب نتعة التبديلات أو تأخر التعشيق: التزم بتبديل زيت القير بالزيت الأصلي المعتمد (Mopar 8&9 Speed ATF) وتحديث برمجة وحدة التحكم (TCM) عند الصيانة، مع فحص زيت وحدة الدفع الخلفي (PTU) دورياً.",
+            actionHintAr = "زيت Mopar أصلي كل 60,000 كم"
+        ),
+        SmartAdviceItem(
+            id = "jeep_cherokee_cooling_oil",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "جيب شيروكي: متابعة زيت المحرك ودائرة التبريد",
+            shortBannerAr = "عاير زيت المحرك وتفقد مبرد الزيت والترموستات بانتظام للحفاظ على استقرار الحرارة في الصيف",
+            fullBodyAr = "محركات جيب شيروكي (2.4L Tigershark أو 3.2L Pentastar V6) تحتاج متابعة منتظمة لمستوى الزيت ونظافة سائل التبريد الأصلي (Mopar OAT البنفسجي).\n\nتأكد من عدم خلط أنواع مختلفة من ماء الرديتر، وتفقد كرسي فلتر ومبرد الزيت بحثاً عن أي ترشيح عند كل تبديلة زيت.",
+            actionHintAr = "معايرة الزيت وفحص التبريد كل صيانة"
+        )
+    )
+
     fun libraryItemsForVehicle(vehicleModelId: String): List<SmartAdviceItem> {
         val modelSpecific = when {
             vehicleModelId.startsWith("toyota_prado", ignoreCase = true) -> pradoItems
+            vehicleModelId.startsWith("kia_optima", ignoreCase = true) -> kiaOptimaItems
+            vehicleModelId.startsWith("jeep_cherokee", ignoreCase = true) -> jeepCherokeeItems
             else -> havalH9Items
         }
         return modelSpecific + commonItems
@@ -279,7 +319,7 @@ object SmartVehicleLibrary {
             weatherConditionAr?.contains("غبار") == true || weatherConditionAr?.contains("رمال") == true || weatherConditionAr?.contains("عاصف") == true -> "weather_dust_filter"
             weatherConditionAr?.contains("مطر") == true || weatherConditionAr?.contains("أمطار") == true || weatherConditionAr?.contains("رعد") == true -> "weather_rain_safety"
             mostConsumedMaintenancePercent >= 75 -> "maint_oil_discipline"
-            speedKmh == 0 && !vehicleModelId.startsWith("toyota_prado") -> "h9_zf8hp_service"
+            speedKmh == 0 && vehicleModelId.startsWith("haval_h9") -> "h9_zf8hp_service"
             else -> null
         }
 

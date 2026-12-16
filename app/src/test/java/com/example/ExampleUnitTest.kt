@@ -767,9 +767,11 @@ class ExampleUnitTest {
 
     @Test
     fun vehicleCatalogSelectionAndColorMatrixWork() {
-        assertEquals(2, VehicleBrand.entries.size)
+        assertEquals(4, VehicleBrand.entries.size)
         assertEquals(VehicleBrand.HAVAL, VehicleBrand.fromId("haval"))
         assertEquals(VehicleBrand.TOYOTA, VehicleBrand.fromId("toyota"))
+        assertEquals(VehicleBrand.KIA, VehicleBrand.fromId("kia"))
+        assertEquals(VehicleBrand.JEEP, VehicleBrand.fromId("jeep"))
         assertEquals(VehicleBrand.HAVAL, VehicleBrand.fromId("unknown_brand"))
 
         val havalModels = resolveModelsForBrand(VehicleBrand.HAVAL)
@@ -780,6 +782,14 @@ class ExampleUnitTest {
         assertEquals(2, toyotaModels.size)
         assertTrue(toyotaModels.any { it.id == "toyota_prado_2014" && it.supports360Turntable })
         assertTrue(toyotaModels.any { it.id == "toyota_prado_2012" && it.supports360Turntable })
+
+        val kiaModels = resolveModelsForBrand(VehicleBrand.KIA)
+        assertEquals(1, kiaModels.size)
+        assertTrue(kiaModels.any { it.id == "kia_optima_2015" && it.supports360Turntable })
+
+        val jeepModels = resolveModelsForBrand(VehicleBrand.JEEP)
+        assertEquals(1, jeepModels.size)
+        assertTrue(jeepModels.any { it.id == "jeep_cherokee_2015" && it.supports360Turntable })
 
         assertEquals(
             listOf(VehicleColorOption.BLACK, VehicleColorOption.WHITE, VehicleColorOption.GREY),
@@ -795,6 +805,10 @@ class ExampleUnitTest {
         assertEquals("تويوتا برادو 2012 TXL", buildVehicleDisplayName(prado, "TXL", VehicleColorOption.WHITE))
         val h92026 = resolveVehicleModel("haval_h9_2026")
         assertEquals("هافال H9 2026 بلاك إيديشن", buildVehicleDisplayName(h92026, "بلاك إيديشن", VehicleColorOption.GREY))
+        val kiaOptima = resolveVehicleModel("kia_optima_2015")
+        assertEquals("كيا أوبتيما فل كامل بانوراما", buildVehicleDisplayName(kiaOptima, "فل كامل بانوراما", VehicleColorOption.GREY))
+        val jeepCherokee = resolveVehicleModel("jeep_cherokee_2015")
+        assertEquals("جيب شيروكي ليميتد", buildVehicleDisplayName(jeepCherokee, "ليميتد", VehicleColorOption.GREY))
 
         for (model in VEHICLE_CATALOG_MODELS) {
             val byColor = VehicleColorOption.entries.map { color ->

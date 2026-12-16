@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CockpitSettings
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdConnectionStatus
@@ -136,7 +137,10 @@ fun Obd2ConnectionCard(
                     Column {
                         Text(
                             text = "اتصال كمبيوتر السيارة (OBD-II) — هافال H9",
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
                             color = textColors.heading
                         )
                         Text(

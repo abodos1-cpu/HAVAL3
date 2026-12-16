@@ -42,10 +42,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,6 +111,7 @@ data class BottomDockRenderState(
     val preferredNavigationAppPackage: String = ""
 )
 
+@Immutable
 private data class BottomDockTab(
     val key: String,
     val destination: CockpitDestination?,
@@ -283,56 +286,68 @@ fun BottomCarbonDock(
     }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { totalPages })
 
-    fun launchExternalNavigation() {
-        if (onLaunchExternalNavigation != null) {
-            onLaunchExternalNavigation()
-        } else {
-            DeviceAppsLoader.launchPreferredNavigationApp(
-                context = context,
-                preferredPackage = dockState.preferredNavigationAppPackage,
-                adjacentSplit = false,
-                onOpenBuiltinMap = { onSelect(CockpitDestination.NAVIGATION) }
-            )
+    val latestCurrentDestination by rememberUpdatedState(currentDestination)
+    val latestIsEditLayoutMode by rememberUpdatedState(isEditLayoutMode)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnLaunchExternalNavigation by rememberUpdatedState(onLaunchExternalNavigation)
+    val latestPreferredNavPkg by rememberUpdatedState(dockState.preferredNavigationAppPackage)
+    val latestOnSwapDockTabs by rememberUpdatedState(onSwapDockTabs)
+
+    val launchExternalNavigation = remember(context) {
+        {
+            val externalLauncher = latestOnLaunchExternalNavigation
+            if (externalLauncher != null) {
+                externalLauncher()
+            } else {
+                DeviceAppsLoader.launchPreferredNavigationApp(
+                    context = context,
+                    preferredPackage = latestPreferredNavPkg,
+                    adjacentSplit = false,
+                    onOpenBuiltinMap = { latestOnSelect(CockpitDestination.NAVIGATION) }
+                )
+            }
         }
     }
 
-    fun handleTabTap(tab: BottomDockTab) {
-        if (isEditLayoutMode) {
-            val currentSwap = selectedSwapRoute
-            if (currentSwap == null) {
-                selectedSwapRoute = tab.key
-            } else if (currentSwap == tab.key) {
-                selectedSwapRoute = null
+    val handleTabTap: (BottomDockTab) -> Unit = remember(context, launchExternalNavigation) {
+        { tab ->
+            if (latestIsEditLayoutMode) {
+                val currentSwap = selectedSwapRoute
+                if (currentSwap == null) {
+                    selectedSwapRoute = tab.key
+                } else if (currentSwap == tab.key) {
+                    selectedSwapRoute = null
+                } else {
+                    latestOnSwapDockTabs(currentSwap, tab.key)
+                    selectedSwapRoute = null
+                }
+            } else if (tab.shortcutPackage != null) {
+                if (!DeviceAppsLoader.launchApp(context, tab.shortcutPackage, adjacentSplit = false)) {
+                    managingDockItemKey = tab.key
+                }
             } else {
-                onSwapDockTabs(currentSwap, tab.key)
-                selectedSwapRoute = null
+                val dest = tab.destination
+                if (dest != null) {
+                    if (dest == CockpitDestination.NAVIGATION) {
+                        launchExternalNavigation()
+                    } else if (latestCurrentDestination == dest) {
+                        latestOnSelect(CockpitDestination.COCKPIT)
+                    } else {
+                        latestOnSelect(dest)
+                    }
+                }
             }
-            return
         }
+    }
 
-        if (tab.shortcutPackage != null) {
-            if (!DeviceAppsLoader.launchApp(context, tab.shortcutPackage, adjacentSplit = false)) {
+    val handleTabLongPress: (BottomDockTab) -> Unit = remember(haptic) {
+        { tab ->
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            if (tab.destination == CockpitDestination.NAVIGATION && !latestIsEditLayoutMode) {
+                showNavAppPickerDialog = true
+            } else {
                 managingDockItemKey = tab.key
             }
-            return
-        }
-
-        val dest = tab.destination ?: return
-        if (dest == CockpitDestination.NAVIGATION) {
-            launchExternalNavigation()
-        } else if (currentDestination == dest) {
-            onSelect(CockpitDestination.COCKPIT)
-        } else {
-            onSelect(dest)
-        }
-    }
-
-    fun handleTabLongPress(tab: BottomDockTab) {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-        if (tab.destination == CockpitDestination.NAVIGATION && !isEditLayoutMode) {
-            showNavAppPickerDialog = true
-        } else {
-            managingDockItemKey = tab.key
         }
     }
 
@@ -368,8 +383,8 @@ fun BottomCarbonDock(
                         hasCustomBottomColor = hasCustomBottomColor,
                         isEditLayoutMode = isEditLayoutMode,
                         selectedSwapRoute = selectedSwapRoute,
-                        onClickTab = ::handleTabTap,
-                        onLongClickTab = ::handleTabLongPress,
+                        onClickTab = handleTabTap,
+                        onLongClickTab = handleTabLongPress,
                         onClickEmptySlot = { slotIdx ->
                             replaceTargetItemKey = null
                             pendingShortcutTargetIndex = slotIdx.coerceAtMost(tabs.size)
@@ -386,40 +401,44 @@ fun BottomCarbonDock(
                         pageIndices.forEach { globalIdx ->
                             val tab = tabs.getOrNull(globalIdx)
                             if (tab != null) {
-                                DockTabItem(
-                                    tab = tab,
-                                    isSelected = tab.destination != null && currentDestination == tab.destination,
-                                    isShortScreen = isShortScreen,
-                                    bottomScale = bottomScale,
-                                    glassBaseColor = glassBase,
-                                    tabAlpha = tabAlpha,
-                                    isEditLayoutMode = isEditLayoutMode,
-                                    isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.key,
-                                    canMoveEarlier = globalIdx > 0,
-                                    canMoveLater = globalIdx < tabs.lastIndex,
-                                    onClick = { handleTabTap(tab) },
-                                    onLongClick = { handleTabLongPress(tab) },
-                                    onMoveEarlier = { onMoveDockTab(tab.key, -1) },
-                                    onMoveLater = { onMoveDockTab(tab.key, 1) },
-                                    onHideTab = { onSetDockTabVisible(tab.key, false) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                key(tab.key) {
+                                    DockTabItem(
+                                        tab = tab,
+                                        isSelected = tab.destination != null && currentDestination == tab.destination,
+                                        isShortScreen = isShortScreen,
+                                        bottomScale = bottomScale,
+                                        glassBaseColor = glassBase,
+                                        tabAlpha = tabAlpha,
+                                        isEditLayoutMode = isEditLayoutMode,
+                                        isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.key,
+                                        canMoveEarlier = globalIdx > 0,
+                                        canMoveLater = globalIdx < tabs.lastIndex,
+                                        onClick = { handleTabTap(tab) },
+                                        onLongClick = { handleTabLongPress(tab) },
+                                        onMoveEarlier = { onMoveDockTab(tab.key, -1) },
+                                        onMoveLater = { onMoveDockTab(tab.key, 1) },
+                                        onHideTab = { onSetDockTabVisible(tab.key, false) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             } else {
-                                DockAddShortcutEmptySlot(
-                                    globalIndex = globalIdx,
-                                    isFirstEmptyOnPage = globalIdx == tabs.size || globalIdx == pageStart,
-                                    isShortScreen = isShortScreen,
-                                    bottomScale = bottomScale,
-                                    glassBaseColor = glassBase,
-                                    tabAlpha = tabAlpha,
-                                    tabShape = uiStyle.cardShape(compact = false),
-                                    accentColor = unifiedBottomColor ?: accent.primary,
-                                    onClick = {
-                                        replaceTargetItemKey = null
-                                        pendingShortcutTargetIndex = globalIdx.coerceAtMost(tabs.size)
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                key("empty_$globalIdx") {
+                                    DockAddShortcutEmptySlot(
+                                        globalIndex = globalIdx,
+                                        isFirstEmptyOnPage = globalIdx == tabs.size || globalIdx == pageStart,
+                                        isShortScreen = isShortScreen,
+                                        bottomScale = bottomScale,
+                                        glassBaseColor = glassBase,
+                                        tabAlpha = tabAlpha,
+                                        tabShape = uiStyle.cardShape(compact = false),
+                                        accentColor = unifiedBottomColor ?: accent.primary,
+                                        onClick = {
+                                            replaceTargetItemKey = null
+                                            pendingShortcutTargetIndex = globalIdx.coerceAtMost(tabs.size)
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -489,7 +508,7 @@ fun BottomCarbonDock(
             currentPreferredPackage = dockState.preferredNavigationAppPackage,
             deviceApps = dockState.deviceApps,
             onSelectNavigationApp = onSelectPreferredNavApp,
-            onLaunchNow = ::launchExternalNavigation,
+            onLaunchNow = launchExternalNavigation,
             onOpenDockReorderForNav = {
                 showNavAppPickerDialog = false
                 managingDockItemKey = CockpitDestination.NAVIGATION.route
@@ -625,34 +644,38 @@ private fun ConnectedAndroidBottomBarPage(
                 pageIndices.forEachIndexed { localIdx, globalIdx ->
                     val tab = tabs.getOrNull(globalIdx)
                     if (tab != null) {
-                        ConnectedAndroidTabSlot(
-                            tab = tab,
-                            uiStyle = uiStyle,
-                            isSelected = tab.destination != null && currentDestination == tab.destination,
-                            isShortScreen = isShortScreen,
-                            bottomScale = scale,
-                            hasCustomBottomColor = hasCustomBottomColor,
-                            isEditLayoutMode = isEditLayoutMode,
-                            isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.key,
-                            canMoveEarlier = globalIdx > 0,
-                            canMoveLater = globalIdx < tabs.lastIndex,
-                            onClick = { onClickTab(tab) },
-                            onLongClick = { onLongClickTab(tab) },
-                            onMoveEarlier = { onMoveDockTab(tab.key, -1) },
-                            onMoveLater = { onMoveDockTab(tab.key, 1) },
-                            onHideTab = { onSetDockTabVisible(tab.key, false) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        key(tab.key) {
+                            ConnectedAndroidTabSlot(
+                                tab = tab,
+                                uiStyle = uiStyle,
+                                isSelected = tab.destination != null && currentDestination == tab.destination,
+                                isShortScreen = isShortScreen,
+                                bottomScale = scale,
+                                hasCustomBottomColor = hasCustomBottomColor,
+                                isEditLayoutMode = isEditLayoutMode,
+                                isSwapSource = isEditLayoutMode && selectedSwapRoute == tab.key,
+                                canMoveEarlier = globalIdx > 0,
+                                canMoveLater = globalIdx < tabs.lastIndex,
+                                onClick = { onClickTab(tab) },
+                                onLongClick = { onLongClickTab(tab) },
+                                onMoveEarlier = { onMoveDockTab(tab.key, -1) },
+                                onMoveLater = { onMoveDockTab(tab.key, 1) },
+                                onHideTab = { onSetDockTabVisible(tab.key, false) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     } else {
-                        ConnectedAndroidEmptyAddSlot(
-                            globalIndex = globalIdx,
-                            isHighlighted = globalIdx == tabs.size || localIdx == 0,
-                            isShortScreen = isShortScreen,
-                            bottomScale = scale,
-                            highlightColor = barHighlightColor,
-                            onClick = { onClickEmptySlot(globalIdx) },
-                            modifier = Modifier.weight(1f)
-                        )
+                        key("empty_$globalIdx") {
+                            ConnectedAndroidEmptyAddSlot(
+                                globalIndex = globalIdx,
+                                isHighlighted = globalIdx == tabs.size || localIdx == 0,
+                                isShortScreen = isShortScreen,
+                                bottomScale = scale,
+                                highlightColor = barHighlightColor,
+                                onClick = { onClickEmptySlot(globalIdx) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                     if (globalIdx < pageIndices.last) {
                         Box(
@@ -753,6 +776,8 @@ private fun ConnectedAndroidTabSlot(
         animationSpec = tween(durationMillis = 60),
         label = "android_tab_press"
     )
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
 
     Box(
         modifier = modifier
@@ -775,8 +800,8 @@ private fun ConnectedAndroidTabSlot(
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
-                onClick = onClick,
-                onLongClick = onLongClick
+                onClick = { latestOnClick() },
+                onLongClick = { latestOnLongClick() }
             )
             .then(
                 if (isEditLayoutMode) {
@@ -1072,6 +1097,8 @@ private fun DockTabItem(
         animationSpec = tween(durationMillis = 60),
         label = "dock_tab_press"
     )
+    val latestOnClick by rememberUpdatedState(onClick)
+    val latestOnLongClick by rememberUpdatedState(onLongClick)
 
     Box(modifier = modifier) {
         Surface(
@@ -1087,8 +1114,8 @@ private fun DockTabItem(
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
-                    onClick = onClick,
-                    onLongClick = onLongClick
+                    onClick = { latestOnClick() },
+                    onLongClick = { latestOnLongClick() }
                 )
                 .then(
                     if (isEditLayoutMode) {

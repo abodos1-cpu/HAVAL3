@@ -230,11 +230,15 @@ class CarAudioEngine(
     private val playerDispatcher: ExecutorCoroutineDispatcher = Executors
         .newSingleThreadExecutor { r -> Thread(r, "HavalAudioPlayerThread").apply { isDaemon = true } }
         .asCoroutineDispatcher()
+    private val teardownExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "HavalAudioTeardown").apply { isDaemon = true }
+    }
     private val playbackRequestSeq = AtomicLong(0L)
     private val localTrackSeq = AtomicLong(0L)
     private val isReleased = AtomicBoolean(false)
 
     private var tickerJob: Job? = null
+    private var bufferingWatchdogJob: Job? = null
     @Volatile
     private var mediaPlayer: MediaPlayer? = null
     @Volatile
@@ -264,6 +268,35 @@ class CarAudioEngine(
                 }
             }
         } catch (_: RejectedExecutionException) {
+        }
+    }
+
+    /**
+     * Releases any previous or stale MediaPlayer on an independent daemon thread pool so a slow/hung
+     * HTTP stream socket inside native reset()/release() NEVER blocks the Main thread or playerDispatcher.
+     */
+    private fun teardownPlayerAsync(player: MediaPlayer?) {
+        if (player == null) return
+        try {
+            teardownExecutor.execute {
+                try {
+                    player.setOnPreparedListener(null)
+                    player.setOnCompletionListener(null)
+                    player.setOnErrorListener(null)
+                    player.setOnInfoListener(null)
+                    player.reset()
+                } catch (_: Exception) {
+                }
+                try {
+                    player.release()
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            try {
+                player.release()
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -416,6 +449,7 @@ class CarAudioEngine(
         val track = _state.value.currentTrack
         val reqId = playbackRequestSeq.incrementAndGet()
         tickerJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
 
         val validUri = isSafeLocalAudioUri(track.uri)
@@ -432,18 +466,43 @@ class CarAudioEngine(
             return
         }
 
-        // All MediaPlayer teardown and setup runs off the Main Thread on playerDispatcher
+        // Immediately detach any previous player so its socket teardown runs asynchronously
+        // without blocking new stream preparation or the UI thread.
+        detachActivePlayerAsync()
+
+        // All MediaPlayer creation runs off the Main Thread
         launchOnPlayerDispatcher {
-            releasePlayerOnWorker()
             if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launchOnPlayerDispatcher
             createAndPreparePlayerOnWorker(track, reqId)
         }
 
-        tickerJob = scope.launch {
+        // Guard against silently hung HTTP streams (e.g. poor mobile data) so player never stays stuck buffering
+        if (track.isLiveStream) {
+            bufferingWatchdogJob = scope.launch(Dispatchers.Default) {
+                delay(12_000L)
+                if (playbackRequestSeq.get() == reqId && _state.value.isBuffering && _state.value.isPlaying) {
+                    detachActivePlayerAsync()
+                    _state.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            streamErrorAr = "انتهت مهلة الاتصال بالقناة — اختر قناة أخرى أو تأكد من اتصال الإنترنت"
+                        )
+                    }
+                }
+            }
+            // Live streams display "بث مباشر" / LIVE — skip 1Hz ticker completely to avoid
+            // triggering global Compose recompositions every second across the entire cockpit.
+            return
+        }
+
+        tickerJob = scope.launch(Dispatchers.Default) {
             while (isActive && _state.value.isPlaying && !isReleased.get()) {
                 delay(1000L)
                 val current = _state.value
-                if (!current.isPlaying || current.isBuffering || isReleased.get()) continue
+                if (!current.isPlaying || current.isBuffering || current.currentTrack.isLiveStream || isReleased.get()) {
+                    continue
+                }
 
                 val mpPos = try {
                     withContext(playerDispatcher) {
@@ -460,8 +519,7 @@ class CarAudioEngine(
                     null
                 }
                 val nextPos = mpPos ?: (current.positionSeconds + 1)
-                if (!current.currentTrack.isLiveStream &&
-                    current.currentTrack.durationSeconds > 0 &&
+                if (current.currentTrack.durationSeconds > 0 &&
                     nextPos >= current.currentTrack.durationSeconds
                 ) {
                     if (current.isRepeat && current.tracks.size == 1) {
@@ -469,29 +527,17 @@ class CarAudioEngine(
                     } else {
                         nextTrack()
                     }
-                } else {
+                } else if (nextPos != current.positionSeconds) {
                     _state.update { it.copy(positionSeconds = nextPos) }
                 }
             }
         }
     }
 
-    private fun releasePlayerOnWorker() {
+    private fun detachActivePlayerAsync() {
         val existing = mediaPlayer
         mediaPlayer = null
-        if (existing != null) {
-            try {
-                existing.setOnPreparedListener(null)
-                existing.setOnCompletionListener(null)
-                existing.setOnErrorListener(null)
-                existing.reset()
-            } catch (_: Exception) {
-            }
-            try {
-                existing.release()
-            } catch (_: Exception) {
-            }
-        }
+        teardownPlayerAsync(existing)
     }
 
     private fun createAndPreparePlayerOnWorker(track: AudioTrackItem, reqId: Long) {
@@ -512,38 +558,56 @@ class CarAudioEngine(
                     throw IllegalArgumentException("Unsupported media source")
                 }
                 setOnPreparedListener { player ->
+                    // MediaPlayer callbacks run on Main Looper when created on a non-Looper thread;
+                    // keep this listener lightweight and offload start()/teardown() off the Main thread.
                     if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
-                        try {
-                            player.reset()
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            player.release()
-                        } catch (_: Exception) {
-                        }
+                        teardownPlayerAsync(player)
                         return@setOnPreparedListener
                     }
-                    val durationSec = if (track.isLiveStream) {
-                        0
-                    } else {
+                    bufferingWatchdogJob?.cancel()
+                    launchOnPlayerDispatcher {
+                        if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
+                            teardownPlayerAsync(player)
+                            return@launchOnPlayerDispatcher
+                        }
+                        val durationSec = if (track.isLiveStream) {
+                            0
+                        } else {
+                            try {
+                                (player.duration / 1000).coerceAtLeast(1)
+                            } catch (_: Exception) {
+                                180
+                            }
+                        }
+                        _state.update { state ->
+                            val updated = if (!track.isLiveStream && state.currentIndex in state.tracks.indices) {
+                                state.tracks.toMutableList().apply {
+                                    this[state.currentIndex] = this[state.currentIndex].copy(durationSeconds = durationSec)
+                                }
+                            } else {
+                                state.tracks
+                            }
+                            state.copy(tracks = updated, isBuffering = false, streamErrorAr = null)
+                        }
+                        val vol = effectiveVolume(_state.value.volume)
                         try {
-                            (player.duration / 1000).coerceAtLeast(1)
+                            player.setVolume(vol, vol)
+                            player.start()
                         } catch (_: Exception) {
-                            180
+                            teardownPlayerAsync(player)
+                            if (mediaPlayer === player) {
+                                mediaPlayer = null
+                            }
+                            if (playbackRequestSeq.get() == reqId) {
+                                _state.update {
+                                    it.copy(
+                                        isPlaying = false,
+                                        isBuffering = false,
+                                        streamErrorAr = "تعذر بدء تشغيل الصوت — جرب اختيار القناة مرة أخرى"
+                                    )
+                                }
+                            }
                         }
-                    }
-                    _state.update { state ->
-                        val updated = state.tracks.toMutableList()
-                        if (!track.isLiveStream && state.currentIndex in updated.indices) {
-                            updated[state.currentIndex] = updated[state.currentIndex].copy(durationSeconds = durationSec)
-                        }
-                        state.copy(tracks = updated, isBuffering = false, streamErrorAr = null)
-                    }
-                    val vol = effectiveVolume(_state.value.volume)
-                    try {
-                        player.setVolume(vol, vol)
-                        player.start()
-                    } catch (_: Exception) {
                     }
                 }
                 setOnCompletionListener {
@@ -551,13 +615,18 @@ class CarAudioEngine(
                         nextTrack()
                     }
                 }
-                setOnErrorListener { _, _, _ ->
+                setOnErrorListener { player, _, _ ->
+                    if (mediaPlayer === player) {
+                        mediaPlayer = null
+                    }
+                    teardownPlayerAsync(player)
                     if (playbackRequestSeq.get() == reqId) {
+                        bufferingWatchdogJob?.cancel()
                         _state.update {
                             it.copy(
                                 isPlaying = false,
                                 isBuffering = false,
-                                streamErrorAr = "تعذر تشغيل البث المباشر حالياً — تأكد من اتصال الإنترنت أو اختر ملفاً محلياً"
+                                streamErrorAr = "تعذر تشغيل البث المباشر حالياً — تأكد من اتصال الإنترنت أو اختر قناة أخرى"
                             )
                         }
                     }
@@ -565,24 +634,19 @@ class CarAudioEngine(
                 }
                 prepareAsync()
             }
-            if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
-                try {
-                    mp.reset()
-                } catch (_: Exception) {
-                }
-                try {
-                    mp.release()
-                } catch (_: Exception) {
-                }
+            if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
+                teardownPlayerAsync(mp)
             } else {
+                val previous = mediaPlayer
                 mediaPlayer = mp
+                if (previous != null && previous !== mp) {
+                    teardownPlayerAsync(previous)
+                }
             }
         } catch (_: Exception) {
-            try {
-                mp?.release()
-            } catch (_: Exception) {
-            }
+            teardownPlayerAsync(mp)
             if (playbackRequestSeq.get() == reqId) {
+                bufferingWatchdogJob?.cancel()
                 _state.update {
                     it.copy(
                         isPlaying = false,
@@ -599,25 +663,19 @@ class CarAudioEngine(
             playbackRequestSeq.incrementAndGet()
         }
         tickerJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         _state.update { it.copy(isBuffering = false) }
-        launchOnPlayerDispatcher {
-            releasePlayerOnWorker()
-        }
+        detachActivePlayerAsync()
     }
 
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
         playbackRequestSeq.incrementAndGet()
         tickerJob?.cancel()
+        bufferingWatchdogJob?.cancel()
         _state.update { it.copy(isPlaying = false, isBuffering = false) }
-        try {
-            scope.launch(playerDispatcher) {
-                releasePlayerOnWorker()
-                runCatching { playerDispatcher.close() }
-            }
-        } catch (_: RejectedExecutionException) {
-            releasePlayerOnWorker()
-            runCatching { playerDispatcher.close() }
-        }
+        detachActivePlayerAsync()
+        runCatching { playerDispatcher.close() }
+        runCatching { teardownExecutor.shutdown() }
     }
 }

@@ -11,6 +11,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -139,6 +140,7 @@ class VehicleTelemetryManager(
     private var lastRoadLookupMillis: Long = 0L
     private var roadLookupJob: Job? = null
     private var streetAlertHideJob: Job? = null
+    private var compassSensorThread: HandlerThread? = null
 
     private val gravity = FloatArray(3)
     private val geomagnetic = FloatArray(3)
@@ -556,16 +558,20 @@ class VehicleTelemetryManager(
         try {
             val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
             sensorManager = sm
-            val mainHandler = Handler(Looper.getMainLooper())
+            val thread = compassSensorThread?.takeIf { it.isAlive } ?: HandlerThread("HavalCompassSensor").apply {
+                isDaemon = true
+                start()
+            }.also { compassSensorThread = it }
+            val sensorHandler = Handler(thread.looper)
             val rotVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             if (rotVector != null) {
-                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
+                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
             } else {
                 val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
                 val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
                 if (accel != null && magnet != null) {
-                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
-                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, mainHandler)
+                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
                 }
             }
         } catch (_: Exception) {
@@ -723,6 +729,11 @@ class VehicleTelemetryManager(
         streetAlertHideJob?.cancel()
         try {
             sensorManager?.unregisterListener(compassSensorListener)
+        } catch (_: Exception) {
+        }
+        try {
+            compassSensorThread?.quitSafely()
+            compassSensorThread = null
         } catch (_: Exception) {
         }
         try {
