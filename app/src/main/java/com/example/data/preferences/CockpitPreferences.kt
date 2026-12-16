@@ -539,7 +539,6 @@ data class CockpitSettings(
     val athkarStartupEnabled: Boolean = true,
     val athkarScreenToggleAudioEnabled: Boolean = true,
     val athkarScreenBannerEnabled: Boolean = true,
-    val selectedAthkarVoiceId: String = "saudi_charon",
     val homeLatitude: Double? = null,
     val homeLongitude: Double? = null
 )
@@ -675,7 +674,6 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ATHKAR_STARTUP_ENABLED = booleanPreferencesKey("athkar_startup_enabled")
         val ATHKAR_SCREEN_AUDIO_ENABLED = booleanPreferencesKey("athkar_screen_audio_enabled")
         val ATHKAR_SCREEN_BANNER_ENABLED = booleanPreferencesKey("athkar_screen_banner_enabled")
-        val SELECTED_ATHKAR_VOICE_ID = stringPreferencesKey("selected_athkar_voice_id")
         val HOME_LATITUDE = doublePreferencesKey("home_latitude")
         val HOME_LONGITUDE = doublePreferencesKey("home_longitude")
     }
@@ -906,9 +904,6 @@ class CockpitPreferencesRepository(private val context: Context) {
             athkarStartupEnabled = prefs[Keys.ATHKAR_STARTUP_ENABLED] ?: true,
             athkarScreenToggleAudioEnabled = prefs[Keys.ATHKAR_SCREEN_AUDIO_ENABLED] ?: true,
             athkarScreenBannerEnabled = prefs[Keys.ATHKAR_SCREEN_BANNER_ENABLED] ?: true,
-            selectedAthkarVoiceId = com.example.data.audio.AthkarVoicePersona.fromId(
-                prefs[Keys.SELECTED_ATHKAR_VOICE_ID]
-            ).id,
             homeLatitude = prefs[Keys.HOME_LATITUDE]?.takeIf {
                 it.isFinite() && it in -90.0..90.0 &&
                     prefs[Keys.HOME_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
@@ -1799,11 +1794,6 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setAthkarScreenBannerEnabled(enabled: Boolean) {
         updatePrefs { it[Keys.ATHKAR_SCREEN_BANNER_ENABLED] = enabled }
-    }
-
-    suspend fun setSelectedAthkarVoiceId(voiceId: String) {
-        val safeId = com.example.data.audio.AthkarVoicePersona.fromId(voiceId).id
-        updatePrefs { it[Keys.SELECTED_ATHKAR_VOICE_ID] = safeId }
     }
 
     suspend fun setHomeLocation(latitude: Double, longitude: Double): Boolean {

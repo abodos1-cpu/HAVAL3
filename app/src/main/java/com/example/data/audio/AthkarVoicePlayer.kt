@@ -6,14 +6,11 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
-import android.os.Bundle
-import android.os.Handler
-import android.os.HandlerThread
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RawRes
+import com.example.R
 import com.example.data.advisor.AthkarKind
-import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -25,10 +22,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val TAG = "AthkarVoicePlayer"
-private const val FALLBACK_TTS_LEAD_IN_SILENCE_MS = 650L
-private const val ATHKAR_FALLBACK_SPEECH_RATE = 0.72f
-private const val ATHKAR_FALLBACK_SPEECH_PITCH = 0.74f
-private const val ATHKAR_FOCUS_FALLBACK_TIMEOUT_MS = 22_000L
 
 internal data class VoiceCandidateInfo(
     val name: String,
@@ -108,9 +101,34 @@ internal fun selectPreferredMaleArabicVoiceName(candidates: List<VoiceCandidateI
 }
 
 /**
- * Plays Athkar using authentic human Arabic/Saudi male voice clips synthesized via
- * Firebase AI Logic (`gemini-3.1-flash-tts-preview`) with 700ms digital lead-in silence
- * baked into locally cached WAV files so the opening word is never clipped on car head units.
+ * Selects the bundled offline Sheikh MP3 clip for an Athkar event.
+ * Both resources include a 600ms silent lead-in so car head-unit amplifiers never clip the start.
+ */
+@RawRes
+internal fun resolveAthkarRawRes(athkarKind: AthkarKind?, rawText: String): Int {
+    return when (athkarKind) {
+        AthkarKind.SCREEN_POWER -> R.raw.athkar_screen_power_clip
+        AthkarKind.EXIT_HOME -> R.raw.athkar_exit_home_clip
+        AthkarKind.RIDING -> R.raw.athkar_riding_clip
+        AthkarKind.TRAVEL -> R.raw.athkar_travel_clip
+        null -> {
+            val clean = rawText.trim()
+            when {
+                clean.contains("سفرنا") || clean.contains("السفر") -> R.raw.athkar_travel_clip
+                clean.contains("سخر لنا") || clean.contains("مقرنين") -> R.raw.athkar_riding_clip
+                clean == "بسم الله توكلت على الله" ||
+                    (clean.contains("توكلت على الله") && !clean.contains("ولا حول")) ->
+                    R.raw.athkar_screen_power_clip
+                else -> R.raw.athkar_exit_home_clip
+            }
+        }
+    }
+}
+
+/**
+ * Plays Athkar using the user's bundled offline Sheikh MP3 audio resources (`res/raw`).
+ * Works 100% offline with zero robotic TTS or network dependency, and gently ducks media audio
+ * during playback.
  */
 class AthkarVoicePlayer(
     context: Context,
@@ -118,7 +136,6 @@ class AthkarVoicePlayer(
     private val onSpeechDuckActive: (Boolean) -> Unit
 ) {
     private val appContext = context.applicationContext
-    private val geminiTtsService = GeminiAthkarTtsService(appContext)
     private val audioManager: AudioManager? by lazy {
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
@@ -126,64 +143,19 @@ class AthkarVoicePlayer(
     private val mediaLock = Any()
     private var mediaPlayer: MediaPlayer? = null
 
-    private val workerLock = Any()
-    private var workerThread: HandlerThread? = null
-    private var workerHandler: Handler? = null
-
     private val isReleased = AtomicBoolean(false)
-    private val isInitializingFallbackTts = AtomicBoolean(false)
     private val utteranceSeq = AtomicLong(0L)
 
     @Volatile
     private var activePlaybackToken: Long = 0L
 
-    @Volatile
-    private var activeVoicePersona: AthkarVoicePersona = AthkarVoicePersona.DEFAULT
-
-    @Volatile
-    private var fallbackTts: TextToSpeech? = null
-
-    @Volatile
-    private var fallbackTtsReady = false
-
-    @Volatile
-    private var pendingFallbackUtterance: String? = null
-
-    @Volatile
-    private var activeFallbackSpeechId: String? = null
-
-    private var activeSynthesisJob: Job? = null
+    private var activePlayJob: Job? = null
     private var focusReleaseJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
 
     private val lastTriggerLock = Any()
     private var lastTriggerKey: String? = null
     private var lastTriggerElapsedMs: Long = 0L
-
-    fun setSelectedVoicePersona(persona: AthkarVoicePersona) {
-        activeVoicePersona = persona
-    }
-
-    fun getCachedVoiceIdsForKind(kind: AthkarKind): Set<String> =
-        geminiTtsService.getCachedVoiceIdsForKind(kind)
-
-    suspend fun precacheAllAthkarForVoice(
-        persona: AthkarVoicePersona,
-        onProgress: (completed: Int, total: Int) -> Unit
-    ): Int = geminiTtsService.precacheAllAthkarForVoice(persona, onProgress)
-
-    fun warmCacheStartupAthkar(persona: AthkarVoicePersona) {
-        if (isReleased.get()) return
-        scope.launch(Dispatchers.IO) {
-            listOf(AthkarKind.SCREEN_POWER, AthkarKind.EXIT_HOME).forEach { kind ->
-                if (isReleased.get()) return@launch
-                val script = AthkarSpeechScripts.vowelledScriptFor(kind)
-                if (geminiTtsService.getCachedAudioFile(persona, script) == null) {
-                    geminiTtsService.getOrSynthesizeAudio(persona, script)
-                }
-            }
-        }
-    }
 
     internal fun shouldAcceptTrigger(
         triggerKey: String,
@@ -201,131 +173,34 @@ class AthkarVoicePlayer(
     }
 
     /**
-     * Speaks an Athkar entry using the user's approved human Arabic voice (instant from local
-     * WAV cache, or synthesized & cached via Gemini 3.1 Flash TTS). Falls back to on-device
-     * offline TTS ONLY if completely offline and uncached so automatic reminders never stay silent.
+     * Plays the authentic bundled Sheikh audio clip for the requested Athkar trigger.
      */
     fun speakArabic(
         text: String,
         triggerKey: String,
         debounceMs: Long = 1_200L,
-        athkarKind: AthkarKind? = null,
-        personaOverride: AthkarVoicePersona? = null
+        athkarKind: AthkarKind? = null
     ) {
         if (isReleased.get()) return
-        val vowelledText = AthkarSpeechScripts.resolveVowelledText(text, athkarKind)
-        if (vowelledText.isEmpty()) return
+        if (athkarKind == null && text.isBlank()) return
 
-        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val nowElapsed = SystemClock.elapsedRealtime()
         if (!shouldAcceptTrigger(triggerKey, nowElapsed, debounceMs)) return
 
-        val persona = personaOverride ?: activeVoicePersona
+        val rawResId = resolveAthkarRawRes(athkarKind, text)
         val token = utteranceSeq.incrementAndGet()
         activePlaybackToken = token
 
-        activeSynthesisJob?.cancel()
-        activeSynthesisJob = scope.launch(Dispatchers.IO) {
+        activePlayJob?.cancel()
+        activePlayJob = scope.launch(Dispatchers.IO) {
             try {
-                // Fast path: already cached on disk -> play immediately with 0ms latency
-                val cached = geminiTtsService.getCachedAudioFile(persona, vowelledText)
-                if (cached != null) {
-                    if (activePlaybackToken == token && !isReleased.get()) {
-                        playWavFileWithDucking(
-                            file = cached,
-                            token = token,
-                            onStarted = {},
-                            onFinished = {},
-                            onPlaybackError = {
-                                speakWithOfflineFallback(text, token)
-                            }
-                        )
-                    }
-                    return@launch
-                }
-
-                // Synthesize authentic human voice via Firebase AI Logic and cache permanently
-                when (val result = geminiTtsService.getOrSynthesizeAudio(persona, vowelledText)) {
-                    is AthkarAudioFetchResult.Success -> {
-                        if (activePlaybackToken == token && !isReleased.get()) {
-                            playWavFileWithDucking(
-                                file = result.file,
-                                token = token,
-                                onStarted = {},
-                                onFinished = {},
-                                onPlaybackError = {
-                                    speakWithOfflineFallback(text, token)
-                                }
-                            )
-                        }
-                    }
-                    is AthkarAudioFetchResult.Failure -> {
-                        Log.w(TAG, "Human Athkar audio unavailable (${result.messageAr}); using offline backup")
-                        if (activePlaybackToken == token && !isReleased.get()) {
-                            speakWithOfflineFallback(text, token)
-                        }
-                    }
-                }
+                playBundledRawClipWithDucking(rawResId = rawResId, token = token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Unexpected error during Athkar playback", e)
-            }
-        }
-    }
-
-    /**
-     * Auditions a specific human Arabic voice persona inside the Voice Preview Dialog.
-     * Transparently propagates real network / Firebase AI errors instead of silently faking
-     * playback with robotic device TTS.
-     */
-    fun previewVoicePersona(
-        persona: AthkarVoicePersona,
-        kind: AthkarKind,
-        onLoading: () -> Unit,
-        onPlaybackStarted: () -> Unit,
-        onPlaybackFinished: () -> Unit,
-        onError: (String) -> Unit
-    ) {
-        if (isReleased.get()) return
-        val vowelledText = AthkarSpeechScripts.vowelledScriptFor(kind)
-        val token = utteranceSeq.incrementAndGet()
-        activePlaybackToken = token
-
-        stopActiveMediaAndFallbackOnly()
-        activeSynthesisJob?.cancel()
-        onLoading()
-
-        activeSynthesisJob = scope.launch(Dispatchers.IO) {
-            try {
-                when (val result = geminiTtsService.getOrSynthesizeAudio(persona, vowelledText)) {
-                    is AthkarAudioFetchResult.Success -> {
-                        if (activePlaybackToken != token || isReleased.get()) return@launch
-                        playWavFileWithDucking(
-                            file = result.file,
-                            token = token,
-                            onStarted = {
-                                if (activePlaybackToken == token) onPlaybackStarted()
-                            },
-                            onFinished = {
-                                if (activePlaybackToken == token) onPlaybackFinished()
-                            },
-                            onPlaybackError = { msg ->
-                                if (activePlaybackToken == token) onError(msg)
-                            }
-                        )
-                    }
-                    is AthkarAudioFetchResult.Failure -> {
-                        if (activePlaybackToken == token && !isReleased.get()) {
-                            onError(result.messageAr)
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Voice preview failed for persona=${persona.id}", e)
-                if (activePlaybackToken == token && !isReleased.get()) {
-                    onError("تعذر تشغيل معاينة الصوت حالياً. أعد المحاولة.")
+                Log.e(TAG, "Unexpected error playing bundled Athkar clip", e)
+                if (activePlaybackToken == token) {
+                    finishSpeechFocus()
                 }
             }
         }
@@ -333,13 +208,13 @@ class AthkarVoicePlayer(
 
     fun stopPlayback() {
         activePlaybackToken = utteranceSeq.incrementAndGet()
-        activeSynthesisJob?.cancel()
-        activeSynthesisJob = null
-        stopActiveMediaAndFallbackOnly()
+        activePlayJob?.cancel()
+        activePlayJob = null
+        stopActiveMediaOnly()
         finishSpeechFocus()
     }
 
-    private fun stopActiveMediaAndFallbackOnly() {
+    private fun stopActiveMediaOnly() {
         synchronized(mediaLock) {
             val existing = mediaPlayer
             mediaPlayer = null
@@ -351,20 +226,14 @@ class AthkarVoicePlayer(
                 runCatching { existing.release() }
             }
         }
-        activeFallbackSpeechId = null
-        pendingFallbackUtterance = null
-        runCatching { fallbackTts?.stop() }
     }
 
-    private fun playWavFileWithDucking(
-        file: File,
-        token: Long,
-        onStarted: () -> Unit,
-        onFinished: () -> Unit,
-        onPlaybackError: (String) -> Unit
+    private fun playBundledRawClipWithDucking(
+        @RawRes rawResId: Int,
+        token: Long
     ) {
         if (isReleased.get() || activePlaybackToken != token) return
-        stopActiveMediaAndFallbackOnly()
+        stopActiveMediaOnly()
 
         requestTransientDuckFocus()
         onSpeechDuckActive(true)
@@ -378,20 +247,28 @@ class AthkarVoicePlayer(
         try {
             player.setAudioAttributes(attributes)
             player.setVolume(1.0f, 1.0f)
-            player.setDataSource(file.absolutePath)
+
+            val afd = appContext.resources.openRawResourceFd(rawResId)
+                ?: throw IllegalStateException("Missing raw Athkar audio resource: $rawResId")
+            afd.use { descriptor ->
+                player.setDataSource(
+                    descriptor.fileDescriptor,
+                    descriptor.startOffset,
+                    descriptor.length
+                )
+            }
+
             player.setOnCompletionListener { mp ->
                 releaseMediaPlayerIfSame(mp)
                 if (activePlaybackToken == token) {
                     finishSpeechFocus()
-                    onFinished()
                 }
             }
             player.setOnErrorListener { mp, what, extra ->
-                Log.e(TAG, "MediaPlayer error playing Athkar WAV what=$what extra=$extra")
+                Log.e(TAG, "MediaPlayer error playing bundled Athkar clip what=$what extra=$extra")
                 releaseMediaPlayerIfSame(mp)
                 if (activePlaybackToken == token) {
                     finishSpeechFocus()
-                    onPlaybackError("تعذر تشغيل ملف الصوت على الجهاز.")
                 }
                 true
             }
@@ -406,19 +283,15 @@ class AthkarVoicePlayer(
                 player.start()
             }
 
-            onStarted()
-
-            // Safety timeout matching real audio duration + buffer so audio ducking always restores
             val expectedDurationMs = runCatching { player.duration.toLong() }
                 .getOrDefault(12_000L)
-                .coerceIn(4_000L, 35_000L) + 2_500L
-            scheduleFocusSafetyRelease(token, expectedDurationMs, onFinished)
+                .coerceIn(4_000L, 120_000L) + 2_500L
+            scheduleFocusSafetyRelease(token, expectedDurationMs)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to prepare/start MediaPlayer for ${file.name}", e)
+            Log.e(TAG, "Failed to prepare/start bundled Athkar clip resId=$rawResId", e)
             runCatching { player.release() }
             if (activePlaybackToken == token) {
                 finishSpeechFocus()
-                onPlaybackError("تعذر فتح المقطع الصوتي. أعد المحاولة.")
             }
         }
     }
@@ -433,227 +306,19 @@ class AthkarVoicePlayer(
         runCatching { target.release() }
     }
 
-    private fun scheduleFocusSafetyRelease(
-        token: Long,
-        timeoutMs: Long,
-        onTimeoutFinished: () -> Unit = {}
-    ) {
+    private fun scheduleFocusSafetyRelease(token: Long, timeoutMs: Long) {
         focusReleaseJob?.cancel()
         focusReleaseJob = scope.launch(Dispatchers.Default) {
             try {
                 delay(timeoutMs)
                 if (activePlaybackToken == token && !isReleased.get()) {
-                    stopActiveMediaAndFallbackOnly()
+                    stopActiveMediaOnly()
                     finishSpeechFocus()
-                    onTimeoutFinished()
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
             }
         }
-    }
-
-    // Emergency offline-only fallback when device has no internet AND no cached human WAV yet
-    private fun speakWithOfflineFallback(rawText: String, token: Long) {
-        if (isReleased.get() || activePlaybackToken != token) return
-        val preparedText = prepareAthkarSpeechText(rawText)
-        if (preparedText.isEmpty()) return
-
-        val handler = ensureWorkerHandler() ?: return
-        handler.post {
-            if (isReleased.get() || activePlaybackToken != token) return@post
-            ensureFallbackTtsAndSpeakOnWorker(handler, preparedText, token)
-        }
-    }
-
-    private fun ensureWorkerHandler(): Handler? {
-        if (isReleased.get()) return null
-        synchronized(workerLock) {
-            if (isReleased.get()) return null
-            val existing = workerHandler
-            if (existing != null) return existing
-            val thread = HandlerThread("AthkarFallbackTtsWorker").apply { start() }
-            val handler = Handler(thread.looper)
-            workerThread = thread
-            workerHandler = handler
-            return handler
-        }
-    }
-
-    private fun ensureFallbackTtsAndSpeakOnWorker(
-        handler: Handler,
-        preparedText: String,
-        token: Long
-    ) {
-        if (isReleased.get() || activePlaybackToken != token) return
-        val existing = fallbackTts
-        if (existing != null && fallbackTtsReady) {
-            speakFallbackNowOnWorker(existing, preparedText, token)
-            return
-        }
-
-        pendingFallbackUtterance = preparedText
-        if (!isInitializingFallbackTts.compareAndSet(false, true)) return
-
-        try {
-            var createdTts: TextToSpeech? = null
-            createdTts = TextToSpeech(appContext) { status ->
-                handler.post {
-                    isInitializingFallbackTts.set(false)
-                    val engine = createdTts
-                    if (isReleased.get() || engine == null) {
-                        runCatching { engine?.shutdown() }
-                        return@post
-                    }
-                    if (status == TextToSpeech.SUCCESS) {
-                        val configured = configureArabicReverentMaleVoice(engine)
-                        if (configured) {
-                            configureFallbackAudioAttributes(engine)
-                            attachFallbackProgressListener(engine, handler)
-                            fallbackTts = engine
-                            fallbackTtsReady = true
-                            val nextToSpeak = pendingFallbackUtterance
-                            pendingFallbackUtterance = null
-                            if (!nextToSpeak.isNullOrBlank() && activePlaybackToken == token) {
-                                speakFallbackNowOnWorker(engine, nextToSpeak, token)
-                            }
-                        } else {
-                            fallbackTtsReady = false
-                            pendingFallbackUtterance = null
-                            runCatching { engine.shutdown() }
-                        }
-                    } else {
-                        fallbackTtsReady = false
-                        pendingFallbackUtterance = null
-                        runCatching { engine.shutdown() }
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            isInitializingFallbackTts.set(false)
-            Log.w(TAG, "Unable to construct fallback TextToSpeech", e)
-        }
-    }
-
-    private fun configureArabicReverentMaleVoice(engine: TextToSpeech): Boolean {
-        val candidates = listOf(Locale("ar", "SA"), Locale("ar", "AE"), Locale("ar"))
-        var languageConfigured = false
-        for (loc in candidates) {
-            val res = runCatching { engine.setLanguage(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                languageConfigured = true
-                break
-            }
-        }
-        if (!languageConfigured) return false
-
-        runCatching {
-            val voices = engine.voices.orEmpty()
-            val candidateDtos = voices.map { v ->
-                VoiceCandidateInfo(
-                    name = v.name.orEmpty(),
-                    languageTag = v.locale?.toLanguageTag().orEmpty(),
-                    isNetworkRequired = v.isNetworkConnectionRequired,
-                    features = v.features?.map { it.toString() }?.toSet().orEmpty()
-                )
-            }
-            val preferredName = selectPreferredMaleArabicVoiceName(candidateDtos)
-            if (!preferredName.isNullOrBlank()) {
-                voices.firstOrNull { it.name == preferredName }?.let { chosen ->
-                    engine.setVoice(chosen)
-                }
-            }
-        }
-        runCatching { engine.setPitch(ATHKAR_FALLBACK_SPEECH_PITCH) }
-        runCatching { engine.setSpeechRate(ATHKAR_FALLBACK_SPEECH_RATE) }
-        return true
-    }
-
-    private fun configureFallbackAudioAttributes(engine: TextToSpeech) {
-        runCatching {
-            engine.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-        }
-    }
-
-    private fun attachFallbackProgressListener(engine: TextToSpeech, handler: Handler) {
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                if (utteranceId == activeFallbackSpeechId) {
-                    onSpeechDuckActive(true)
-                }
-            }
-
-            override fun onDone(utteranceId: String?) {
-                if (utteranceId == activeFallbackSpeechId) {
-                    handler.post {
-                        if (utteranceId == activeFallbackSpeechId) {
-                            activeFallbackSpeechId = null
-                            finishSpeechFocus()
-                        }
-                    }
-                }
-            }
-
-            @Deprecated("Deprecated in Android Lollipop")
-            override fun onError(utteranceId: String?) {
-                if (utteranceId == activeFallbackSpeechId) {
-                    handler.post {
-                        if (utteranceId == activeFallbackSpeechId) {
-                            activeFallbackSpeechId = null
-                            finishSpeechFocus()
-                        }
-                    }
-                }
-            }
-
-            override fun onError(utteranceId: String?, errorCode: Int) {
-                if (utteranceId == activeFallbackSpeechId) {
-                    handler.post {
-                        if (utteranceId == activeFallbackSpeechId) {
-                            activeFallbackSpeechId = null
-                            finishSpeechFocus()
-                        }
-                    }
-                }
-            }
-        })
-    }
-
-    private fun speakFallbackNowOnWorker(engine: TextToSpeech, preparedText: String, token: Long) {
-        if (isReleased.get() || activePlaybackToken != token) return
-        val id = "athkar_fb_$token"
-        val leadInId = "${id}_leadin"
-        activeFallbackSpeechId = id
-
-        runCatching { engine.setPitch(ATHKAR_FALLBACK_SPEECH_PITCH) }
-        runCatching { engine.setSpeechRate(ATHKAR_FALLBACK_SPEECH_RATE) }
-
-        requestTransientDuckFocus()
-        onSpeechDuckActive(true)
-
-        val params = Bundle().apply {
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-        }
-
-        runCatching {
-            engine.playSilentUtterance(FALLBACK_TTS_LEAD_IN_SILENCE_MS, TextToSpeech.QUEUE_FLUSH, leadInId)
-        }
-        val result = runCatching {
-            engine.speak(preparedText, TextToSpeech.QUEUE_ADD, params, id)
-        }.getOrDefault(TextToSpeech.ERROR)
-
-        if (result == TextToSpeech.ERROR) {
-            activeFallbackSpeechId = null
-            finishSpeechFocus()
-            return
-        }
-        scheduleFocusSafetyRelease(token, ATHKAR_FOCUS_FALLBACK_TIMEOUT_MS)
     }
 
     private fun requestTransientDuckFocus() {
@@ -697,32 +362,9 @@ class AthkarVoicePlayer(
 
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
-        activeSynthesisJob?.cancel()
+        activePlayJob?.cancel()
         focusReleaseJob?.cancel()
-        stopActiveMediaAndFallbackOnly()
-
-        val handlerToStop: Handler?
-        val threadToQuit: HandlerThread?
-        synchronized(workerLock) {
-            handlerToStop = workerHandler
-            threadToQuit = workerThread
-            workerHandler = null
-            workerThread = null
-        }
-        val shutdownBlock: () -> Unit = {
-            finishSpeechFocus()
-            val existing = fallbackTts
-            fallbackTts = null
-            fallbackTtsReady = false
-            runCatching { existing?.stop() }
-            runCatching { existing?.shutdown() }
-            runCatching { threadToQuit?.quitSafely() }
-        }
-        if (handlerToStop != null && handlerToStop.post(shutdownBlock)) {
-            return
-        }
-        scope.launch(Dispatchers.IO) {
-            shutdownBlock()
-        }
+        stopActiveMediaOnly()
+        finishSpeechFocus()
     }
 }

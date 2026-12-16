@@ -58,7 +58,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.data.preferences.ScreenDimensionMode
 import com.example.data.preferences.resolveHudGlassColor
-import com.example.ui.components.AthkarVoicePreviewDialog
 import com.example.ui.components.BottomCarbonDock
 import com.example.ui.components.BottomDockRenderState
 import com.example.ui.components.CockpitLayoutEditorDialog
@@ -89,7 +88,6 @@ import kotlin.math.roundToInt
 @Composable
 fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val athkarVoicePreviewState by viewModel.athkarVoicePreviewState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
     var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.ALL) }
@@ -704,7 +702,6 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onToggleAthkarStartup = viewModel::setAthkarStartupEnabled,
                                             onToggleAthkarScreenAudio = viewModel::setAthkarScreenToggleAudioEnabled,
                                             onToggleAthkarScreenBanner = viewModel::setAthkarScreenBannerEnabled,
-                                            onOpenAthkarVoicePreview = viewModel::openAthkarVoicePreview,
                                             onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
                                             onClearHomeLocation = viewModel::clearSavedHomeLocation,
                                             onRequestLocationPermission = requestLocationPermissions,
@@ -950,23 +947,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     )
                                 },
                                 onSpeakAthkar = viewModel::speakAthkarEntry,
-                                onOpenAthkarVoicePreview = viewModel::openAthkarVoicePreview,
                                 onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
                                 onClearHomeLocation = viewModel::clearSavedHomeLocation,
                                 onRequestLocationPermission = requestLocationPermissions,
                                 onDismiss = viewModel::closeSmartLibrary
-                            )
-                        }
-
-                        if (athkarVoicePreviewState.isDialogOpen) {
-                            AthkarVoicePreviewDialog(
-                                settings = state.settings,
-                                previewState = athkarVoicePreviewState,
-                                onSelectSampleKind = viewModel::selectAthkarPreviewSampleKind,
-                                onPreviewVoice = viewModel::previewAthkarVoice,
-                                onStopPreview = viewModel::stopAthkarVoicePreview,
-                                onConfirmVoice = viewModel::confirmSelectedAthkarVoice,
-                                onDismiss = viewModel::closeAthkarVoicePreview
                             )
                         }
                     }

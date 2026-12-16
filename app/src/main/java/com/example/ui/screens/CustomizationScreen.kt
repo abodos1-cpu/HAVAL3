@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -94,7 +93,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.audio.AthkarVoicePersona
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -246,7 +244,6 @@ fun CustomizationScreen(
     onToggleAthkarStartup: (Boolean) -> Unit = {},
     onToggleAthkarScreenAudio: (Boolean) -> Unit = {},
     onToggleAthkarScreenBanner: (Boolean) -> Unit = {},
-    onOpenAthkarVoicePreview: () -> Unit = {},
     onSaveHomeLocation: () -> Boolean = { false },
     onClearHomeLocation: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
@@ -2245,7 +2242,6 @@ fun CustomizationScreen(
                 onToggleAthkarStartup = onToggleAthkarStartup,
                 onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
                 onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
-                onOpenAthkarVoicePreview = onOpenAthkarVoicePreview,
                 onSaveHomeLocation = onSaveHomeLocation,
                 onClearHomeLocation = onClearHomeLocation,
                 onRequestLocationPermission = onRequestLocationPermission
@@ -3256,7 +3252,6 @@ private fun SmartCoachAndAthkarSettingsCard(
     onToggleAthkarStartup: (Boolean) -> Unit,
     onToggleAthkarScreenAudio: (Boolean) -> Unit,
     onToggleAthkarScreenBanner: (Boolean) -> Unit,
-    onOpenAthkarVoicePreview: () -> Unit,
     onSaveHomeLocation: () -> Boolean,
     onClearHomeLocation: () -> Unit,
     onRequestLocationPermission: () -> Unit
@@ -3429,72 +3424,6 @@ private fun SmartCoachAndAthkarSettingsCard(
                     colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = StatusOptimal),
                     modifier = Modifier.testTag("settings_athkar_banner_switch")
                 )
-            }
-
-            // Human Arabic Voice Preview & Selection Card
-            val activeVoicePersona = AthkarVoicePersona.fromId(settings.selectedAthkarVoiceId)
-            Surface(
-                color = CockpitCardElevated,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.2.dp, accent.primary.copy(alpha = 0.6f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RecordVoiceOver,
-                        contentDescription = null,
-                        tint = accent.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "صوت نطق الأذكار (عربي بشري)",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = textColors.heading
-                        )
-                        Text(
-                            text = "المعتمد حالياً: ${activeVoicePersona.titleAr}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = StatusOptimal
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenAthkarVoicePreview)
-                            .testTag("settings_athkar_voice_preview_button"),
-                        color = accent.primary.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.7f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.RecordVoiceOver,
-                                contentDescription = "معاينة واختيار صوت الأذكار",
-                                tint = accent.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "معاينة واختيار الصوت",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = accent.primary
-                            )
-                        }
-                    }
-                }
             }
 
             Row(
