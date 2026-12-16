@@ -23,7 +23,9 @@ import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
+import com.example.data.audio.AthkarVoicePersona
 import com.example.data.audio.AthkarVoicePlayer
+import com.example.data.audio.AthkarVoicePreviewState
 import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
@@ -272,6 +274,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val aiAdviceStateFlow = MutableStateFlow<AiAdviceUiState>(AiAdviceUiState.Idle)
     private val selectedSmartAdviceFlow = MutableStateFlow<SmartAdviceItem?>(null)
     private val isSmartLibraryOpenFlow = MutableStateFlow(false)
+    private val athkarVoicePreviewStateFlow = MutableStateFlow(AthkarVoicePreviewState())
+    val athkarVoicePreviewState: StateFlow<AthkarVoicePreviewState> get() = athkarVoicePreviewStateFlow
 
     private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
@@ -287,6 +291,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var smartBannerTimerJob: Job? = null
     private var smartAdviceSchedulerJob: Job? = null
     private var aiGenerationJob: Job? = null
+    private var athkarPrecacheJob: Job? = null
     private var foregroundActivityRef: WeakReference<Activity>? = null
 
     private val smartBannerSeq = AtomicLong(0L)
@@ -548,7 +553,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             observeBackgroundTripTracker()
         }
         viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.settingsFlow
+                .map { it.selectedAthkarVoiceId }
+                .distinctUntilChanged()
+                .collect { voiceId ->
+                    athkarVoicePlayer.setSelectedVoicePersona(AthkarVoicePersona.fromId(voiceId))
+                }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
+            athkarVoicePlayer.setSelectedVoicePersona(
+                AthkarVoicePersona.fromId(initialSettings.selectedAthkarVoiceId)
+            )
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
             delay(750L)
             connectivityMonitor.startMonitoring()
@@ -565,6 +581,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             refreshWeather()
             delay(1_100L)
             refreshDeviceApps()
+            athkarVoicePlayer.warmCacheStartupAthkar(
+                AthkarVoicePersona.fromId(initialSettings.selectedAthkarVoiceId)
+            )
             delay(2_800L)
             checkForAppUpdates(silentIfError = true)
         }
@@ -1917,13 +1936,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 speedKmh = tel.speedKmh
             )
 
+            val selectedVoice = AthkarVoicePersona.fromId(s.selectedAthkarVoiceId)
             if (s.athkarStartupEnabled && isAtHome) {
                 if (shouldRunPowerAthkarNow()) {
                     val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
                     if (s.athkarScreenToggleAudioEnabled) {
                         athkarVoicePlayer.speakArabic(
                             text = exitEntry.spokenText,
-                            triggerKey = "startup_athkar"
+                            triggerKey = "startup_athkar",
+                            athkarKind = exitEntry.kind,
+                            personaOverride = selectedVoice
                         )
                     }
                     showSmartBanner(
@@ -1942,7 +1964,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
                     athkarVoicePlayer.speakArabic(
                         text = powerEntry.spokenText,
-                        triggerKey = "startup_athkar"
+                        triggerKey = "startup_athkar",
+                        athkarKind = powerEntry.kind,
+                        personaOverride = selectedVoice
                     )
                     if (s.athkarScreenBannerEnabled) {
                         showSmartBanner(
@@ -1999,12 +2023,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             homeLon = s.homeLongitude,
             speedKmh = tel.speedKmh
         )
+        val selectedVoice = AthkarVoicePersona.fromId(s.selectedAthkarVoiceId)
         if (s.athkarStartupEnabled && isAtHome) {
             val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
             if (s.athkarScreenToggleAudioEnabled) {
                 athkarVoicePlayer.speakArabic(
                     text = exitEntry.spokenText,
-                    triggerKey = "screen_power_on"
+                    triggerKey = "screen_power_on",
+                    athkarKind = exitEntry.kind,
+                    personaOverride = selectedVoice
                 )
             }
             if (s.athkarScreenBannerEnabled || s.athkarStartupEnabled) {
@@ -2023,7 +2050,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
             athkarVoicePlayer.speakArabic(
                 text = powerEntry.spokenText,
-                triggerKey = "screen_power_on"
+                triggerKey = "screen_power_on",
+                athkarKind = powerEntry.kind,
+                personaOverride = selectedVoice
             )
             if (s.athkarScreenBannerEnabled) {
                 showSmartBanner(
@@ -2045,7 +2074,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         if (s.athkarScreenToggleAudioEnabled) {
             athkarVoicePlayer.speakArabic(
                 text = SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT,
-                triggerKey = "screen_power_off"
+                triggerKey = "screen_power_off",
+                athkarKind = AthkarKind.SCREEN_POWER,
+                personaOverride = AthkarVoicePersona.fromId(s.selectedAthkarVoiceId)
             )
         }
     }
@@ -2093,11 +2124,128 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun speakAthkarEntry(entry: AthkarEntry) {
+        val selectedVoice = AthkarVoicePersona.fromId(uiState.value.settings.selectedAthkarVoiceId)
         athkarVoicePlayer.speakArabic(
             text = entry.spokenText,
             triggerKey = "manual_${entry.id}",
-            debounceMs = 450L
+            debounceMs = 450L,
+            athkarKind = entry.kind,
+            personaOverride = selectedVoice
         )
+    }
+
+    fun openAthkarVoicePreview() {
+        val currentKind = athkarVoicePreviewStateFlow.value.selectedSampleKind
+        athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+            isDialogOpen = true,
+            errorMessageAr = null,
+            precacheStatusAr = null,
+            cachedVoiceIds = athkarVoicePlayer.getCachedVoiceIdsForKind(currentKind)
+        )
+    }
+
+    fun closeAthkarVoicePreview() {
+        athkarVoicePlayer.stopPlayback()
+        athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+            isDialogOpen = false,
+            previewingVoiceId = null,
+            isLoadingAudio = false,
+            isPlayingAudio = false,
+            errorMessageAr = null
+        )
+    }
+
+    fun selectAthkarPreviewSampleKind(kind: AthkarKind) {
+        athkarVoicePlayer.stopPlayback()
+        athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+            selectedSampleKind = kind,
+            previewingVoiceId = null,
+            isLoadingAudio = false,
+            isPlayingAudio = false,
+            errorMessageAr = null,
+            cachedVoiceIds = athkarVoicePlayer.getCachedVoiceIdsForKind(kind)
+        )
+    }
+
+    fun previewAthkarVoice(persona: AthkarVoicePersona, kind: AthkarKind) {
+        athkarVoicePlayer.previewVoicePersona(
+            persona = persona,
+            kind = kind,
+            onLoading = {
+                athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                    selectedSampleKind = kind,
+                    previewingVoiceId = persona.id,
+                    isLoadingAudio = true,
+                    isPlayingAudio = false,
+                    errorMessageAr = null
+                )
+            },
+            onPlaybackStarted = {
+                athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                    previewingVoiceId = persona.id,
+                    isLoadingAudio = false,
+                    isPlayingAudio = true,
+                    errorMessageAr = null,
+                    cachedVoiceIds = athkarVoicePlayer.getCachedVoiceIdsForKind(kind)
+                )
+            },
+            onPlaybackFinished = {
+                athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                    previewingVoiceId = null,
+                    isLoadingAudio = false,
+                    isPlayingAudio = false,
+                    cachedVoiceIds = athkarVoicePlayer.getCachedVoiceIdsForKind(kind)
+                )
+            },
+            onError = { messageAr ->
+                athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                    previewingVoiceId = null,
+                    isLoadingAudio = false,
+                    isPlayingAudio = false,
+                    errorMessageAr = messageAr
+                )
+            }
+        )
+    }
+
+    fun stopAthkarVoicePreview() {
+        athkarVoicePlayer.stopPlayback()
+        athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+            previewingVoiceId = null,
+            isLoadingAudio = false,
+            isPlayingAudio = false
+        )
+    }
+
+    fun confirmSelectedAthkarVoice(persona: AthkarVoicePersona) {
+        athkarVoicePlayer.setSelectedVoicePersona(persona)
+        viewModelScope.launch {
+            prefsRepo.setSelectedAthkarVoiceId(persona.id)
+        }
+        athkarPrecacheJob?.cancel()
+        athkarPrecacheJob = viewModelScope.launch(Dispatchers.IO) {
+            val total = AthkarKind.entries.size
+            athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                isPrecachingAll = true,
+                errorMessageAr = null,
+                precacheStatusAr = "تم اعتماد (${persona.titleAr.substringBefore(" (")}) — جاري تجهيز الأذكار للاستخدام بدون إنترنت (0/$total)..."
+            )
+            val readyCount = athkarVoicePlayer.precacheAllAthkarForVoice(persona) { completed, count ->
+                athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                    precacheStatusAr = "جاري تجهيز وحفظ الأذكار بصوتك المختار ($completed/$count)..."
+                )
+            }
+            val currentKind = athkarVoicePreviewStateFlow.value.selectedSampleKind
+            athkarVoicePreviewStateFlow.value = athkarVoicePreviewStateFlow.value.copy(
+                isPrecachingAll = false,
+                cachedVoiceIds = athkarVoicePlayer.getCachedVoiceIdsForKind(currentKind),
+                precacheStatusAr = if (readyCount == total) {
+                    "تم اعتماد الصوت وتجهيز جميع الأذكار ($readyCount/$total) للعمل الفوري بدون إنترنت ✓"
+                } else {
+                    "تم اعتماد الصوت ✓ (تم تجهيز $readyCount من $total — الباقي يُحمّل تلقائياً عند توفر الإنترنت)"
+                }
+            )
+        }
     }
 
     fun showNextSmartBannerNow(preferAiIfOnline: Boolean = false) {
@@ -2269,6 +2417,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         smartBannerTimerJob?.cancel()
         smartAdviceSchedulerJob?.cancel()
         aiGenerationJob?.cancel()
+        athkarPrecacheJob?.cancel()
         alertToneJob?.cancel()
         continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()

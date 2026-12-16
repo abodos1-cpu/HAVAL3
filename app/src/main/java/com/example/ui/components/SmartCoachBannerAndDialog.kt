@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Verified
@@ -92,6 +93,7 @@ import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.audio.AthkarVoicePersona
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.SmartCoachBannerState
@@ -276,6 +278,7 @@ fun SmartVehicleLibraryDialog(
     onShowNextBannerNow: () -> Unit,
     onAskGeminiAdvice: (String) -> Unit,
     onSpeakAthkar: (AthkarEntry) -> Unit,
+    onOpenAthkarVoicePreview: () -> Unit = {},
     onSaveHomeLocation: () -> Boolean,
     onClearHomeLocation: () -> Unit,
     onRequestLocationPermission: () -> Unit,
@@ -454,6 +457,7 @@ fun SmartVehicleLibraryDialog(
                                 hasLocationPermission = hasLocationPermission,
                                 hasGpsLock = hasGpsLock,
                                 onSpeakAthkar = onSpeakAthkar,
+                                onOpenAthkarVoicePreview = onOpenAthkarVoicePreview,
                                 onSaveHomeLocation = {
                                     if (!hasLocationPermission) {
                                         onRequestLocationPermission()
@@ -1077,6 +1081,7 @@ private fun AthkarAndHomeLocationCard(
     hasLocationPermission: Boolean,
     hasGpsLock: Boolean,
     onSpeakAthkar: (AthkarEntry) -> Unit,
+    onOpenAthkarVoicePreview: () -> Unit = {},
     onSaveHomeLocation: () -> Unit,
     onClearHomeLocation: () -> Unit
 ) {
@@ -1188,6 +1193,72 @@ private fun AthkarAndHomeLocationCard(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Human Arabic Voice Preview & Selection Card
+            val activeVoicePersona = AthkarVoicePersona.fromId(settings.selectedAthkarVoiceId)
+            Surface(
+                color = CockpitCardElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.1.dp, accent.primary.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = accent.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "صوت قراءة الأذكار: ${activeVoicePersona.titleAr}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = textColors.heading
+                        )
+                        Text(
+                            text = "أصوات عربية رجالية بشرية هادئة وعميقة — استمع للمعاينة قبل الاعتماد",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenAthkarVoicePreview)
+                            .testTag("library_athkar_voice_preview_button"),
+                        color = accent.primary.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RecordVoiceOver,
+                                contentDescription = "معاينة واختيار صوت الأذكار",
+                                tint = accent.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "معاينة الأصوات",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary
+                            )
                         }
                     }
                 }

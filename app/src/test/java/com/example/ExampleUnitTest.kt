@@ -1184,4 +1184,87 @@ class ExampleUnitTest {
         assertTrue(preparedPowerAthkar.contains("تَوَكَّلْتُ"))
         assertTrue(preparedPowerAthkar.contains("،،"))
     }
+
+    @Test
+    fun humanAthkarVoicePersonasVowelledScriptsAndWavLeadInPaddingWork() {
+        // 1. All 5 curated human Arabic/Saudi male voice personas resolve cleanly
+        assertEquals(5, com.example.data.audio.AthkarVoicePersona.entries.size)
+        assertEquals(
+            com.example.data.audio.AthkarVoicePersona.SAUDI_SHEIKH_CHARON,
+            com.example.data.audio.AthkarVoicePersona.fromId("saudi_charon")
+        )
+        assertEquals(
+            com.example.data.audio.AthkarVoicePersona.IMAM_DEEP_ALGENIB,
+            com.example.data.audio.AthkarVoicePersona.fromId("imam_algenib")
+        )
+        assertEquals(
+            com.example.data.audio.AthkarVoicePersona.DEFAULT,
+            com.example.data.audio.AthkarVoicePersona.fromId("unknown_voice")
+        )
+
+        // 2. Vowelled scripts cover all 4 Athkar kinds accurately from the first word
+        for (kind in com.example.data.advisor.AthkarKind.entries) {
+            val script = com.example.data.audio.AthkarSpeechScripts.vowelledScriptFor(kind)
+            assertTrue(script.isNotBlank())
+        }
+        assertTrue(
+            com.example.data.audio.AthkarSpeechScripts.resolveVowelledText(
+                SmartVehicleLibrary.ATHKAR_EXIT_HOME_TEXT
+            ).startsWith("بِسْمِ اللَّهِ")
+        )
+
+        // 3. Raw 24kHz PCM gets wrapped into valid RIFF WAV with 700ms silence lead-in & 350ms tail
+        val samplePcm = byteArrayOf(0x12, 0x34, 0x56, 0x78, 0x1A, 0x2B, 0x3C, 0x4D)
+        val paddedFromPcm = com.example.data.audio.WavAudioPostProcessor.buildPaddedAudio(
+            rawBytes = samplePcm,
+            mimeType = "audio/L16;codec=pcm;rate=24000",
+            leadInMs = 700,
+            tailMs = 350
+        )
+        assertEquals("wav", paddedFromPcm.extension)
+        val expectedLeadBytes = (24_000 * 700 / 1_000) * 2
+        val expectedTailBytes = (24_000 * 350 / 1_000) * 2
+        assertEquals(44 + expectedLeadBytes + samplePcm.size + expectedTailBytes, paddedFromPcm.bytes.size)
+        assertEquals("RIFF", String(paddedFromPcm.bytes, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(paddedFromPcm.bytes, 8, 4, Charsets.US_ASCII))
+        // First bytes after header must be pure digital silence (0x00)
+        assertEquals(0.toByte(), paddedFromPcm.bytes[44])
+        assertEquals(0.toByte(), paddedFromPcm.bytes[44 + expectedLeadBytes - 1])
+        // Exact original voice PCM bytes start right after lead-in silence
+        assertEquals(0x12.toByte(), paddedFromPcm.bytes[44 + expectedLeadBytes])
+        assertEquals(0x4D.toByte(), paddedFromPcm.bytes[44 + expectedLeadBytes + samplePcm.size - 1])
+
+        // 4. Existing RIFF WAV also receives clean lead-in padding without corrupting header
+        val baseWav = com.example.data.audio.WavAudioPostProcessor.wrapPcmWithSilenceWav(
+            pcmBytes = samplePcm,
+            sampleRate = 24_000,
+            channels = 1,
+            bitsPerSample = 16,
+            leadInMs = 0,
+            tailMs = 0
+        )
+        val paddedFromWav = com.example.data.audio.WavAudioPostProcessor.buildPaddedAudio(
+            rawBytes = baseWav,
+            mimeType = "audio/wav",
+            leadInMs = 500,
+            tailMs = 200
+        )
+        assertEquals("wav", paddedFromWav.extension)
+        val lead500 = (24_000 * 500 / 1_000) * 2
+        val tail200 = (24_000 * 200 / 1_000) * 2
+        assertEquals(44 + lead500 + samplePcm.size + tail200, paddedFromWav.bytes.size)
+        assertEquals(0x12.toByte(), paddedFromWav.bytes[44 + lead500])
+
+        // 5. Distinct cache keys per voice persona & script
+        val keyA = com.example.data.audio.GeminiAthkarTtsService.buildCacheKey(
+            com.example.data.audio.AthkarVoicePersona.SAUDI_SHEIKH_CHARON,
+            com.example.data.audio.AthkarSpeechScripts.EXIT_HOME_VOWELLED
+        )
+        val keyB = com.example.data.audio.GeminiAthkarTtsService.buildCacheKey(
+            com.example.data.audio.AthkarVoicePersona.IMAM_DEEP_ALGENIB,
+            com.example.data.audio.AthkarSpeechScripts.EXIT_HOME_VOWELLED
+        )
+        assertTrue(keyA != keyB)
+    }
 }
+
