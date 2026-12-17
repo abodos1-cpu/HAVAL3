@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.absolutePadding
-import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -366,7 +366,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.displayCutout)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
                             .absolutePadding(left = state.settings.leftDockSafePaddingDp.dp)
                     ) {
                         val isWideScreen = when (state.settings.screenDimensionMode) {
