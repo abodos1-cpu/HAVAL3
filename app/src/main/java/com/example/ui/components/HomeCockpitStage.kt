@@ -45,6 +45,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Build
@@ -56,7 +59,6 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
@@ -68,8 +70,6 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbSunny
@@ -248,9 +248,10 @@ fun HomeCockpitStage(
     } else {
         settings.speedometerBarColorPreset.resolveColor(middleAccent)
     }
-    val isGpsLimitActive = settings.gpsAutoSpeedLimit && telemetry.gpsRoadSpeedLimitKmh != null
+    val gpsSpeedLimitKmh = telemetry.gpsRoadSpeedLimitKmh
+    val isGpsLimitActive = settings.gpsAutoSpeedLimit && gpsSpeedLimitKmh != null
     val effectiveSpeedLimitKmh = if (isGpsLimitActive) {
-        telemetry.gpsRoadSpeedLimitKmh!!
+        gpsSpeedLimitKmh
     } else {
         settings.speedLimitKmh
     }
@@ -1330,7 +1331,7 @@ private fun HomeEditModeBar(
     val middleLabels = mapOf(
         "vehicle_badge" to Pair("اسم السيارة", Icons.Rounded.Edit),
         "themes_4k" to Pair("الثيمات 4K", Icons.Rounded.Wallpaper),
-        "smart_library" to Pair("المكتبة الذكية", Icons.Rounded.MenuBook),
+        "smart_library" to Pair("المكتبة الذكية", Icons.AutoMirrored.Rounded.MenuBook),
         "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
         "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
         "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
@@ -1941,7 +1942,7 @@ private fun SmartLibraryMiddleWidget(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     ThemeDecoratedIcon(
-                        imageVector = Icons.Rounded.MenuBook,
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = "فتح المكتبة الذكية والأذكار",
                         tint = middleAccent,
                         badgeMode = uiStyle.iconBadgeMode,
@@ -2937,7 +2938,7 @@ private fun SpeedAndStreetAlertOverlay(
                                         shape = CircleShape
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = "كتم المنبه", tint = Color.White, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
@@ -3818,7 +3819,7 @@ private fun HomeSpeedometerWidget(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
-                                    Icons.Rounded.VolumeUp,
+                                    Icons.AutoMirrored.Rounded.VolumeUp,
                                     contentDescription = null,
                                     tint = if (overspeedAlertEnabled) accentColor else TextSecondary,
                                     modifier = Modifier.size(16.dp)

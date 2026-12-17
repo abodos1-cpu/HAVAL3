@@ -110,6 +110,11 @@ import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.ReadyThemePresets
 import com.example.ui.theme.resolveCockpitAccentPalette
 import com.example.ui.theme.resolveCockpitTextColors
+import android.content.pm.ApplicationInfo
+import com.example.data.security.BoundedHttpReader
+import com.example.data.security.LogSanitizer
+import com.example.ui.components.isAllowedWebMapTileUrl
+import java.io.ByteArrayInputStream
 import java.util.Calendar
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -905,9 +910,17 @@ class ExampleUnitTest {
         assertNull(AppUpdateChecker.sanitizeRepoUrl("https://github.com/abodos1-cpu/HAVAL3/releases/../../other"))
         assertNull(AppUpdateChecker.sanitizeRepoUrl("http://github.com/abodos1-cpu/HAVAL3/releases/latest"))
 
-        // 3. OBD-II Wi-Fi host validation
+        // 3. OBD-II Wi-Fi host validation (strictly RFC 1918 private car LAN IPv4 only)
         assertTrue(isValidObdWifiHost("192.168.0.10"))
-        assertTrue(isValidObdWifiHost("obd-adapter.local"))
+        assertTrue(isValidObdWifiHost("10.0.0.1"))
+        assertTrue(isValidObdWifiHost("172.16.1.5"))
+        assertFalse(isValidObdWifiHost("obd-adapter.local"))
+        assertFalse(isValidObdWifiHost("evil.com"))
+        assertFalse(isValidObdWifiHost("8.8.8.8"))
+        assertFalse(isValidObdWifiHost("127.0.0.1"))
+        assertFalse(isValidObdWifiHost("169.254.169.254"))
+        assertFalse(isValidObdWifiHost("192.168.0.0"))
+        assertFalse(isValidObdWifiHost("192.168.0.255"))
         assertFalse(isValidObdWifiHost(""))
         assertFalse(isValidObdWifiHost("192.168.0.10; rm -rf /"))
         assertFalse(isValidObdWifiHost(".."))
@@ -1483,7 +1496,109 @@ class ExampleUnitTest {
             com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("كلمةغيرموجودة12345").isEmpty()
         )
     }
+
+    @Test
+    fun comprehensiveSecurityAuditHardeningGuardsWork() {
+        // 1. Official Android system package installer check rejects spoofed package names
+        assertTrue(
+            AppUpdateInstaller.isOfficialSystemInstallerPackage(
+                applicationFlags = ApplicationInfo.FLAG_SYSTEM,
+                packageName = "com.android.packageinstaller"
+            )
+        )
+        assertTrue(
+            AppUpdateInstaller.isOfficialSystemInstallerPackage(
+                applicationFlags = ApplicationInfo.FLAG_UPDATED_SYSTEM_APP,
+                packageName = "com.google.android.packageinstaller"
+            )
+        )
+        assertFalse(
+            AppUpdateInstaller.isOfficialSystemInstallerPackage(
+                applicationFlags = 0,
+                packageName = "com.evil.packageinstaller"
+            )
+        )
+        assertFalse(
+            AppUpdateInstaller.isOfficialSystemInstallerPackage(
+                applicationFlags = ApplicationInfo.FLAG_SYSTEM,
+                packageName = ""
+            )
+        )
+
+        // 2. Trusted HTTPS update redirect URL allowlist
+        assertTrue(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://github.com/abodos1-cpu/HAVAL3/releases/download/v3.5-b71/car-launcher.apk"
+            )
+        )
+        assertTrue(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://objects.githubusercontent.com/github-production-release-asset-2e65be/car-launcher.apk"
+            )
+        )
+        assertTrue(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://release-assets.githubusercontent.com/github-production-release-asset/12345"
+            )
+        )
+        assertFalse(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "http://objects.githubusercontent.com/github-production-release-asset/car-launcher.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://evil-cdn.example.com/car-launcher.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://github.com/other-org/HAVAL3/releases/download/v1/car-launcher.apk"
+            )
+        )
+        assertFalse(
+            AppUpdateChecker.isTrustedUpdateRedirectUrl(
+                "https://user:pass@objects.githubusercontent.com/car-launcher.apk"
+            )
+        )
+
+        // 3. Embedded map WebView tile URL allowlist & CSP header
+        assertTrue(isAllowedWebMapTileUrl("https://mt0.google.com/vt/lyrs=m,traffic&hl=ar&x=10&y=20&z=14"))
+        assertTrue(isAllowedWebMapTileUrl("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/14/20/10"))
+        assertTrue(isAllowedWebMapTileUrl("https://a.basemaps.cartocdn.com/dark_all/14/10/20.png"))
+        assertTrue(isAllowedWebMapTileUrl("https://tile.openstreetmap.org/14/10/20.png"))
+        assertTrue(isAllowedWebMapTileUrl("https://localhost/"))
+        assertFalse(isAllowedWebMapTileUrl("http://mt0.google.com/vt/lyrs=m&x=1&y=2&z=3"))
+        assertFalse(isAllowedWebMapTileUrl("https://tracker.evil.example/pixel.png"))
+        assertFalse(isAllowedWebMapTileUrl("https://mt0.google.com/maps/account"))
+        assertFalse(isAllowedWebMapTileUrl("file:///etc/passwd"))
+        val mapHtml = buildLiveGoogleTileMapHtml(24.7136, 46.6753, 0f, 15, LiveMapStyleMode.NIGHT_TRAFFIC)
+        assertTrue(mapHtml.contains("Content-Security-Policy"))
+        assertTrue(mapHtml.contains("connect-src 'none'"))
+
+        // 4. Sensitive data redaction in logs (email, bearer token, API key, VIN)
+        val rawLog = "Auth error for driver.test@example.com with Bearer eyJhbGciOiJIUzI1NiJ9.abc on VIN 1C4PJLAB5GW123456 ?key=secret123"
+        val redacted = LogSanitizer.redactSensitiveData(rawLog)
+        assertFalse(redacted.contains("driver.test@example.com"))
+        assertFalse(redacted.contains("eyJhbGciOiJIUzI1NiJ9"))
+        assertFalse(redacted.contains("1C4PJLAB5GW123456"))
+        assertFalse(redacted.contains("secret123"))
+        assertTrue(redacted.contains("[REDACTED_EMAIL]"))
+        assertTrue(redacted.contains("[REDACTED_TOKEN]"))
+        assertTrue(redacted.contains("[REDACTED_VIN]"))
+
+        // 5. Bounded HTTP reader enforces exact byte ceiling
+        val okPayload = "hello-cockpit".toByteArray(Charsets.UTF_8)
+        assertEquals(
+            "hello-cockpit",
+            BoundedHttpReader.readBoundedUtf8(ByteArrayInputStream(okPayload), maxBytes = okPayload.size)
+        )
+        assertNull(
+            BoundedHttpReader.readBoundedUtf8(ByteArrayInputStream(okPayload), maxBytes = okPayload.size - 1)
+        )
+    }
 }
+
 
 
 

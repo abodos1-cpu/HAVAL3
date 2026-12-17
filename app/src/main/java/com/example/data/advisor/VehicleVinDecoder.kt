@@ -2,12 +2,11 @@ package com.example.data.advisor
 
 import android.util.Log
 import androidx.compose.runtime.Immutable
+import com.example.data.security.BoundedHttpReader
+import com.example.data.security.LogSanitizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -462,8 +461,12 @@ object VehicleVinDecoder {
             val url = URL(
                 "https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValuesExtended/${offline.normalizedVin}?format=json"
             )
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                return@withContext offline
+            }
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
+                instanceFollowRedirects = false
                 connectTimeout = NHTSA_TIMEOUT_MS
                 readTimeout = NHTSA_TIMEOUT_MS
                 setRequestProperty("Accept", "application/json")
@@ -471,7 +474,12 @@ object VehicleVinDecoder {
             }
             val responseText = try {
                 if (conn.responseCode in 200..299) {
-                    BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    conn.inputStream.use { stream ->
+                        BoundedHttpReader.readBoundedUtf8(
+                            stream,
+                            BoundedHttpReader.VIN_DECODER_MAX_BYTES
+                        )
+                    }
                 } else {
                     null
                 }
@@ -487,7 +495,10 @@ object VehicleVinDecoder {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Online NHTSA VIN lookup unavailable; returning ISO 3779 result", e)
+            Log.w(
+                TAG,
+                "Online NHTSA VIN lookup unavailable (${LogSanitizer.safeThrowableSummary(e)}); returning ISO 3779 result"
+            )
             offline
         }
     }

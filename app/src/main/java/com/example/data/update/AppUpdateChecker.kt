@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
+import com.example.data.security.BoundedHttpReader
+import com.example.data.security.LogSanitizer
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -17,6 +19,7 @@ import okhttp3.ConnectionSpec
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 
 sealed interface UpdateCheckState {
@@ -90,11 +93,19 @@ object AppUpdateChecker {
 
     private const val MIN_VALID_APK_BYTES = 1_000_000L
     internal const val MAX_VALID_APK_BYTES = 150L * 1024L * 1024L
+    private const val MAX_UPDATE_REDIRECT_HOPS = 5
     private val VALID_RELEASE_TAG_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+    private val TRUSTED_RELEASE_CDN_HOSTS = setOf(
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
+    )
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .build()
@@ -102,8 +113,8 @@ object AppUpdateChecker {
 
     private val downloadClient: OkHttpClient by lazy {
         client.newBuilder()
-            .followRedirects(true)
-            .followSslRedirects(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(90, TimeUnit.SECONDS)
             .build()
@@ -136,9 +147,12 @@ object AppUpdateChecker {
                         "تعذر الاتصال بـ GitHub حالياً (رمز ${response.code}). تأكد من اتصال الإنترنت."
                     )
                 }
-                val rawBody = response.body?.string().orEmpty()
-                if (rawBody.isBlank()) {
-                    return@withContext UpdateCheckState.Error("استجابة فارغة من خادم التحديثات.")
+                val rawBody = BoundedHttpReader.readBoundedUtf8(
+                    response.body,
+                    BoundedHttpReader.GITHUB_RELEASE_MAX_BYTES
+                )
+                if (rawBody.isNullOrBlank()) {
+                    return@withContext UpdateCheckState.Error("استجابة غير صالحة أو كبيرة جداً من خادم التحديثات.")
                 }
 
                 parseReleaseJson(
@@ -159,18 +173,18 @@ object AppUpdateChecker {
         currentVersionCode: Int
     ): UpdateCheckState? {
         return runCatching {
-            val noRedirectClient = client.newBuilder()
-                .followRedirects(false)
-                .followSslRedirects(false)
-                .build()
             val req = Request.Builder()
                 .url(RELEASES_PAGE_URL)
                 .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("User-Agent", "car-launcher-haval-h9")
                 .build()
-            noRedirectClient.newCall(req).execute().use { resp ->
+            client.newCall(req).execute().use { resp ->
                 val location = resp.header("Location") ?: resp.request.url.toString()
-                val tag = parseLatestTagFromRedirectUrl(location) ?: return@runCatching null
+                val resolvedLocation = resp.request.url.resolve(location)?.toString() ?: location
+                if (!isTrustedUpdateRedirectUrl(resolvedLocation)) {
+                    return@runCatching null
+                }
+                val tag = parseLatestTagFromRedirectUrl(resolvedLocation) ?: return@runCatching null
                 val remoteCode = extractBuildCodeFromTag(tag)
                 val remoteVersionName = extractVersionNameFromTag(tag).ifBlank { currentVersionName }
                 val isNewer = when {
@@ -236,15 +250,12 @@ object AppUpdateChecker {
         val finalApkFile = File(updatesDir, "car-launcher.apk")
 
         try {
-            val request = Request.Builder()
-                .url(targetUrl)
-                .cacheControl(CacheControl.FORCE_NETWORK)
-                .header("Cache-Control", "no-cache, no-store, must-revalidate")
-                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
-                .header("User-Agent", "car-launcher-haval-h9")
-                .build()
+            val finalResponse = executeValidatedApkDownloadRequest(targetUrl)
+                ?: return@withContext ApkDownloadResult.Failed(
+                    "تم حظر إعادة توجيه غير موثوقة أثناء تحميل التحديث لحماية النظام."
+                )
 
-            downloadClient.newCall(request).execute().use { response ->
+            finalResponse.use { response ->
                 if (!response.isSuccessful) {
                     return@withContext ApkDownloadResult.Failed(
                         "تعذر تحميل ملف التحديث (رمز ${response.code}). تأكد من وجود إصدار منشور واتصال الإنترنت."
@@ -324,9 +335,72 @@ object AppUpdateChecker {
         } catch (e: Exception) {
             runCatching { partFile.delete() }
             if (e is CancellationException) throw e
+            val safeDetail = LogSanitizer.redactSensitiveData(e.localizedMessage, maxLength = 120)
+                .ifBlank { "خطأ في الاتصال" }
             ApkDownloadResult.Failed(
-                "فشل تنزيل التحديث: ${e.localizedMessage ?: "خطأ في الاتصال"}."
+                "فشل تنزيل التحديث: $safeDetail."
             )
+        }
+    }
+
+    /**
+     * Executes an APK download request while manually validating every HTTP redirect hop
+     * against the trusted HTTPS GitHub / GitHub Release CDN allowlist.
+     */
+    private fun executeValidatedApkDownloadRequest(initialUrl: String): Response? {
+        var currentUrl = initialUrl
+        for (hop in 0..MAX_UPDATE_REDIRECT_HOPS) {
+            if (!isTrustedUpdateRedirectUrl(currentUrl)) {
+                return null
+            }
+            val request = Request.Builder()
+                .url(currentUrl)
+                .cacheControl(CacheControl.FORCE_NETWORK)
+                .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                .header("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+                .header("User-Agent", "car-launcher-haval-h9")
+                .build()
+
+            val response = downloadClient.newCall(request).execute()
+            if (response.code in setOf(301, 302, 303, 307, 308)) {
+                val location = response.header("Location")
+                val nextUrl = if (!location.isNullOrBlank()) {
+                    response.request.url.resolve(location)?.toString()
+                } else {
+                    null
+                }
+                response.close()
+                if (nextUrl.isNullOrBlank() || !isTrustedUpdateRedirectUrl(nextUrl)) {
+                    return null
+                }
+                currentUrl = nextUrl
+                continue
+            }
+            return response
+        }
+        return null
+    }
+
+    internal fun isTrustedUpdateRedirectUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty() || trimmed.any(Char::isWhitespace) || trimmed.contains("..")) {
+            return false
+        }
+        val parsed = trimmed.toHttpUrlOrNull() ?: return false
+        if (parsed.scheme != "https") return false
+        if (parsed.encodedUsername.isNotEmpty() || parsed.encodedPassword.isNotEmpty()) {
+            return false
+        }
+        val host = parsed.host.lowercase()
+        val path = parsed.encodedPath
+        val repoBasePath = "/$GITHUB_OWNER/$GITHUB_REPO"
+        val apiBasePath = "/repos/$GITHUB_OWNER/$GITHUB_REPO"
+        return when {
+            host == "github.com" -> path == repoBasePath || path.startsWith("$repoBasePath/")
+            host == "api.github.com" -> path == apiBasePath || path.startsWith("$apiBasePath/")
+            host == "codeload.github.com" -> path.startsWith("$repoBasePath/")
+            host in TRUSTED_RELEASE_CDN_HOSTS -> path.isNotBlank() && path != "/"
+            else -> false
         }
     }
 
@@ -346,8 +420,11 @@ object AppUpdateChecker {
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@runCatching null
-                val raw = response.body?.string().orEmpty()
-                if (raw.isBlank()) return@runCatching null
+                val raw = BoundedHttpReader.readBoundedUtf8(
+                    response.body,
+                    BoundedHttpReader.GITHUB_RELEASE_MAX_BYTES
+                )
+                if (raw.isNullOrBlank()) return@runCatching null
                 val assets = JSONObject(raw).optJSONArray("assets") ?: return@runCatching null
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue

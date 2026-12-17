@@ -10,6 +10,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -24,24 +25,68 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+private val ALLOWED_GOOGLE_TILE_HOSTS = setOf(
+    "mt0.google.com",
+    "mt1.google.com",
+    "mt2.google.com",
+    "mt3.google.com"
+)
+private val ALLOWED_CARTO_TILE_HOSTS = setOf(
+    "a.basemaps.cartocdn.com",
+    "b.basemaps.cartocdn.com",
+    "c.basemaps.cartocdn.com",
+    "d.basemaps.cartocdn.com"
+)
+private val OSM_TILE_PATH_REGEX = Regex("""^/\d{1,2}/\d+/\d+\.png$""")
 
 internal fun isAllowedWebMapOrigin(origin: String?): Boolean {
     if (origin.isNullOrBlank()) return false
-    val uri = runCatching { Uri.parse(origin.trim()) }.getOrNull() ?: return false
-    return uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("localhost", ignoreCase = true) &&
-        uri.port == -1 &&
-        uri.userInfo.isNullOrEmpty()
+    val parsed = origin.trim().toHttpUrlOrNull() ?: return false
+    return parsed.scheme == "https" &&
+        parsed.host.equals("localhost", ignoreCase = true) &&
+        parsed.port == 443 &&
+        parsed.encodedUsername.isEmpty() &&
+        parsed.encodedPassword.isEmpty()
 }
 
 internal fun isAllowedWebMapNavigation(uri: Uri?): Boolean {
     if (uri == null) return false
-    return uri.scheme.equals("https", ignoreCase = true) &&
-        uri.host.equals("localhost", ignoreCase = true) &&
-        uri.port == -1 &&
-        uri.userInfo.isNullOrEmpty()
+    return isAllowedWebMapOrigin(uri.toString())
 }
+
+/**
+ * Strictly allowlists only HTTPS map tile image requests from verified tile providers
+ * and the internal localhost base document; blocks all other third-party network traffic.
+ */
+internal fun isAllowedWebMapTileUrl(rawUrl: String?): Boolean {
+    val trimmed = rawUrl?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed.any(Char::isWhitespace) || trimmed.contains("..")) {
+        return false
+    }
+    val parsed = trimmed.toHttpUrlOrNull() ?: return false
+    if (parsed.scheme != "https" || parsed.port != 443) return false
+    if (parsed.encodedUsername.isNotEmpty() || parsed.encodedPassword.isNotEmpty()) return false
+
+    val host = parsed.host.lowercase(Locale.US)
+    val path = parsed.encodedPath
+    return when {
+        host == "localhost" -> path == "/" || path.isEmpty()
+        host in ALLOWED_GOOGLE_TILE_HOSTS -> path.startsWith("/vt/")
+        host == "server.arcgisonline.com" ->
+            path.startsWith("/ArcGIS/rest/services/World_Imagery/MapServer/tile/")
+        host in ALLOWED_CARTO_TILE_HOSTS ->
+            path.startsWith("/dark_all/") || path.startsWith("/rastertiles/voyager/")
+        host == "tile.openstreetmap.org" -> OSM_TILE_PATH_REGEX.matches(path)
+        else -> false
+    }
+}
+
+internal fun isAllowedWebMapTileRequest(uri: Uri?): Boolean =
+    isAllowedWebMapTileUrl(uri?.toString())
 
 enum class LiveMapStyleMode(val id: String, val labelAr: String, val googleLayer: String) {
     NIGHT_TRAFFIC("night", "ليلي + زحام", "m,traffic"),
@@ -112,13 +157,18 @@ fun GoogleLiveWebMap(
 
             val targetWebView = this
             CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(targetWebView, true)
+                setAcceptCookie(false)
+                setAcceptThirdPartyCookies(targetWebView, false)
+                removeAllCookies(null)
             }
 
             settings.apply {
                 javaScriptEnabled = true
-                domStorageEnabled = true
+                domStorageEnabled = false
+                @Suppress("DEPRECATION")
+                databaseEnabled = false
+                @Suppress("DEPRECATION")
+                saveFormData = false
                 loadsImagesAutomatically = true
                 blockNetworkImage = false
                 allowFileAccess = false
@@ -127,9 +177,9 @@ fun GoogleLiveWebMap(
                 allowFileAccessFromFileURLs = false
                 @Suppress("DEPRECATION")
                 allowUniversalAccessFromFileURLs = false
-                setGeolocationEnabled(true)
+                setGeolocationEnabled(false)
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                cacheMode = WebSettings.LOAD_DEFAULT
+                cacheMode = WebSettings.LOAD_NO_CACHE
                 builtInZoomControls = false
                 displayZoomControls = false
                 setSupportZoom(false)
@@ -165,7 +215,8 @@ fun GoogleLiveWebMap(
                     origin: String?,
                     callback: GeolocationPermissions.Callback?
                 ) {
-                    callback?.invoke(origin, isAllowedWebMapOrigin(origin), false)
+                    // GPS pose is injected directly by native cockpit telemetry; deny WebView geolocation
+                    callback?.invoke(origin, false, false)
                 }
             }
 
@@ -175,6 +226,24 @@ fun GoogleLiveWebMap(
                     request: WebResourceRequest?
                 ): Boolean {
                     return !isAllowedWebMapNavigation(request?.url)
+                }
+
+                override fun shouldInterceptRequest(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): WebResourceResponse? {
+                    val uri = request?.url
+                    if (!isAllowedWebMapTileRequest(uri)) {
+                        return WebResourceResponse(
+                            "text/plain",
+                            "UTF-8",
+                            403,
+                            "Blocked",
+                            emptyMap(),
+                            ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                    return super.shouldInterceptRequest(view, request)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -262,6 +331,10 @@ fun GoogleLiveWebMap(
         onDispose {
             try {
                 webView.stopLoading()
+                webView.clearCache(true)
+                webView.clearHistory()
+                webView.clearFormData()
+                CookieManager.getInstance().removeAllCookies(null)
                 webView.removeJavascriptInterface("AndroidMapBridge")
                 webView.removeAllViews()
                 webView.destroy()
@@ -292,6 +365,7 @@ internal fun buildLiveGoogleTileMapHtml(
 <head>
 <meta charset="utf-8">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src https://mt0.google.com https://mt1.google.com https://mt2.google.com https://mt3.google.com https://server.arcgisonline.com https://a.basemaps.cartocdn.com https://b.basemaps.cartocdn.com https://c.basemaps.cartocdn.com https://d.basemaps.cartocdn.com https://tile.openstreetmap.org; connect-src 'none'; frame-src 'none'; object-src 'none';">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }

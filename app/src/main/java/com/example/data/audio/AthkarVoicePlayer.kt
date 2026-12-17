@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.annotation.RawRes
 import com.example.R
 import com.example.data.advisor.AthkarKind
+import com.example.data.security.LogSanitizer
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -198,7 +199,7 @@ class AthkarVoicePlayer(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Unexpected error playing bundled Athkar clip", e)
+                Log.e(TAG, "Unexpected error playing bundled Athkar clip (${LogSanitizer.safeThrowableSummary(e)})")
                 if (activePlaybackToken == token) {
                     finishSpeechFocus()
                 }
@@ -288,7 +289,7 @@ class AthkarVoicePlayer(
                 .coerceIn(4_000L, 120_000L) + 2_500L
             scheduleFocusSafetyRelease(token, expectedDurationMs)
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to prepare/start bundled Athkar clip resId=$rawResId", e)
+            Log.e(TAG, "Failed to prepare/start bundled Athkar clip resId=$rawResId (${LogSanitizer.safeThrowableSummary(e)})")
             runCatching { player.release() }
             if (activePlaybackToken == token) {
                 finishSpeechFocus()

@@ -333,8 +333,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     ): PrayerTimesUiState {
         val presetCity = WeatherPresets.findById(cityId)
         val useGpsCoord = (cityId == "gps" && gpsLat != null && gpsLon != null)
-        val effectiveLat = if (useGpsCoord) gpsLat!! else presetCity.lat
-        val effectiveLon = if (useGpsCoord) gpsLon!! else presetCity.lon
+        val effectiveLat = if (cityId == "gps" && gpsLat != null && gpsLon != null) gpsLat else presetCity.lat
+        val effectiveLon = if (cityId == "gps" && gpsLat != null && gpsLon != null) gpsLon else presetCity.lon
         val locationLabel = if (useGpsCoord) "موقعي الحالي" else presetCity.nameAr
         val targetTz = if (useGpsCoord) TimeZone.getDefault() else PrayerTimesCalculator.timeZoneForPresetCity(cityId)
         val safeMillis = if (minuteBucket > 0L) minuteBucket * 60_000L else System.currentTimeMillis()
@@ -1057,10 +1057,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val settings = prefsRepo.settingsFlow.first()
             val tel = telemetryManager.state.value
             val presetCity = WeatherPresets.findById(settings.selectedCityId)
-            val useGps = settings.selectedCityId == "gps" && tel.latitude != null && tel.longitude != null
+            val gpsLat = tel.latitude
+            val gpsLon = tel.longitude
+            val useGps = settings.selectedCityId == "gps" && gpsLat != null && gpsLon != null
 
-            val lat = if (useGps) tel.latitude!! else presetCity.lat
-            val lon = if (useGps) tel.longitude!! else presetCity.lon
+            val lat = if (useGps) gpsLat else presetCity.lat
+            val lon = if (useGps) gpsLon else presetCity.lon
             val label = if (useGps) "موقعي الحالي" else presetCity.nameAr
 
             weatherFlow.value = WeatherUiState.Loading

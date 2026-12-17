@@ -1,9 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
@@ -108,7 +108,7 @@ enum class SettingsSubTab(
         id = "obd2_sensing",
         section = CustomizationSection.VEHICLE_SMART,
         titleAr = "اتصال OBD-II",
-        icon = Icons.Rounded.BluetoothSearching
+        icon = Icons.AutoMirrored.Rounded.BluetoothSearching
     ),
 
     // 2. الثيمات والخلفيات (3 inner tabs)

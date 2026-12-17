@@ -1,5 +1,6 @@
 package com.example.data.weather
 
+import com.example.data.security.BoundedHttpReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,6 +49,8 @@ class WeatherService {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -70,8 +73,10 @@ class WeatherService {
                 if (!response.isSuccessful) {
                     return@withContext WeatherUiState.Error(cityNameAr, "تعذر تحديث الطقس")
                 }
-                val body = response.body?.string()
-                    ?: return@withContext WeatherUiState.Error(cityNameAr, "بيانات غير متوفرة")
+                val body = BoundedHttpReader.readBoundedUtf8(
+                    response.body,
+                    BoundedHttpReader.WEATHER_MAX_BYTES
+                ) ?: return@withContext WeatherUiState.Error(cityNameAr, "بيانات غير متوفرة")
                 val root = JSONObject(body)
                 val current = root.getJSONObject("current")
                 val temp = current.getDouble("temperature_2m").toInt()

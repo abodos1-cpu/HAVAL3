@@ -9,7 +9,12 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AltRoute
+import androidx.compose.material.icons.automirrored.outlined.AltRoute
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.AssistantDirection
+import androidx.compose.material.icons.automirrored.rounded.LibraryBooks
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesomeMosaic
@@ -33,9 +38,7 @@ import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.HomeRepairService
 import androidx.compose.material.icons.outlined.ImportContacts
 import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LibraryBooks
 import androidx.compose.material.icons.outlined.Map
-import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.NearMe
@@ -58,10 +61,8 @@ import androidx.compose.material.icons.outlined.ViewModule
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.rounded.Adjust
-import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AssistantDirection
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoAwesomeMosaic
 import androidx.compose.material.icons.rounded.AutoStories
@@ -88,9 +89,7 @@ import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.HomeRepairService
 import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LibraryBooks
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NearMe
@@ -290,7 +289,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.Apps,
             navigation = Icons.Rounded.Map,
-            media = Icons.Rounded.MenuBook,
+            media = Icons.AutoMirrored.Rounded.MenuBook,
             maintenance = Icons.Rounded.Build,
             vehicle = Icons.Rounded.DirectionsCar,
             customize = Icons.Rounded.Settings,
@@ -333,7 +332,7 @@ enum class CockpitUiStylePreset(
             engineTemp = Icons.Rounded.Thermostat,
             gearboxTemp = Icons.Rounded.Engineering,
             tirePressure = Icons.Rounded.Adjust,
-            tripMeter = Icons.Rounded.AltRoute,
+            tripMeter = Icons.AutoMirrored.Rounded.AltRoute,
             tripTune = Icons.Rounded.DisplaySettings,
             tripReset = Icons.Rounded.RestartAlt
         )
@@ -349,7 +348,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
             navigation = Icons.Outlined.LocationOn,
-            media = Icons.Outlined.MenuBook,
+            media = Icons.AutoMirrored.Outlined.MenuBook,
             maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
@@ -378,7 +377,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
             navigation = Icons.Rounded.Navigation,
-            media = Icons.Rounded.LibraryBooks,
+            media = Icons.AutoMirrored.Rounded.LibraryBooks,
             maintenance = Icons.Rounded.BuildCircle,
             vehicle = Icons.Rounded.DirectionsCarFilled,
             customize = Icons.Rounded.DisplaySettings,
@@ -408,7 +407,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
             navigation = Icons.Outlined.LocationOn,
-            media = Icons.Outlined.MenuBook,
+            media = Icons.AutoMirrored.Outlined.MenuBook,
             maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
@@ -465,7 +464,7 @@ enum class CockpitUiStylePreset(
         borderWidthDp = 1.1f,
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.Widgets,
-            navigation = Icons.Rounded.AssistantDirection,
+            navigation = Icons.AutoMirrored.Rounded.AssistantDirection,
             media = Icons.Rounded.ImportContacts,
             maintenance = Icons.Rounded.Build,
             vehicle = Icons.Rounded.DirectionsCarFilled,
@@ -509,7 +508,7 @@ enum class CockpitUiStylePreset(
             engineTemp = Icons.Outlined.DeviceThermostat,
             gearboxTemp = Icons.Outlined.Settings,
             tirePressure = Icons.Outlined.TireRepair,
-            tripMeter = Icons.Outlined.AltRoute,
+            tripMeter = Icons.AutoMirrored.Outlined.AltRoute,
             tripTune = Icons.Outlined.DisplaySettings,
             tripReset = Icons.Outlined.RestartAlt
         )
@@ -524,7 +523,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.AutoAwesomeMosaic,
             navigation = Icons.Rounded.PinDrop,
-            media = Icons.Rounded.MenuBook,
+            media = Icons.AutoMirrored.Rounded.MenuBook,
             maintenance = Icons.Rounded.BuildCircle,
             vehicle = Icons.Rounded.DirectionsCar,
             customize = Icons.Rounded.DisplaySettings,
@@ -554,7 +553,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Outlined.GridView,
             navigation = Icons.Outlined.LocationOn,
-            media = Icons.Outlined.MenuBook,
+            media = Icons.AutoMirrored.Outlined.MenuBook,
             maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
@@ -584,7 +583,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
             navigation = Icons.Outlined.LocationOn,
-            media = Icons.Outlined.MenuBook,
+            media = Icons.AutoMirrored.Outlined.MenuBook,
             maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,
@@ -613,7 +612,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.Apps,
             navigation = Icons.Rounded.Explore,
-            media = Icons.Rounded.MenuBook,
+            media = Icons.AutoMirrored.Rounded.MenuBook,
             maintenance = Icons.Rounded.Build,
             vehicle = Icons.Rounded.DirectionsCar,
             customize = Icons.Rounded.Tune,
@@ -642,7 +641,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.ViewModule,
             navigation = Icons.Rounded.Map,
-            media = Icons.Rounded.LibraryBooks,
+            media = Icons.AutoMirrored.Rounded.LibraryBooks,
             maintenance = Icons.Rounded.Engineering,
             vehicle = Icons.Rounded.DirectionsCarFilled,
             customize = Icons.Rounded.Palette,
@@ -672,7 +671,7 @@ enum class CockpitUiStylePreset(
         iconSet = CockpitThemeIconSet(
             apps = Icons.Rounded.GridView,
             navigation = Icons.Outlined.LocationOn,
-            media = Icons.Outlined.MenuBook,
+            media = Icons.AutoMirrored.Outlined.MenuBook,
             maintenance = Icons.Outlined.Build,
             vehicle = Icons.Outlined.DirectionsCar,
             customize = Icons.Outlined.Settings,

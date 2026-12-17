@@ -322,7 +322,7 @@ object HeadUnitCallBridge {
             val resolved = pm.queryIntentActivities(mainIntent, 0)
             resolved.mapNotNull { info ->
                 val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                val label = info.loadLabel(pm)?.toString()?.trim().orEmpty()
+                val label = info.loadLabel(pm).toString().trim()
                 val category = classifyHeadUnitPhonePackage(
                     packageName = pkg,
                     label = label,

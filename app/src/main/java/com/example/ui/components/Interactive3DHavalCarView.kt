@@ -31,9 +31,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -659,7 +659,7 @@ fun Car3DStudioCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.RotateRight,
+                                imageVector = Icons.AutoMirrored.Rounded.RotateRight,
                                 contentDescription = "معاينة ثلاثية الأبعاد 3D",
                                 tint = accent.primary,
                                 modifier = Modifier.size(22.dp)
@@ -704,7 +704,7 @@ fun Car3DStudioCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.RotateRight,
+                                    imageVector = Icons.AutoMirrored.Rounded.RotateRight,
                                     contentDescription = "تدوير تلقائي",
                                     tint = if (autoSpinEnabled) ObsidianBlack else accent.primary,
                                     modifier = Modifier.size(18.dp)

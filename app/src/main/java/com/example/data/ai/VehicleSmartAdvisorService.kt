@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.VehicleReferenceSpecs
+import com.example.data.security.LogSanitizer
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -207,8 +208,7 @@ class VehicleSmartAdvisorService {
                 if (!isTransientAiFailure(e)) throw e
                 Log.w(
                     TAG,
-                    "$label stream failed with UnknownException (${e.cause?.javaClass?.simpleName}); retrying unary generateContent",
-                    e
+                    "$label stream failed with UnknownException (${LogSanitizer.safeThrowableSummary(e.cause)}); retrying unary generateContent"
                 )
                 model.generateContent(prompt).text.orEmpty()
             }
@@ -224,14 +224,17 @@ class VehicleSmartAdvisorService {
             Log.w(TAG, "Primary model returned blank response; failing over to flash-lite")
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) {
                 throw e
             }
-            Log.w(TAG, "Primary model hit transient failure (${e.javaClass.simpleName}); failing over to flash-lite", e)
+            Log.w(
+                TAG,
+                "Primary model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); failing over to flash-lite"
+            )
         }
 
         val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
@@ -254,15 +257,14 @@ class VehicleSmartAdvisorService {
                 AiAdviceUiState.Success(advice = parsed, modelUsed = modelUsed)
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini smart advice timed out", e)
+            Log.e(TAG, "Gemini smart advice timed out")
             AiAdviceUiState.Error("انتهت مهلة الاتصال بالذكاء الاصطناعي. تأكد من استقرار الإنترنت وأعد المحاولة.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(
                 TAG,
-                "Gemini smart advice generation failed (cause=${e.cause?.javaClass?.simpleName}: ${e.cause?.message})",
-                e
+                "Gemini smart advice generation failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
             )
             AiAdviceUiState.Error(formatAiFailureMessageAr(e))
         }
@@ -281,12 +283,15 @@ class VehicleSmartAdvisorService {
                 VehicleSpecsUiState.Success(specs = parsed, modelUsed = modelUsed)
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini vehicle specs report timed out", e)
+            Log.e(TAG, "Gemini vehicle specs report timed out")
             VehicleSpecsUiState.Error("انتهت مهلة جلب مواصفات السيارة. تأكد من الإنترنت وأعد المحاولة.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Gemini vehicle specs report failed", e)
+            Log.e(
+                TAG,
+                "Gemini vehicle specs report failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+            )
             VehicleSpecsUiState.Error(formatAiFailureMessageAr(e))
         }
     }
@@ -488,16 +493,19 @@ class VehicleSmartAdvisorService {
                     .firstOrNull {
                         it.isNotBlank() && !it.equals("Something unexpected happened.", ignoreCase = true)
                     }
-                return if (rootCauseMsg != null) {
+                    ?.let { LogSanitizer.redactSensitiveData(it, maxLength = 140) }
+                return if (!rootCauseMsg.isNullOrBlank()) {
                     "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي ($rootCauseMsg). حاول مجدداً."
                 } else {
                     "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي. حاول مجدداً."
                 }
             }
-            return e.localizedMessage
-                ?.takeIf { it.isNotBlank() }
-                ?.let { "تعذر توليد النصيحة الذكية: $it" }
-                ?: "تعذر الاتصال بخدمة الذكاء الاصطناعي."
+            val safeLocalized = LogSanitizer.redactSensitiveData(e.localizedMessage, maxLength = 140)
+            return if (safeLocalized.isNotBlank()) {
+                "تعذر توليد النصيحة الذكية: $safeLocalized"
+            } else {
+                "تعذر الاتصال بخدمة الذكاء الاصطناعي."
+            }
         }
     }
 }

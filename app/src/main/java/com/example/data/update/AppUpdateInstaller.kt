@@ -59,10 +59,13 @@ object AppUpdateInstaller {
         statusAction: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
+            val appContext = context.applicationContext
+            require(isApkWithinAllowedUpdatesDir(appContext, apkFile)) {
+                "مسار ملف التحديث غير موثوق"
+            }
             require(apkFile.exists() && apkFile.length() > 0L) {
                 "ملف التحديث غير موجود"
             }
-            val appContext = context.applicationContext
             val packageInstaller = appContext.packageManager.packageInstaller
 
             // Clean up any prior sessions owned by this app to prevent stale session conflicts
@@ -118,44 +121,79 @@ object AppUpdateInstaller {
         launchContext: Context = context
     ): Result<Unit> {
         return runCatching {
+            val appContext = context.applicationContext
+            require(isApkWithinAllowedUpdatesDir(appContext, apkFile)) {
+                "مسار ملف التحديث غير موثوق"
+            }
             require(apkFile.exists() && apkFile.length() > 0L) {
                 "ملف التحديث غير موجود في الذاكرة المؤقتة"
             }
-            val appContext = context.applicationContext
             val authority = "${appContext.packageName}.fileprovider"
             val contentUri = FileProvider.getUriForFile(appContext, authority, apkFile)
             val uriClipData = ClipData.newRawUri("car-launcher.apk", contentUri)
 
-            fun buildViewIntent(newTask: Boolean): Intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(contentUri, APK_MIME_TYPE)
-                clipData = uriClipData
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            fun buildViewIntent(newTask: Boolean, installerPkg: String? = null): Intent =
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(contentUri, APK_MIME_TYPE)
+                    clipData = uriClipData
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (!installerPkg.isNullOrBlank()) setPackage(installerPkg)
+                }
 
-            if (launchContext is Activity) {
-                if (runCatching { launchContext.startActivity(buildViewIntent(newTask = false)) }.isSuccess) {
+            val viewInstallerPkg = resolveOfficialSystemInstallerPackage(
+                appContext,
+                buildViewIntent(newTask = false)
+            )
+            if (viewInstallerPkg != null) {
+                if (launchContext is Activity) {
+                    if (runCatching {
+                            launchContext.startActivity(
+                                buildViewIntent(newTask = false, installerPkg = viewInstallerPkg)
+                            )
+                        }.isSuccess
+                    ) {
+                        return@runCatching
+                    }
+                }
+                if (runCatching {
+                        appContext.startActivity(
+                            buildViewIntent(newTask = true, installerPkg = viewInstallerPkg)
+                        )
+                    }.isSuccess
+                ) {
                     return@runCatching
                 }
             }
-            if (runCatching { appContext.startActivity(buildViewIntent(newTask = true)) }.isSuccess) {
-                return@runCatching
-            }
 
-            fun buildLegacyIntent(newTask: Boolean): Intent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                data = contentUri
-                clipData = uriClipData
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-            }
+            fun buildLegacyIntent(newTask: Boolean, installerPkg: String? = null): Intent =
+                Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+                    data = contentUri
+                    clipData = uriClipData
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (newTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                    if (!installerPkg.isNullOrBlank()) setPackage(installerPkg)
+                }
+
+            val legacyInstallerPkg = resolveOfficialSystemInstallerPackage(
+                appContext,
+                buildLegacyIntent(newTask = false)
+            ) ?: throw SecurityException("لم يتم العثور على مُثبّت النظام الرسمي الموثوق")
 
             if (launchContext is Activity) {
-                if (runCatching { launchContext.startActivity(buildLegacyIntent(newTask = false)) }.isSuccess) {
+                if (runCatching {
+                        launchContext.startActivity(
+                            buildLegacyIntent(newTask = false, installerPkg = legacyInstallerPkg)
+                        )
+                    }.isSuccess
+                ) {
                     return@runCatching
                 }
             }
-            appContext.startActivity(buildLegacyIntent(newTask = true))
+            appContext.startActivity(
+                buildLegacyIntent(newTask = true, installerPkg = legacyInstallerPkg)
+            )
         }
     }
 
@@ -179,6 +217,58 @@ object AppUpdateInstaller {
         }
     }
 
+    internal fun isOfficialSystemInstallerPackage(
+        applicationFlags: Int,
+        packageName: String?
+    ): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        val systemMask = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        return (applicationFlags and systemMask) != 0
+    }
+
+    internal fun isApkWithinAllowedUpdatesDir(context: Context, apkFile: File): Boolean {
+        return runCatching {
+            val canonicalTarget = apkFile.canonicalFile
+            if (!canonicalTarget.name.endsWith(".apk", ignoreCase = true)) return@runCatching false
+            val allowedRoots = listOf(
+                File(context.filesDir, "updates").canonicalFile,
+                File(context.cacheDir, "updates").canonicalFile
+            )
+            allowedRoots.any { root ->
+                val rootPath = root.path.trimEnd(File.separatorChar) + File.separatorChar
+                canonicalTarget.path.startsWith(rootPath)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun resolveOfficialSystemInstallerPackage(
+        context: Context,
+        intent: Intent
+    ): String? {
+        val scheme = intent.data?.scheme
+        if (scheme != null && scheme.equals("file", ignoreCase = true)) {
+            return null
+        }
+        val pm = context.packageManager
+        val candidates = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(
+                intent,
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        }
+        val official = candidates.firstOrNull { info ->
+            val act = info.activityInfo ?: return@firstOrNull false
+            isOfficialSystemInstallerPackage(
+                applicationFlags = act.applicationInfo?.flags ?: 0,
+                packageName = act.packageName
+            )
+        }
+        return official?.activityInfo?.packageName
+    }
+
     fun isSafePackageInstallerPromptIntent(context: Context, intent: Intent): Boolean {
         val scheme = intent.data?.scheme
         if (scheme != null && scheme.equals("file", ignoreCase = true)) {
@@ -195,10 +285,10 @@ object AppUpdateInstaller {
         } ?: return false
 
         val activityInfo = resolveInfo.activityInfo ?: return false
-        val pkgName = activityInfo.packageName ?: return false
-        val appFlags = activityInfo.applicationInfo?.flags ?: 0
-        val isSystemInstaller = (appFlags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
-        return isSystemInstaller || pkgName.contains("packageinstaller", ignoreCase = true)
+        return isOfficialSystemInstallerPackage(
+            applicationFlags = activityInfo.applicationInfo?.flags ?: 0,
+            packageName = activityInfo.packageName
+        )
     }
 
     suspend fun exportApkToDownloads(
@@ -207,8 +297,10 @@ object AppUpdateInstaller {
         displayFileName: String
     ): String? = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@withContext null
+        val appContext = context.applicationContext
+        if (!isApkWithinAllowedUpdatesDir(appContext, apkFile)) return@withContext null
         if (!apkFile.exists() || apkFile.length() <= 0L) return@withContext null
-        val resolver = context.applicationContext.contentResolver
+        val resolver = appContext.contentResolver
         var pendingUri: Uri? = null
         runCatching {
             val safeName = sanitizeExportFileName(displayFileName)

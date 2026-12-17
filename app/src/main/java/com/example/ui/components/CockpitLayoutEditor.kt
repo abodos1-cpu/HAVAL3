@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Build
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Map
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -105,7 +105,7 @@ private data class LayoutTabMeta(
 private val layoutTabsMeta = listOf(
     LayoutTabMeta("apps", CockpitDestination.APPS, "التطبيقات", Icons.Rounded.Apps),
     LayoutTabMeta("navigation", CockpitDestination.NAVIGATION, "الخرائط", Icons.Rounded.Map),
-    LayoutTabMeta("media", CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
+    LayoutTabMeta("media", CockpitDestination.MEDIA, "القرآن", Icons.AutoMirrored.Rounded.MenuBook),
     LayoutTabMeta("maintenance", CockpitDestination.MAINTENANCE, "الصيانة", Icons.Rounded.Build),
     LayoutTabMeta("vehicle", CockpitDestination.VEHICLE, "السيارة", Icons.Rounded.DirectionsCar),
     LayoutTabMeta("customize", CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings),
@@ -354,7 +354,7 @@ fun CockpitLayoutEditorContent(
                     Triple(CockpitDestination.PHONE, "الاتصال", Icons.Rounded.Call),
                     Triple(CockpitDestination.APPS, "التطبيقات", Icons.Rounded.Apps),
                     Triple(CockpitDestination.NAVIGATION, "الخرائط", Icons.Rounded.Map),
-                    Triple(CockpitDestination.MEDIA, "القرآن", Icons.Rounded.MenuBook),
+                    Triple(CockpitDestination.MEDIA, "القرآن", Icons.AutoMirrored.Rounded.MenuBook),
                     Triple(CockpitDestination.MAINTENANCE, "الصيانة", Icons.Rounded.Build),
                     Triple(CockpitDestination.VEHICLE, "السيارة", Icons.Rounded.DirectionsCar),
                     Triple(CockpitDestination.CUSTOMIZE, "الإعدادات", Icons.Rounded.Settings)
@@ -404,7 +404,7 @@ fun CockpitLayoutEditorContent(
                     val isVisible = route in settings.visibleDockTabs
                     val tabColor = if (meta != null) settings.tabColors.colorForRoute(route) else accent.primary
                     val visibleIndex = settings.visibleDockTabs.indexOf(route)
-                    val displayTitle = meta?.titleAr ?: shortcutPkg!!.substringAfterLast('.')
+                    val displayTitle = meta?.titleAr ?: shortcutPkg?.substringAfterLast('.').orEmpty()
                     val subtitleText = if (meta != null) "اضغط للفتح السريع" else "اختصار تطبيق: $shortcutPkg"
 
                     Surface(
@@ -501,7 +501,7 @@ fun CockpitLayoutEditorContent(
                 val middleMeta = mapOf(
                     "vehicle_badge" to Triple("أيقونة اسم السيارة (هافال H9)", Icons.Rounded.Edit, settings.showHomeVehicleBadge),
                     "themes_4k" to Triple("أيقونة الثيمات 4K", Icons.Rounded.Wallpaper, settings.showHomeThemesShortcut),
-                    "smart_library" to Triple("أيقونة المكتبة الذكية والأذكار", Icons.Rounded.MenuBook, settings.showHomeSmartLibrary),
+                    "smart_library" to Triple("أيقونة المكتبة الذكية والأذكار", Icons.AutoMirrored.Rounded.MenuBook, settings.showHomeSmartLibrary),
                     "speedometer" to Triple("عداد السرعة وحد الطريق", Icons.Rounded.Speed, settings.showHomeSpeedometer),
                     "prayer_qibla" to Triple("الصلاة القادمة واتجاه القبلة", Icons.Rounded.Mosque, settings.showHomePrayerWidget),
                     "weather_widget" to Triple("الطقس ودرجة الحرارة", Icons.Rounded.WbSunny, settings.showHomeWeatherWidget),

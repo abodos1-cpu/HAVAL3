@@ -31,10 +31,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -111,7 +111,7 @@ fun MusicPlayerCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.MenuBook,
+                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = "إذاعة القرآن الكريم",
                         tint = accent.primary,
                         modifier = Modifier.size(20.dp)
@@ -151,7 +151,7 @@ fun MusicPlayerCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (track.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.MenuBook,
+                        imageVector = if (track.isLiveStream) Icons.Rounded.Radio else Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = track.title,
                         tint = accent.primary,
                         modifier = Modifier.size(30.dp)
@@ -346,7 +346,7 @@ fun MediaScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (currentTrack.isLiveStream) Icons.Rounded.Radio else Icons.Rounded.MenuBook,
+                            imageVector = if (currentTrack.isLiveStream) Icons.Rounded.Radio else Icons.AutoMirrored.Rounded.MenuBook,
                             contentDescription = "إذاعة القرآن الكريم",
                             tint = accent.primary,
                             modifier = Modifier.size(44.dp)

@@ -36,6 +36,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Locale
@@ -110,15 +111,47 @@ data class ObdLiveSnapshot(
 // Pure Kotlin Protocol Parsers (ELM327 / OBD-II + HAVAL H9 GWM/ZF CAN)
 // =====================================================================
 
-private val WIFI_OBD_HOST_REGEX = Regex("^[A-Za-z0-9.-]{1,64}$")
+private const val MAX_OBD_RESPONSE_BYTES = 4096
 
-fun isValidObdWifiHost(rawHost: String): Boolean {
+/**
+ * Parses and validates that [rawHost] is strictly a private RFC 1918 car LAN IPv4 address:
+ * - 192.168.0.0/16 (most Wi-Fi OBD-II adapters, e.g. 192.168.0.10)
+ * - 10.0.0.0/8
+ * - 172.16.0.0/12
+ * Blocks public domains, public IPs, loopback (127.0.0.0/8), link-local/metadata (169.254.0.0/16),
+ * and network/broadcast host addresses (.0 / .255).
+ */
+internal fun parsePrivateCarLanIpv4Bytes(rawHost: String): ByteArray? {
     val host = rawHost.trim()
-    if (host.isEmpty() || host.length > 64 || host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
-        return false
+    if (host.isEmpty() || host.length > 15) return null
+    val parts = host.split('.')
+    if (parts.size != 4) return null
+    val octets = IntArray(4)
+    for (i in 0 until 4) {
+        val part = parts[i]
+        if (part.isEmpty() || part.length > 3 || !part.all(Char::isDigit)) return null
+        if (part.length > 1 && part.startsWith('0')) return null
+        val value = part.toIntOrNull() ?: return null
+        if (value !in 0..255) return null
+        octets[i] = value
     }
-    return WIFI_OBD_HOST_REGEX.matches(host)
+    val o0 = octets[0]
+    val o1 = octets[1]
+    val o3 = octets[3]
+    if (o3 == 0 || o3 == 255) return null
+    val isPrivateLan = (o0 == 192 && o1 == 168) ||
+        (o0 == 10) ||
+        (o0 == 172 && o1 in 16..31)
+    if (!isPrivateLan) return null
+    return byteArrayOf(
+        octets[0].toByte(),
+        octets[1].toByte(),
+        octets[2].toByte(),
+        octets[3].toByte()
+    )
 }
+
+fun isValidObdWifiHost(rawHost: String): Boolean = parsePrivateCarLanIpv4Bytes(rawHost) != null
 
 fun isLikelyObdDeviceName(name: String?): Boolean {
     val n = name?.trim()?.lowercase(Locale.US) ?: return false
@@ -364,12 +397,22 @@ private class WifiTcpObdTransport(
     private var output: OutputStream? = null
 
     override suspend fun open(): Boolean = withContext(Dispatchers.IO) {
-        if (!isValidObdWifiHost(host)) return@withContext false
+        val ipv4Bytes = parsePrivateCarLanIpv4Bytes(host) ?: return@withContext false
+        val inetAddr = runCatching { InetAddress.getByAddress(ipv4Bytes) }.getOrNull()
+            ?: return@withContext false
+        if (!inetAddr.isSiteLocalAddress ||
+            inetAddr.isLoopbackAddress ||
+            inetAddr.isLinkLocalAddress ||
+            inetAddr.isAnyLocalAddress ||
+            inetAddr.isMulticastAddress
+        ) {
+            return@withContext false
+        }
         val candidatePorts = listOf(port.coerceIn(1, 65535), 35000, 23).distinct()
         for (p in candidatePorts) {
             try {
                 val s = Socket()
-                s.connect(InetSocketAddress(host, p), 2500)
+                s.connect(InetSocketAddress(inetAddr, p), 2500)
                 s.soTimeout = 1800
                 socket = s
                 input = s.getInputStream()
@@ -577,10 +620,12 @@ private fun readUntilPrompt(input: InputStream, timeoutMs: Long): String {
     while (System.currentTimeMillis() - start < timeoutMs) {
         val avail = input.available()
         if (avail > 0) {
-            val count = input.read(buf, 0, avail.coerceAtMost(buf.size))
+            val remainingCap = MAX_OBD_RESPONSE_BYTES - sb.length
+            if (remainingCap <= 0) break
+            val count = input.read(buf, 0, avail.coerceAtMost(buf.size).coerceAtMost(remainingCap))
             if (count > 0) {
                 sb.append(String(buf, 0, count, Charsets.US_ASCII))
-                if (sb.contains(">")) break
+                if (sb.contains(">") || sb.length >= MAX_OBD_RESPONSE_BYTES) break
             }
         } else {
             Thread.sleep(25)
@@ -853,7 +898,7 @@ class Obd2Manager(
             _snapshot.update {
                 it.copy(
                     status = ObdConnectionStatus.ERROR,
-                    lastErrorAr = "عنوان Wi-Fi OBD غير صالح"
+                    lastErrorAr = "عنوان Wi-Fi OBD يجب أن يكون داخل الشبكة المحلية للسيارة فقط (مثل 192.168.0.10)"
                 )
             }
             return

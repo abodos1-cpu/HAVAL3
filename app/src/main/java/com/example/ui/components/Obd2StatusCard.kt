@@ -22,7 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.LinkOff
@@ -271,7 +271,7 @@ fun Obd2ConnectionCard(
                         .heightIn(min = 48.dp)
                         .testTag("obd_choose_adapter_button")
                 ) {
-                    Icon(Icons.Rounded.BluetoothSearching, contentDescription = "اختيار قطعة", modifier = Modifier.size(18.dp))
+                    Icon(Icons.AutoMirrored.Rounded.BluetoothSearching, contentDescription = "اختيار قطعة", modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("اختيار قطعة OBD", fontWeight = FontWeight.Bold)
                 }

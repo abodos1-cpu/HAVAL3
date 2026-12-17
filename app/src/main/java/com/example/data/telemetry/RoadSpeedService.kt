@@ -5,6 +5,7 @@ import android.location.Address
 import android.location.Geocoder
 import android.location.Location
 import android.os.Build
+import com.example.data.security.BoundedHttpReader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -101,7 +102,7 @@ private fun normalizeArabicRoadName(streetName: String): String {
         .replace('ؤ', 'و')
         .replace('ئ', 'ي')
         .trim()
-        .lowercase(Locale("ar"))
+        .lowercase(Locale.forLanguageTag("ar"))
     return stripped.replace(Regex("\\s+"), " ")
 }
 
@@ -362,6 +363,8 @@ class RoadSpeedService(private val context: Context) {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionSpecs(listOf(ConnectionSpec.MODERN_TLS))
+            .followRedirects(false)
+            .followSslRedirects(false)
             .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .build()
@@ -500,7 +503,10 @@ class RoadSpeedService(private val context: Context) {
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
+                val body = BoundedHttpReader.readBoundedUtf8(
+                    response.body,
+                    BoundedHttpReader.OVERPASS_MAX_BYTES
+                ) ?: return null
                 val root = JSONObject(body)
                 root.optJSONArray("elements")
             }
@@ -757,7 +763,10 @@ class RoadSpeedService(private val context: Context) {
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
+                val body = BoundedHttpReader.readBoundedUtf8(
+                    resp.body,
+                    BoundedHttpReader.NOMINATIM_MAX_BYTES
+                ) ?: return null
                 val json = JSONObject(body)
                 val address = json.optJSONObject("address")
                 val extratags = json.optJSONObject("extratags")
@@ -822,7 +831,7 @@ class RoadSpeedService(private val context: Context) {
     private suspend fun queryGeocoderStreetName(lat: Double, lon: Double): String? {
         if (!Geocoder.isPresent()) return null
         return try {
-            val geocoder = Geocoder(context, Locale("ar"))
+            val geocoder = Geocoder(context, Locale.forLanguageTag("ar"))
             val addresses: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 suspendCancellableCoroutine { cont ->
                     try {
