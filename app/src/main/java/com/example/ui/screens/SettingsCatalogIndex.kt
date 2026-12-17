@@ -1,12 +1,29 @@
 package com.example.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.BluetoothSearching
+import androidx.compose.material.icons.rounded.Brightness4
+import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.ui.graphics.vector.ImageVector
 import java.util.Locale
 
@@ -31,130 +48,313 @@ enum class CustomizationSection(
     COLORS_FONTS(
         id = "colors_fonts",
         titleAr = "الألوان والخطوط",
-        subtitleAr = "ألوان الأشرطة والتبويبات، الشفافية، راحة العين، ونوع الخط",
+        subtitleAr = "توحيد الألوان، الخطوط، ألوان التبويبات، الشفافية، والإضاءة",
         icon = Icons.Rounded.Palette
     ),
     LAYOUT_SCREEN(
         id = "layout_screen",
         titleAr = "الشاشة والترتيب",
-        subtitleAr = "أبعاد الشاشة، مقاس الأيقونات، وترتيب وإظهار الأدوات",
+        subtitleAr = "أبعاد الشاشة، حجم الأيقونات، وترتيب الأدوات",
         icon = Icons.Rounded.DashboardCustomize
     ),
     GAUGES_SAFETY(
         id = "gauges_safety",
         titleAr = "العدادات والأمان",
-        subtitleAr = "عداد السرعة، الطقس والمؤثرات، وتنبيهات السرعة والحرارة والكفرات",
+        subtitleAr = "الطقس والمؤثرات، عداد السرعة والرحلات، التنبيهات، وحدود الأمان",
         icon = Icons.Rounded.Speed
     ),
     SYSTEM_UPDATES(
         id = "system_updates",
         titleAr = "النظام والتحديثات",
-        subtitleAr = "اللانشر الرئيسي للشاشة وتحديثات التطبيق المباشرة",
+        subtitleAr = "الشاشة الرئيسية للسيارة وتحديثات التطبيق المباشرة",
         icon = Icons.Rounded.Settings
     );
+
+    fun subTabs(): List<SettingsSubTab> = SettingsSubTab.forSection(this)
+
+    fun defaultSubTab(): SettingsSubTab = subTabs().first()
 
     companion object {
         val DEFAULT: CustomizationSection = VEHICLE_SMART
     }
 }
 
+enum class SettingsSubTab(
+    val id: String,
+    val section: CustomizationSection,
+    val titleAr: String,
+    val icon: ImageVector
+) {
+    // 1. السيارة والذكي (4 inner tabs)
+    VEHICLE_IDENTITY(
+        id = "vehicle_identity",
+        section = CustomizationSection.VEHICLE_SMART,
+        titleAr = "هوية السيارة",
+        icon = Icons.Rounded.DirectionsCar
+    ),
+    VIN_SMART_COACH(
+        id = "vin_smart_coach",
+        section = CustomizationSection.VEHICLE_SMART,
+        titleAr = "الشاصي والمستشار",
+        icon = Icons.Rounded.SmartToy
+    ),
+    ATHKAR_AUDIO(
+        id = "athkar_audio",
+        section = CustomizationSection.VEHICLE_SMART,
+        titleAr = "الأذكار والمنزل",
+        icon = Icons.Rounded.RecordVoiceOver
+    ),
+    OBD2_SENSING(
+        id = "obd2_sensing",
+        section = CustomizationSection.VEHICLE_SMART,
+        titleAr = "اتصال OBD-II",
+        icon = Icons.Rounded.BluetoothSearching
+    ),
+
+    // 2. الثيمات والخلفيات (3 inner tabs)
+    READY_THEMES(
+        id = "ready_themes",
+        section = CustomizationSection.THEMES,
+        titleAr = "الثيمات الجاهزة",
+        icon = Icons.Rounded.AutoAwesome
+    ),
+    WALLPAPERS(
+        id = "wallpapers",
+        section = CustomizationSection.THEMES,
+        titleAr = "صور الخلفية",
+        icon = Icons.Rounded.Wallpaper
+    ),
+    THEMES_AND_WALLPAPERS(
+        id = "themes_and_wallpapers",
+        section = CustomizationSection.THEMES,
+        titleAr = "الكل معاً",
+        icon = Icons.Rounded.GridView
+    ),
+
+    // 3. الألوان والخطوط (5 inner tabs)
+    UNIFIED_COLORS(
+        id = "unified_colors",
+        section = CustomizationSection.COLORS_FONTS,
+        titleAr = "توحيد الألوان",
+        icon = Icons.Rounded.Palette
+    ),
+    TYPOGRAPHY(
+        id = "typography",
+        section = CustomizationSection.COLORS_FONTS,
+        titleAr = "الخطوط",
+        icon = Icons.Rounded.FormatSize
+    ),
+    TAB_COLORS(
+        id = "tab_colors",
+        section = CustomizationSection.COLORS_FONTS,
+        titleAr = "ألوان التبويبات",
+        icon = Icons.Rounded.Tab
+    ),
+    TRANSPARENCY(
+        id = "transparency",
+        section = CustomizationSection.COLORS_FONTS,
+        titleAr = "الشفافية والزجاج",
+        icon = Icons.Rounded.Layers
+    ),
+    ACCENT_COLOR(
+        id = "accent_color",
+        section = CustomizationSection.COLORS_FONTS,
+        titleAr = "لون الإضاءة",
+        icon = Icons.Rounded.ColorLens
+    ),
+
+    // 4. الشاشة والترتيب (3 inner tabs)
+    SCREEN_DIMENSIONS(
+        id = "screen_dimensions",
+        section = CustomizationSection.LAYOUT_SCREEN,
+        titleAr = "أبعاد الشاشة",
+        icon = Icons.Rounded.AspectRatio
+    ),
+    BARS_ICON_SIZE(
+        id = "bars_icon_size",
+        section = CustomizationSection.LAYOUT_SCREEN,
+        titleAr = "حجم الأيقونات",
+        icon = Icons.Rounded.PhotoSizeSelectLarge
+    ),
+    LAYOUT_EDITOR(
+        id = "layout_editor",
+        section = CustomizationSection.LAYOUT_SCREEN,
+        titleAr = "ترتيب الأدوات",
+        icon = Icons.Rounded.Tune
+    ),
+
+    // 5. العدادات والأمان (4 inner tabs)
+    WEATHER_VISUALS(
+        id = "weather_visuals",
+        section = CustomizationSection.GAUGES_SAFETY,
+        titleAr = "الطقس والمؤثرات",
+        icon = Icons.Rounded.WbSunny
+    ),
+    SPEEDOMETER_TRIPS(
+        id = "speedometer_trips",
+        section = CustomizationSection.GAUGES_SAFETY,
+        titleAr = "السرعة والرحلات",
+        icon = Icons.Rounded.Speed
+    ),
+    SPEED_ALERTS_UNITS(
+        id = "speed_alerts_units",
+        section = CustomizationSection.GAUGES_SAFETY,
+        titleAr = "تنبيه السرعة والوحدات",
+        icon = Icons.Rounded.Brightness4
+    ),
+    SAFETY_THRESHOLDS(
+        id = "safety_thresholds",
+        section = CustomizationSection.GAUGES_SAFETY,
+        titleAr = "حرارة وأمان السيارة",
+        icon = Icons.Rounded.Warning
+    ),
+
+    // 6. النظام والتحديثات (2 inner tabs)
+    HOME_LAUNCHER(
+        id = "home_launcher",
+        section = CustomizationSection.SYSTEM_UPDATES,
+        titleAr = "الشاشة الرئيسية",
+        icon = Icons.Rounded.Home
+    ),
+    APP_UPDATES(
+        id = "app_updates",
+        section = CustomizationSection.SYSTEM_UPDATES,
+        titleAr = "التحديثات",
+        icon = Icons.Rounded.SystemUpdate
+    );
+
+    companion object {
+        fun forSection(section: CustomizationSection): List<SettingsSubTab> =
+            entries.filter { it.section == section }
+
+        fun findById(id: String?): SettingsSubTab? =
+            entries.firstOrNull { it.id == id }
+    }
+}
+
 enum class SettingsCardKey(
     val section: CustomizationSection,
+    val subTab: SettingsSubTab,
     val titleAr: String,
     val searchKeywords: String
 ) {
     VEHICLE_HERO(
         section = CustomizationSection.VEHICLE_SMART,
+        subTab = SettingsSubTab.VEHICLE_IDENTITY,
         titleAr = "السيارة المعروضة واسم السيارة",
         searchKeywords = "السيارة نوع السيارة موديل السيارة اسم السيارة لون السيارة برادو هافال كيا جيب شيروكي اوبتيما 360 car model brand"
     ),
-    SMART_COACH_ATHKAR(
+    SMART_COACH_VIN(
         section = CustomizationSection.VEHICLE_SMART,
-        titleAr = "رقم الشاصي والمستشار الذكي والأذكار",
-        searchKeywords = "رقم الشاصي الشاص vin المستشار الذكي الذكاء الاصطناعي gemini ai المكتبة الذكية نصائح الاذكار اذكار دعاء المنزل الموقع الصوتي تنبيهات ذكية"
+        subTab = SettingsSubTab.VIN_SMART_COACH,
+        titleAr = "رقم الشاصي والمستشار الذكي (AI)",
+        searchKeywords = "رقم الشاصي الشاص vin المستشار الذكي الذكاء الاصطناعي gemini ai المكتبة الذكية نصائح تنبيهات ذكية فاصل زمني"
+    ),
+    ATHKAR_HOME(
+        section = CustomizationSection.VEHICLE_SMART,
+        subTab = SettingsSubTab.ATHKAR_AUDIO,
+        titleAr = "الأذكار الصوتية وموقع المنزل",
+        searchKeywords = "الاذكار اذكار دعاء الخروج من المنزل دعاء الركوب بسم الله توكلت على الله الصوت الصوتي موقع المنزل gps شعار الذكر"
     ),
     OBD2_CONNECTION(
         section = CustomizationSection.VEHICLE_SMART,
+        subTab = SettingsSubTab.OBD2_SENSING,
         titleAr = "اتصال OBD-II وحساسات السيارة",
         searchKeywords = "obd obd2 او بي دي بلوتوث واي فاي فحص حساسات السيارة elm327 vlinker اتصال قطعة الفحص"
     ),
     THEMES_PRESETS(
         section = CustomizationSection.THEMES,
+        subTab = SettingsSubTab.READY_THEMES,
         titleAr = "الثيمات الكاملة الجاهزة",
         searchKeywords = "ثيم ثيمات المظهر اشكال التبويبات الستايل تصميم جاهز themes preset style"
     ),
     BACKGROUND_SCENES(
         section = CustomizationSection.THEMES,
+        subTab = SettingsSubTab.WALLPAPERS,
         titleAr = "صور الخلفية المستقلة",
-        searchKeywords = "خلفية خلفيات صور الخلفية صحراء ليل مطر طبيعة wallpaper background scene"
+        searchKeywords = "خلفية خلفيات صور الخلفية صحراء ليل مطر طبيعة مدن معالم الرياض برج المملكة الفيصلية طريق الملك فهد العلا صخرة الفيل دبي برج خليفة اسطنبول البوسفور باريس ايفل wallpaper background scene riyadh dubai istanbul paris alula"
     ),
     UNIFIED_THEME_COLORS(
         section = CustomizationSection.COLORS_FONTS,
+        subTab = SettingsSubTab.UNIFIED_COLORS,
         titleAr = "توحيد ألوان الأشرطة والثيم",
         searchKeywords = "توحيد الالوان لون الايقونات الشريط العلوي الشريط الاوسط الشريط السفلي لون موحد colors"
     ),
     TYPOGRAPHY(
         section = CustomizationSection.COLORS_FONTS,
+        subTab = SettingsSubTab.TYPOGRAPHY,
         titleAr = "الخطوط ووضوح العناوين وتلوين الخط",
         searchKeywords = "الخط الخطوط حجم الخط نوع الخط عريض بولد لون الخط العناوين font typography bold text"
     ),
     TAB_COLORS(
         section = CustomizationSection.COLORS_FONTS,
+        subTab = SettingsSubTab.TAB_COLORS,
         titleAr = "تخصيص لون كل تبويبة",
         searchKeywords = "لون التبويبات الوان التبويبات تبويبة التطبيقات الخرائط القران الصيانة الاتصال tab color"
     ),
     TRANSPARENCY_EYE_COMFORT(
         section = CustomizationSection.COLORS_FONTS,
-        titleAr = "الشفافية ونمط الخلفية وراحة العين",
-        searchKeywords = "الشفافية شفاف بطاقات زجاجي داكن راحة العين حماية العين سطوع ليلي alpha glass eye comfort"
+        subTab = SettingsSubTab.TRANSPARENCY,
+        titleAr = "الشفافية ونمط الخلفية الزجاجية",
+        searchKeywords = "الشفافية شفاف بطاقات زجاجي داكن سطوع alpha glass transparency"
     ),
     ACCENT_THEME(
         section = CustomizationSection.COLORS_FONTS,
+        subTab = SettingsSubTab.ACCENT_COLOR,
         titleAr = "لون الإضاءة الأساسي",
         searchKeywords = "لون الاضاءة الاساسي ذهبي ازرق اخضر احمر بنفسجي accent theme color"
     ),
     SCREEN_DIMENSIONS(
         section = CustomizationSection.LAYOUT_SCREEN,
+        subTab = SettingsSubTab.SCREEN_DIMENSIONS,
         titleAr = "أبعاد الشاشة والتكبير والهوامش",
         searchKeywords = "ابعاد الشاشة مقاس الشاشة التكبير التصغير الهوامش تقسيم السيارة شاشة عريضة شريط جانبي scale margin split screen"
     ),
     UNIFIED_BARS_SIZE(
         section = CustomizationSection.LAYOUT_SCREEN,
+        subTab = SettingsSubTab.BARS_ICON_SIZE,
         titleAr = "تكبير وتصغير أيقونات الأشرطة",
         searchKeywords = "حجم الايقونات تكبير الايقونات تصغير الايقونات الشريط العلوي الاوسط السفلي bars scale icon size"
     ),
     LAYOUT_EDITOR(
         section = CustomizationSection.LAYOUT_SCREEN,
+        subTab = SettingsSubTab.LAYOUT_EDITOR,
         titleAr = "ترتيب وإظهار/إخفاء الأيقونات والتبويبات",
         searchKeywords = "ترتيب الايقونات اخفاء اظهار تحرير التخطيط السحب المباشر اعادة ضبط افتراضي layout editor widgets dock"
     ),
     WEATHER_VISUALS(
         section = CustomizationSection.GAUGES_SAFETY,
+        subTab = SettingsSubTab.WEATHER_VISUALS,
         titleAr = "الطقس ومؤثرات الشاشة الجوية",
         searchKeywords = "الطقس الجو مطر غبار غيوم عاصفة ايقونات الطقس مؤثرات الشاشة معاينة weather rain dust clouds"
     ),
     SPEEDOMETER(
         section = CustomizationSection.GAUGES_SAFETY,
+        subTab = SettingsSubTab.SPEEDOMETER_TRIPS,
         titleAr = "عداد السرعة والرحلات والبوصلة",
         searchKeywords = "عداد السرعة شكل العداد حجم العداد لون العداد عداد الرحلات تصفير الرحلة البوصلة speedometer trip compass"
     ),
     ALERTS_UNITS(
         section = CustomizationSection.GAUGES_SAFETY,
-        titleAr = "وحدات الضغط وتنبيه السرعة",
-        searchKeywords = "تنبيه السرعة سرعة الشارع تلقائي gps صوت التنبيه وحدة ضغط الاطارات psi bar kpa speed limit"
+        subTab = SettingsSubTab.SPEED_ALERTS_UNITS,
+        titleAr = "وحدات الضغط وتنبيه السرعة وراحة العين",
+        searchKeywords = "تنبيه السرعة سرعة الشارع تلقائي gps صوت التنبيه راحة العين حماية العين ليلي وحدة ضغط الاطارات psi bar kpa speed limit eye comfort"
     ),
     SAFETY_THRESHOLDS(
         section = CustomizationSection.GAUGES_SAFETY,
+        subTab = SettingsSubTab.SAFETY_THRESHOLDS,
         titleAr = "حدود تحذير الحرارة والكفرات",
         searchKeywords = "حرارة المكينة حرارة المحرك حرارة القير ضغط الكفرات الاطارات تحذير امان انذار temp gearbox engine tire"
     ),
     HOME_LAUNCHER(
         section = CustomizationSection.SYSTEM_UPDATES,
+        subTab = SettingsSubTab.HOME_LAUNCHER,
         titleAr = "تعيين التطبيق كواجهة رئيسية (Launcher)",
         searchKeywords = "واجهة رئيسية لانشر افتراضي تشغيل تلقائي شاشة السيارة home launcher default"
     ),
     APP_UPDATES(
         section = CustomizationSection.SYSTEM_UPDATES,
+        subTab = SettingsSubTab.APP_UPDATES,
         titleAr = "التحديثات التلقائية وتنزيل أحدث نسخة",
         searchKeywords = "تحديث تحديثات نسخة جديدة اصدار تنزيل تثبيت apk update version"
     )
@@ -164,12 +364,13 @@ object SettingsSearchHelper {
 
     val QUICK_SEARCH_SUGGESTIONS: List<String> = listOf(
         "رقم الشاصي",
+        "الأذكار",
         "الثيمات",
+        "صور الخلفية",
         "الخطوط",
         "الشفافية",
         "عداد السرعة",
         "OBD",
-        "الأذكار",
         "التحديثات"
     )
 
@@ -199,7 +400,7 @@ object SettingsSearchHelper {
 
         return SettingsCardKey.entries.filter { card ->
             val haystack = normalizeArabicSearchText(
-                "${card.titleAr} ${card.section.titleAr} ${card.section.subtitleAr} ${card.searchKeywords}"
+                "${card.titleAr} ${card.subTab.titleAr} ${card.section.titleAr} ${card.section.subtitleAr} ${card.searchKeywords}"
             )
             tokens.all { token -> haystack.contains(token) }
         }.toSet()
@@ -208,13 +409,17 @@ object SettingsSearchHelper {
     fun isCardVisible(
         card: SettingsCardKey,
         selectedSection: CustomizationSection,
+        selectedSubTab: SettingsSubTab,
         searchQuery: String,
         matchedKeys: Set<SettingsCardKey>
     ): Boolean {
-        return if (searchQuery.isNotBlank()) {
-            card in matchedKeys
-        } else {
-            card.section == selectedSection
+        if (searchQuery.isNotBlank()) {
+            return card in matchedKeys
         }
+        if (card.section != selectedSection) return false
+        if (selectedSection == CustomizationSection.THEMES && selectedSubTab == SettingsSubTab.THEMES_AND_WALLPAPERS) {
+            return card == SettingsCardKey.THEMES_PRESETS || card == SettingsCardKey.BACKGROUND_SCENES
+        }
+        return card.subTab == selectedSubTab
     }
 }

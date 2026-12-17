@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -82,6 +83,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -275,8 +277,23 @@ fun CustomizationScreen(
             CockpitDestination.PHONE to "الاتصال"
         )
     }
-    val sceneRows = remember { CockpitBackgroundScene.entries.chunked(3) }
-    var themesSubFilter by rememberSaveable { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
+    val sceneRows = remember {
+        val featuredCities = listOf(
+            CockpitBackgroundScene.RIYADH_TOWERS,
+            CockpitBackgroundScene.ALULA_ELEPHANT_ROCK,
+            CockpitBackgroundScene.DUBAI_BURJ_SKYLINE,
+            CockpitBackgroundScene.ISTANBUL_BOSPHORUS,
+            CockpitBackgroundScene.PARIS_EIFFEL
+        )
+        val remainingScenes = CockpitBackgroundScene.entries.filterNot { it in featuredCities }
+        (featuredCities + remainingScenes).chunked(3)
+    }
+    val selectedSubTabsBySection = remember { mutableStateMapOf<CustomizationSection, SettingsSubTab>() }
+    val currentSubTabs = remember(selectedSection) { selectedSection.subTabs() }
+    val activeSubTab = selectedSubTabsBySection[selectedSection]
+        ?.takeIf { it.section == selectedSection }
+        ?: selectedSection.defaultSubTab()
+
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val trimmedSearch = searchQuery.trim()
     val isSearchActive = trimmedSearch.isNotEmpty()
@@ -288,6 +305,7 @@ fun CustomizationScreen(
         SettingsSearchHelper.isCardVisible(
             card = key,
             selectedSection = selectedSection,
+            selectedSubTab = activeSubTab,
             searchQuery = trimmedSearch,
             matchedKeys = matchedCardKeys
         )
@@ -298,7 +316,7 @@ fun CustomizationScreen(
         }
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedSection, isSearchActive) {
+    LaunchedEffect(selectedSection, activeSubTab, isSearchActive) {
         listState.scrollToItem(0)
     }
 
@@ -308,7 +326,7 @@ fun CustomizationScreen(
             .testTag("customization_screen"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Pinned Search + Organized Sub-Tabs Navigation Header (always accessible without scrolling)
+        // Pinned Search + Main Tabs + Nested Inner Sub-Tabs Header (zero-scroll direct access)
         Surface(
             color = cardGlassColor,
             shape = RoundedCornerShape(20.dp),
@@ -321,9 +339,9 @@ fun CustomizationScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Live Search Input across all Settings tabs
+                // Live Search Input across all Settings tabs & sub-tabs
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -353,7 +371,7 @@ fun CustomizationScreen(
                     },
                     placeholder = {
                         Text(
-                            text = "ابحث في الإعدادات (الشاصي، الخط، الثيم، الشفافية، السرعة، OBD...)",
+                            text = "ابحث في الإعدادات (الشاصي، الأذكار، الثيم، الخط، الشفافية، OBD...)",
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,
@@ -371,11 +389,11 @@ fun CustomizationScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 52.dp)
+                        .heightIn(min = 50.dp)
                         .testTag("settings_search_input")
                 )
 
-                // Organized 6 Sub-Tabs Bar
+                // Level 1: Main 6 Category Tabs
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -422,34 +440,95 @@ fun CustomizationScreen(
                     }
                 }
 
-                // Compact status / active tab subtitle OR live search match count
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isSearchActive) {
-                            "نتائج البحث عن «$trimmedSearch»: ${matchedCardKeys.size} قسم"
-                        } else {
-                            "${selectedSection.titleAr} — ${selectedSection.subtitleAr}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSearchActive) accent.primary else textColors.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isSearchActive) {
+                // Level 2: Inner Sub-Tabs for the Active Section (or live Search status bar)
+                if (isSearchActive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "إلغاء البحث",
+                            text = "نتائج البحث عن «$trimmedSearch»: ${matchedCardKeys.size} قسم",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = accent.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { searchQuery = "" }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { searchQuery = "" }
+                                .testTag("settings_cancel_search_button"),
+                            color = accent.primarySoft,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.55f))
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "إلغاء البحث",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.primary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("settings_subtabs_row"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        currentSubTabs.forEach { subTab ->
+                            val isSubSelected = subTab == activeSubTab
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        selectedSubTabsBySection[selectedSection] = subTab
+                                    }
+                                    .testTag("settings_subtab_${subTab.id}"),
+                                color = if (isSubSelected) {
+                                    accent.primarySoft
+                                } else {
+                                    ObsidianBlack.copy(alpha = 0.34f)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    width = if (isSubSelected) 1.5.dp else 1.dp,
+                                    color = if (isSubSelected) accent.primary else CockpitOutline.copy(alpha = 0.72f)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = subTab.icon,
+                                        contentDescription = subTab.titleAr,
+                                        tint = if (isSubSelected) accent.primary else textColors.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = subTab.titleAr,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSubSelected) FontWeight.ExtraBold else FontWeight.Medium
+                                        ),
+                                        color = if (isSubSelected) accent.primary else textColors.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -660,29 +739,39 @@ fun CustomizationScreen(
         }
         } // end VEHICLE_HERO
 
-        // TAB 1: Smart Vehicle Library, VIN, Gemini AI Coach & Athkar Audio Controls
-        if (showCard(SettingsCardKey.SMART_COACH_ATHKAR)) {
-        item(key = "smart_coach_athkar_card") {
-            SmartCoachAndAthkarSettingsCard(
-                settings = settings,
-                cardGlassColor = cardGlassColor,
-                hasLocationPermission = hasLocationPermission,
-                hasGpsLock = hasGpsLock,
-                onOpenSmartLibrary = onOpenSmartLibrary,
-                onOpenVinDialog = onOpenVinDialog,
-                onTriggerTestSmartBanner = onTriggerTestSmartBanner,
-                onToggleSmartTips = onToggleSmartTips,
-                onToggleSmartAiAuto = onToggleSmartAiAuto,
-                onSmartIntervalChange = onSmartIntervalChange,
-                onToggleAthkarStartup = onToggleAthkarStartup,
-                onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
-                onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
-                onSaveHomeLocation = onSaveHomeLocation,
-                onClearHomeLocation = onClearHomeLocation,
-                onRequestLocationPermission = onRequestLocationPermission
-            )
-        }
-        } // end SMART_COACH_ATHKAR
+        // TAB 1 -> SubTab 2: Smart Vehicle Library, VIN & Gemini AI Coach
+        if (showCard(SettingsCardKey.SMART_COACH_VIN)) {
+            item(key = "smart_coach_vin_card") {
+                SmartCoachAndVinSettingsCard(
+                    settings = settings,
+                    cardGlassColor = cardGlassColor,
+                    onOpenSmartLibrary = onOpenSmartLibrary,
+                    onOpenVinDialog = onOpenVinDialog,
+                    onTriggerTestSmartBanner = onTriggerTestSmartBanner,
+                    onToggleSmartTips = onToggleSmartTips,
+                    onToggleSmartAiAuto = onToggleSmartAiAuto,
+                    onSmartIntervalChange = onSmartIntervalChange
+                )
+            }
+        } // end SMART_COACH_VIN
+
+        // TAB 1 -> SubTab 3: Athkar Audio & Home GPS Location
+        if (showCard(SettingsCardKey.ATHKAR_HOME)) {
+            item(key = "athkar_home_card") {
+                AthkarAndHomeLocationSettingsCard(
+                    settings = settings,
+                    cardGlassColor = cardGlassColor,
+                    hasLocationPermission = hasLocationPermission,
+                    hasGpsLock = hasGpsLock,
+                    onToggleAthkarStartup = onToggleAthkarStartup,
+                    onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
+                    onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
+                    onSaveHomeLocation = onSaveHomeLocation,
+                    onClearHomeLocation = onClearHomeLocation,
+                    onRequestLocationPermission = onRequestLocationPermission
+                )
+            }
+        } // end ATHKAR_HOME
 
         // TAB 6: Android Car Home Launcher Mode & Instant Revert
         if (showCard(SettingsCardKey.HOME_LAUNCHER)) {
@@ -951,52 +1040,8 @@ fun CustomizationScreen(
         }
         } // end LAYOUT_EDITOR
 
-        // TAB 2: Themes & Independent Background Wallpapers
-        if (!isSearchActive && selectedSection == CustomizationSection.THEMES) {
-            item(key = "themes_subfilter_bar") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    0 to "الكل (ثيمات + صور)",
-                    1 to "الثيمات والأيقونات (${ReadyThemePresets.presets.size})",
-                    2 to "صور الخلفية فقط (${CockpitBackgroundScene.entries.size})"
-                ).forEach { (idx, label) ->
-                    val chosen = themesSubFilter == idx
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(LocalCockpitUiStyle.current.cardShape(compact = true))
-                            .clickable { themesSubFilter = idx }
-                            .testTag("themes_subfilter_$idx"),
-                        color = if (chosen) accent.primarySoft else cardGlassColor,
-                        shape = LocalCockpitUiStyle.current.cardShape(compact = true),
-                        border = BorderStroke(
-                            if (chosen) 1.5.dp else 1.dp,
-                            if (chosen) accent.primary else CockpitOutline
-                        )
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (chosen) accent.primary else textColors.heading,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-            }
-        }
-
-        // 1. 15 Full UI + Icon + Shape Themes (completely independent from background wallpaper photos)
-        if (showCard(SettingsCardKey.THEMES_PRESETS) && (isSearchActive || themesSubFilter != 2)) {
+        // TAB 2 -> SubTab 1 (or All): 15 Full UI + Icon + Shape Themes (independent from background photos)
+        if (showCard(SettingsCardKey.THEMES_PRESETS)) {
             item(key = "themes_presets_header") {
                 Surface(
                     color = cardGlassColor,
@@ -1131,8 +1176,8 @@ fun CustomizationScreen(
             }
         }
 
-        // TAB 2: Independent 15 Background Photos Switcher (changes background image only!)
-        if (showCard(SettingsCardKey.BACKGROUND_SCENES) && (isSearchActive || themesSubFilter != 1)) {
+        // TAB 2 -> SubTab 2 (or All): Independent 15 Background Photos Switcher
+        if (showCard(SettingsCardKey.BACKGROUND_SCENES)) {
             item(key = "background_scenes_header") {
                 Surface(
                     color = cardGlassColor,
@@ -3356,28 +3401,19 @@ private fun UnifiedBarsIconAndTabSizeCard(
 }
 
 @Composable
-private fun SmartCoachAndAthkarSettingsCard(
+private fun SmartCoachAndVinSettingsCard(
     settings: CockpitSettings,
     cardGlassColor: Color,
-    hasLocationPermission: Boolean,
-    hasGpsLock: Boolean,
     onOpenSmartLibrary: () -> Unit,
     onOpenVinDialog: () -> Unit,
     onTriggerTestSmartBanner: () -> Unit,
     onToggleSmartTips: (Boolean) -> Unit,
     onToggleSmartAiAuto: (Boolean) -> Unit,
-    onSmartIntervalChange: (Int) -> Unit,
-    onToggleAthkarStartup: (Boolean) -> Unit,
-    onToggleAthkarScreenAudio: (Boolean) -> Unit,
-    onToggleAthkarScreenBanner: (Boolean) -> Unit,
-    onSaveHomeLocation: () -> Boolean,
-    onClearHomeLocation: () -> Unit,
-    onRequestLocationPermission: () -> Unit
+    onSmartIntervalChange: (Int) -> Unit
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     val context = LocalContext.current
-    val hasSavedHome = settings.homeLatitude != null && settings.homeLongitude != null
     val hasSavedVin = settings.vehicleVin.isNotBlank()
     val vinSummary = listOf(settings.vinDecodedMake, settings.vinDecodedModel, settings.vinDecodedYear)
         .filter { it.isNotBlank() }
@@ -3397,9 +3433,9 @@ private fun SmartCoachAndAthkarSettingsCard(
         ) {
             SectionHeaderWithSave(
                 icon = Icons.Rounded.SmartToy,
-                title = "المكتبة الذكية والأذكار والذكاء الاصطناعي",
+                title = "رقم الشاصي والمستشار الذكي (AI)",
                 saveTag = "save_smart_coach_button",
-                toastText = "تم حفظ إعدادات النصائح الذكية والأذكار ✓"
+                toastText = "تم حفظ إعدادات المستشار الذكي ✓"
             )
 
             // Vehicle VIN registration status card (optional)
@@ -3570,6 +3606,45 @@ private fun SmartCoachAndAthkarSettingsCard(
                     inactiveTrackColor = CockpitOutline
                 ),
                 modifier = Modifier.testTag("settings_smart_interval_slider")
+            )
+        }
+    }
+}
+
+@Composable
+private fun AthkarAndHomeLocationSettingsCard(
+    settings: CockpitSettings,
+    cardGlassColor: Color,
+    hasLocationPermission: Boolean,
+    hasGpsLock: Boolean,
+    onToggleAthkarStartup: (Boolean) -> Unit,
+    onToggleAthkarScreenAudio: (Boolean) -> Unit,
+    onToggleAthkarScreenBanner: (Boolean) -> Unit,
+    onSaveHomeLocation: () -> Boolean,
+    onClearHomeLocation: () -> Unit,
+    onRequestLocationPermission: () -> Unit
+) {
+    val textColors = LocalCockpitTextColors.current
+    val context = LocalContext.current
+    val hasSavedHome = settings.homeLatitude != null && settings.homeLongitude != null
+
+    Surface(
+        color = cardGlassColor,
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.2.dp, StatusOptimal.copy(alpha = 0.50f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("athkar_home_settings_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SectionHeaderWithSave(
+                icon = Icons.Rounded.RecordVoiceOver,
+                title = "الأذكار الصوتية وموقع المنزل",
+                saveTag = "save_athkar_settings_button",
+                toastText = "تم حفظ إعدادات الأذكار وموقع المنزل ✓"
             )
 
             Row(

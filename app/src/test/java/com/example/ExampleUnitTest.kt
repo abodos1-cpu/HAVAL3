@@ -451,7 +451,12 @@ class ExampleUnitTest {
         assertEquals(SpeedometerStyle.TRACK_TACH_RS, SpeedometerStyle.fromId("track_tach_rs"))
         assertEquals(SpeedometerStyle.HYPER_JET_HUD, SpeedometerStyle.fromId("hyper_jet_hud"))
         assertEquals(15, ReadyThemePresets.presets.size)
-        assertEquals(15, CockpitBackgroundScene.entries.size)
+        assertEquals(20, CockpitBackgroundScene.entries.size)
+        assertEquals(CockpitBackgroundScene.RIYADH_TOWERS, CockpitBackgroundScene.fromId("riyadh_towers"))
+        assertEquals(CockpitBackgroundScene.ALULA_ELEPHANT_ROCK, CockpitBackgroundScene.fromId("alula_elephant_rock"))
+        assertEquals(CockpitBackgroundScene.DUBAI_BURJ_SKYLINE, CockpitBackgroundScene.fromId("dubai_burj_skyline"))
+        assertEquals(CockpitBackgroundScene.ISTANBUL_BOSPHORUS, CockpitBackgroundScene.fromId("istanbul_bosphorus"))
+        assertEquals(CockpitBackgroundScene.PARIS_EIFFEL, CockpitBackgroundScene.fromId("paris_eiffel"))
         assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset }.distinct().size)
         assertEquals(15, ReadyThemePresets.presets.map { it.uiStylePreset.shapeMode }.distinct().size)
         val androidBarPresets = ReadyThemePresets.presets.filter { it.uiStylePreset.isConnectedAndroidBar }
@@ -1375,14 +1380,55 @@ class ExampleUnitTest {
 
     @Test
     fun settingsTabsAndArabicSearchWork() {
-        // 1. All 6 cohesive settings tabs are populated and balanced
+        // 1. All 6 main settings sections have >= 2 inner sub-tabs, and every sub-tab shows >= 1 card
         assertEquals(6, com.example.ui.screens.CustomizationSection.entries.size)
         com.example.ui.screens.CustomizationSection.entries.forEach { section ->
-            val cardsInSection = com.example.ui.screens.SettingsCardKey.entries.filter { it.section == section }
-            assertTrue("Section ${section.id} should not be empty", cardsInSection.isNotEmpty())
+            val subTabs = section.subTabs()
+            assertTrue("Section ${section.id} should have >= 2 inner sub-tabs", subTabs.size >= 2)
+            subTabs.forEach { subTab ->
+                val visibleCards = com.example.ui.screens.SettingsCardKey.entries.filter { card ->
+                    com.example.ui.screens.SettingsSearchHelper.isCardVisible(
+                        card = card,
+                        selectedSection = section,
+                        selectedSubTab = subTab,
+                        searchQuery = "",
+                        matchedKeys = emptySet()
+                    )
+                }
+                assertTrue("Sub-tab ${subTab.id} should show at least 1 card", visibleCards.isNotEmpty())
+            }
         }
 
-        // 2. Arabic normalization handles hamza, taa marbuta, alif maqsura, and diacritics
+        // 2. Verify Themes inner sub-tabs split Ready Themes, Wallpapers, and All Together cleanly
+        assertTrue(
+            com.example.ui.screens.SettingsSearchHelper.isCardVisible(
+                card = com.example.ui.screens.SettingsCardKey.THEMES_PRESETS,
+                selectedSection = com.example.ui.screens.CustomizationSection.THEMES,
+                selectedSubTab = com.example.ui.screens.SettingsSubTab.READY_THEMES,
+                searchQuery = "",
+                matchedKeys = emptySet()
+            )
+        )
+        assertTrue(
+            !com.example.ui.screens.SettingsSearchHelper.isCardVisible(
+                card = com.example.ui.screens.SettingsCardKey.BACKGROUND_SCENES,
+                selectedSection = com.example.ui.screens.CustomizationSection.THEMES,
+                selectedSubTab = com.example.ui.screens.SettingsSubTab.READY_THEMES,
+                searchQuery = "",
+                matchedKeys = emptySet()
+            )
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsSearchHelper.isCardVisible(
+                card = com.example.ui.screens.SettingsCardKey.BACKGROUND_SCENES,
+                selectedSection = com.example.ui.screens.CustomizationSection.THEMES,
+                selectedSubTab = com.example.ui.screens.SettingsSubTab.THEMES_AND_WALLPAPERS,
+                searchQuery = "",
+                matchedKeys = emptySet()
+            )
+        )
+
+        // 3. Arabic normalization handles hamza, taa marbuta, alif maqsura, and diacritics
         assertEquals(
             com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الأذكار"),
             com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الاذكار")
@@ -1392,17 +1438,17 @@ class ExampleUnitTest {
             com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الشفافيه")
         )
 
-        // 3. Cross-tab search finds exact settings cards in Arabic and English
+        // 4. Cross-tab search finds exact settings cards in Arabic and English (including split VIN & Athkar cards)
         assertTrue(
-            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+            com.example.ui.screens.SettingsCardKey.SMART_COACH_VIN in
                 com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("رقم الشاصي")
         )
         assertTrue(
-            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+            com.example.ui.screens.SettingsCardKey.SMART_COACH_VIN in
                 com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("VIN")
         )
         assertTrue(
-            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+            com.example.ui.screens.SettingsCardKey.ATHKAR_HOME in
                 com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("اذكار")
         )
         assertTrue(
@@ -1416,6 +1462,14 @@ class ExampleUnitTest {
         assertTrue(
             com.example.ui.screens.SettingsCardKey.THEMES_PRESETS in
                 com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("ثيمات")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.BACKGROUND_SCENES in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("برج المملكة")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.BACKGROUND_SCENES in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("الفيصلية")
         )
         assertTrue(
             com.example.ui.screens.SettingsCardKey.TYPOGRAPHY in

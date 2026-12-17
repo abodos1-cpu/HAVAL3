@@ -182,6 +182,56 @@ enum class CockpitBackgroundScene(
         horizonGlow = Color(0xFFF59E0B),
         terrainDark = Color(0xFF0D0A0C),
         terrainMid = Color(0xFF2B1D14)
+    ),
+    RIYADH_TOWERS(
+        id = "riyadh_towers",
+        titleAr = "الرياض • المملكة والفيصلية",
+        subtitleAr = "برج المملكة والفيصلية مطلان على طريق الملك فهد بألوان مسائية مريحة",
+        skyTop = Color(0xFF061021),
+        skyBottom = Color(0xFF15253D),
+        horizonGlow = Color(0xFFE6A954),
+        terrainDark = Color(0xFF080D16),
+        terrainMid = Color(0xFF1D2430)
+    ),
+    ALULA_ELEPHANT_ROCK(
+        id = "alula_elephant_rock",
+        titleAr = "العلا • صخرة الفيل",
+        subtitleAr = "جبل الفيل تحت سماء العلا المرصعة بالنجوم بألوان دافئة هادئة",
+        skyTop = Color(0xFF050A18),
+        skyBottom = Color(0xFF161D30),
+        horizonGlow = Color(0xFFD68D4A),
+        terrainDark = Color(0xFF0B090B),
+        terrainMid = Color(0xFF241914)
+    ),
+    DUBAI_BURJ_SKYLINE(
+        id = "dubai_burj_skyline",
+        titleAr = "دبي • برج خليفة",
+        subtitleAr = "أفق دبي وبرج خليفة وانعكاس المياه الهادئة بألوان ليلية مريحة",
+        skyTop = Color(0xFF050F20),
+        skyBottom = Color(0xFF142844),
+        horizonGlow = Color(0xFFD9B67A),
+        terrainDark = Color(0xFF060C16),
+        terrainMid = Color(0xFF121E2E)
+    ),
+    ISTANBUL_BOSPHORUS(
+        id = "istanbul_bosphorus",
+        titleAr = "إسطنبول • البوسفور",
+        subtitleAr = "جسر البوسفور ومآذن إسطنبول وقت الغسق بألوان فيروزية وذهبية هادئة",
+        skyTop = Color(0xFF061124),
+        skyBottom = Color(0xFF182A42),
+        horizonGlow = Color(0xFF2DD4BF),
+        terrainDark = Color(0xFF07101C),
+        terrainMid = Color(0xFF122436)
+    ),
+    PARIS_EIFFEL(
+        id = "paris_eiffel",
+        titleAr = "باريس • برج إيفل",
+        subtitleAr = "برج إيفل ونهر السين بأجواء الغسق المخملية المريحة للعين",
+        skyTop = Color(0xFF081022),
+        skyBottom = Color(0xFF1C263E),
+        horizonGlow = Color(0xFFE5B869),
+        terrainDark = Color(0xFF080C15),
+        terrainMid = Color(0xFF19202F)
     );
 
     companion object {
