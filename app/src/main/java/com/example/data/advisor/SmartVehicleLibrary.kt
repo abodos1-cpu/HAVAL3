@@ -178,6 +178,54 @@ object SmartVehicleLibrary {
             shortBannerAr = "في الحر الشديد راقب حرارة المكينة والقير وتجنب التوقف الطويل والمكيف يعمل",
             fullBodyAr = "عند تجاوز الحرارة الخارجية 43°C تزداد الأحمال على الرديتر والمروحة ومبرد القير. إذا اضطررت للتوقف فترات طويلة، راقب عداد الحرارة من الشريط السفلي، وتأكد أن جميع أغطية الرديتر والليات محكمة ولا توجد روائح تهريب.",
             actionHintAr = "مراقبة فورية من التنبيهات الحرارية"
+        ),
+        SmartAdviceItem(
+            id = "specs_normal_engine_temp",
+            category = SmartAdviceCategory.VEHICLE_CARE,
+            titleAr = "درجة حرارة المكينة الطبيعية ومتى تتوقف فوراً",
+            shortBannerAr = "الحرارة الطبيعية للمحرك غالباً 85°C – 100°C وتجاوز 105°C يتطلب التوقف والفحص",
+            fullBodyAr = "في معظم السيارات الحديثة يكون النطاق الطبيعي لحرارة سائل تبريد المحرك بين 85 و98 درجة مئوية (وقد تصل إلى 102–104°C في بعض محركات الأنظمة المضغوطة مثل جيب شيروكي).\n\nإذا تجاوزت الحرارة 105°C أثناء السير أو لاحظت صعوداً مستمراً: أطفئ المكيف فوراً، خفّف الحمل وتوقف بمكان آمن، ولا تفتح غطاء الرديتر والمحرك ساخن أبداً لتجنب الحروق.",
+            actionHintAr = "راقب القراءة الطبيعية لسيارتك باستمرار"
+        ),
+        SmartAdviceItem(
+            id = "specs_normal_gearbox_temp",
+            category = SmartAdviceCategory.VEHICLE_CARE,
+            titleAr = "درجة حرارة القير الطبيعية وحد الخطر",
+            shortBannerAr = "حرارة القير الطبيعية 70°C – 95°C — تجاوز 108°C يضعف الزيت بسرعة",
+            fullBodyAr = "يعمل ناقل الحركة الأوتوماتيكي بأفضل كفاءة عندما تكون حرارة زيته بين 70°C و95°C. عند صعود العقبات أو التطعيس في الصيف قد ترتفع نحو 100–105°C مؤقتاً.\n\nقاعدة ميكانيكية معتمدة: كل ارتفاع زائد فوق 110°C يسرّع أكسدة زيت القير ويؤدي لاهتراء الكلتشات. إذا ارتفعت حرارة القير: هدّئ السرعة أو توقف لدقائق والمحرك يعمل على P أو N لتبريد الزيت عبر المبرد.",
+            actionHintAr = "لا تطفئ المحرك فوراً إذا كان القير ساخناً"
+        ),
+        SmartAdviceItem(
+            id = "specs_tire_placard_rotation",
+            category = SmartAdviceCategory.MAINTENANCE,
+            titleAr = "ضغط الكفرات الموصى به وتدوير الإطارات",
+            shortBannerAr = "تدوير الإطارات كل 10,000 كم والالتزام بضغط ملصق باب السائق يضاعف عمرها",
+            fullBodyAr = "الضغط الأدق لسيارتك مسجل دائماً على ملصق الوكيل في إطار باب السائق (ويكون غالباً بين 32 و36 PSI بارداً حسب مقاس الجنط والحمولة).\n\nتدوير الإطارات (تبديل الأمامي بالخلفي حسب نمط الدفع) مع ترصيص وميزان الأذرعة كل 10,000 كم يمنع المسحية غير المنتظمة ويحافظ على ثبات السيارة وهدوء الطريق.",
+            actionHintAr = "تدوير وميزان كل 10,000 كم"
+        ),
+        SmartAdviceItem(
+            id = "maint_spark_plugs_coils",
+            category = SmartAdviceCategory.MAINTENANCE,
+            titleAr = "البواجي والكويلات واستقرار العزم والصرفية",
+            shortBannerAr = "تأخير تغيير البواجي يرفع صرفية البنزين ويضعف الكويلات ويسبب تفتفة",
+            fullBodyAr = "البواجي مسؤولة عن شرارة الاحتراق المثالية داخل المحرك. عند تآكل رأس البوجي تتسع الفتحة فيبذل الكويل جهداً مضاعفاً قد يؤدي لتلفه، وتلاحظ تفتفة عند التوقف أو زيادة واضحة في استهلاك البنزين.\n\nالتزم بنوع البواجي الأصلي الموصى به (إيريديوم غالباً) كل 40,000 كم لمحركات التيربو أو 60,000–80,000 كم لمحركات التنفس الطبيعي.",
+            actionHintAr = "فحص وتغيير حسب جدول الوكيل"
+        ),
+        SmartAdviceItem(
+            id = "maint_belts_hoses_summer",
+            category = SmartAdviceCategory.MAINTENANCE,
+            titleAr = "فحص السيور والليات قبل الصيف والسفر",
+            shortBannerAr = "تشقق سير المكينة أو انتفاخ لي الرديتر قد يوقف السيارة فجأة في الخط",
+            fullBodyAr = "حرارة الصيف العالية تجفف المطاط مع مرور السنوات. قبل السفر الطويل افتح الكبوت وتفقد بصرياً:\n1. سير المكينة (عدم وجود تشققات أو تآكل أو صفير).\n2. ليات الرديتر (عدم وجود انتفاخ أو تكلسات بيضاء/ملونة عند القفزان).\n3. مستوى زيت الفرامل وماء المساحات وسلامة البطارية.",
+            actionHintAr = "فحص بصري سريع قبل كل سفر"
+        ),
+        SmartAdviceItem(
+            id = "care_ac_compressor_tips",
+            category = SmartAdviceCategory.VEHICLE_CARE,
+            titleAr = "حماية كمبروسر المكيف وثبات التبريد في الظهر",
+            shortBannerAr = "أطفئ المكيف قبل إطفاء المحرك وافتح النوافذ دقيقة عند الركوب في الشمس",
+            fullBodyAr = "عند ركوب السيارة بعد وقوفها في الشمس، افتح النوافذ دقيقة واحدة مع تشغيل المروحة لطرد الهواء الساخن جداً قبل إغلاقها وتشغيل التبريد، فذلك يقلل الحمل الحراري على الكمبروسر.\n\nواحرص على تنظيف رديتر المكيف الأمامي وتغيير فلتر المكيف كل 15,000–20,000 كم لضمان تبريد قوي ومنع تجمد الثلاجة.",
+            actionHintAr = "تغيير فلتر المكيف كل 15–20 ألف كم"
         )
     )
 
@@ -238,8 +286,24 @@ object SmartVehicleLibrary {
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
             titleAr = "تويوتا برادو: طرمبة الماء وصيانة أسفل الهيكل",
             shortBannerAr = "تفقد طرمبة الماء ومبرد القير ونظّف أسفل الشاصي بعد البر والطرق المالحة",
-            fullBodyAr = "للحفاظ على اعتمادية برادو لعشرات السنين: راقب آثار سائل التبريد الوردي حول طرمبة الماء والليات عند الصيانات الدورية، واغسل الشاصي ومجمّع KDSS (إن وجد) من الطين والملح حتى لا تتصلب الصمامات.",
+            fullBodyAr = "للحفاظ على اعتمادية برادو لعشرات السنين: راقب آثار سائل التبريد الوردي (Toyota SLLC) حول طرمبة الماء والليات عند الصيانات الدورية، واغسل الشاصي ومجمّع KDSS (إن وجد) من الطين والملح حتى لا تتصلب الصمامات.",
             actionHintAr = "فحص التبريد والشاصي كل صيانة"
+        ),
+        SmartAdviceItem(
+            id = "prado_atf_fuel_filter",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "تويوتا برادو: زيت القير WS وصفاية البنزين",
+            shortBannerAr = "بدّل زيت قير برادو (Toyota ATF WS) كل 50–60 ألف كم وصفاية البنزين كل 60–80 ألف كم",
+            fullBodyAr = "ناقل حركة برادو (6 سرعات) عملي جداً لكنه يتعرض لحرارة عالية في البر والزحام. تبديل زيت القير الأصلي Toyota ATF WS (تصريف وتعبئة) كل 50,000–60,000 كم يمنع خشونة التبديلات.\n\nكما أن تغيير صفاية البنزين وتنظيف الثروتل وحساس الهواء (MAF) يحافظان على نشاط العزم وانخفاض صرفية الوقود.",
+            actionHintAr = "Toyota ATF WS كل 50–60 ألف كم"
+        ),
+        SmartAdviceItem(
+            id = "prado_suspension_alignment",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "تويوتا برادو: جلد المقصات وضغط الكفرات في البر",
+            shortBannerAr = "حافظ على ضغط الكفرات 32–35 PSI على الإسفلت وتفقد جلد المقصات والمساعدات بعد البر",
+            fullBodyAr = "وزن برادو المرتفع واستخدامه في الطرق الوعرة يضعان حملاً على جلد المقصات ومسامير التوازن والركب السفلية.\n\nالتزم بضغط الكفرات الموصى به على ملصق باب السائق (غالباً 32–35 PSI بارداً)، وأعد نفخ الإطارات فوراً بعد الخروج من الرمل لحماية الجوانب والجنوط.",
+            actionHintAr = "فحص العضلات والميزان كل 20,000 كم"
         )
     )
 
@@ -259,6 +323,22 @@ object SmartVehicleLibrary {
             shortBannerAr = "شحّم مجاري السقف البانورامي ونظّف جلد الربل كل 6 شهور لمنع صوت الهواء أو التعليق",
             fullBodyAr = "السقف البانورامي في كيا أوبتيما يمنح السيارة طابعاً فاخراً، لكن الغبار والحرارة العالية تجفف ربل السقف ومجاري الحركة.\n\nنظّف مجاري السقف بقطعة قماش ناعمة وضع شحماً سيليكونياً مخصصاً كل 6 أشهر للحفاظ على سلاسة الفتح والإغلاق ومنع أصوات الهواء على الطرق السريعة.",
             actionHintAr = "تشحيم وتنظيف كل 6 شهور"
+        ),
+        SmartAdviceItem(
+            id = "optima_steering_coupler",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "كيا أوبتيما: نجمة الدركسون وزيت القير SP-IV",
+            shortBannerAr = "إذا سمعت طقة خفيفة في الدركسون فهي غالباً نجمة الدركسون (الربلة) وتصليحها بسيط",
+            fullBodyAr = "من النقاط المعروفة في كيا أوبتيما تآكل «نجمة الدركسون» (Steering Coupler) مع الحرارة والسنوات مما يسبب طقة أو فضاوة خفيفة عند لف المقود، وتبديلها بقطعة أصلية غير مكلف ويعيد إحكام التوجيه فوراً.\n\nولناقل الحركة، التزم بزيت Hyundai/Kia ATF SP-IV الأصلي كل 50,000–60,000 كم.",
+            actionHintAr = "فحص الدركسون + زيت قير SP-IV"
+        ),
+        SmartAdviceItem(
+            id = "optima_ac_cooling_care",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "كيا أوبتيما: بلف الكمبروسر وثبات حرارة المحرك",
+            shortBannerAr = "الحرارة الطبيعية لأوبتيما 88–98°C — نظّف رديتر المكيف والمحرك لثبات التبريد صيفاً",
+            fullBodyAr = "في أجواء الصيف الحارة، تأكد من نظافة شبك الرديتر الأمامي وعمل مراوح التبريد بالسرعتين بشكل سليم. إذا ضعف تبريد المكيف عند الوقوف فقط، فغالباً السبب اتساخ المكثف الأمامي أو بلف الكمبروسر الإلكتروني وليس الكمبروسر كاملاً.",
+            actionHintAr = "فحص المراوح وتنظيف المكثف قبل الصيف"
         )
     )
 
@@ -276,26 +356,50 @@ object SmartVehicleLibrary {
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
             titleAr = "جيب شيروكي: متابعة زيت المحرك ودائرة التبريد",
             shortBannerAr = "عاير زيت المحرك وتفقد مبرد الزيت والترموستات بانتظام للحفاظ على استقرار الحرارة في الصيف",
-            fullBodyAr = "محركات جيب شيروكي (2.4L Tigershark أو 3.2L Pentastar V6) تحتاج متابعة منتظمة لمستوى الزيت ونظافة سائل التبريد الأصلي (Mopar OAT البنفسجي).\n\nتأكد من عدم خلط أنواع مختلفة من ماء الرديتر، وتفقد كرسي فلتر ومبرد الزيت بحثاً عن أي ترشيح عند كل تبديلة زيت.",
+            fullBodyAr = "محركات جيب شيروكي (2.4L Tigershark أو 3.2L Pentastar V6) تحتاج متابعة منتظمة لمستوى الزيت ونظافة سائل التبريد الأصلي (Mopar OAT البنفسجي).\n\nدرجة حرارة المحرك الطبيعية تتراوح بين 90°C و104°C في نظام التبريد المضغوط؛ تأكد من عدم خلط أنواع مختلفة من ماء الرديتر، وتفقد كرسي فلتر ومبرد الزيت بحثاً عن أي ترشيح عند كل تبديلة زيت.",
             actionHintAr = "معايرة الزيت وفحص التبريد كل صيانة"
+        ),
+        SmartAdviceItem(
+            id = "jeep_cherokee_battery_electronics",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "جيب شيروكي: استقرار البطارية وحساسات الدفع والـ Start/Stop",
+            shortBannerAr = "ضعف البطارية في شيروكي قد يظهر لمبات تحذير وهمية — راقب الجهد فوق 12.4V",
+            fullBodyAr = "يعتمد جيب شيروكي على شبكة كمبيوترات وحساسات دقيقة (مثل نظام الدفع الرباعي وشرائح الشبك الأمامي النشطة Active Grille Shutters).\n\nعند بداية ضعف البطارية (هبوط الجهد تحت 12.1V قبل التشغيل) قد تظهر رسائل تنبيه متفرقة مثل Service 4WD أو تعطل الإطفاء التلقائي؛ فحص البطارية واستبدالها بالنوع المعتمد (AGM إن وُجد) يحل المشكلة من جذورها.",
+            actionHintAr = "فحص البطارية وأصابعها عند أي تنبيه"
+        ),
+        SmartAdviceItem(
+            id = "jeep_cherokee_tires_pt_unit",
+            category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+            titleAr = "جيب شيروكي: تساوي مقاس وضغط الكفرات الأربعة",
+            shortBannerAr = "احرص على تساوي ضغط الإطارات الأربعة (35–36 PSI) لحماية وحدة الدفع الرباعي PTU",
+            fullBodyAr = "في سيارات الدفع الرباعي الذكي مثل جيب شيروكي، وجود فرق واضح في ضغط أو مقاس أحد الإطارات يسبب فرق دوران بين المحاور ويرفع حرارة وحدة نقل الحركة (PTU) والدفرنس الخلفي.\n\nاضبط الإطارات الأربعة باردة حسب ملصق باب السائق (غالباً 35–36 PSI) وبدّل أماكنها بانتظام.",
+            actionHintAr = "ضغط متساوٍ + تدوير كل 10,000 كم"
         )
     )
 
-    fun libraryItemsForVehicle(vehicleModelId: String): List<SmartAdviceItem> {
+    fun libraryItemsForVehicle(
+        vehicleModelId: String,
+        vinMake: String = "",
+        vinModel: String = ""
+    ): List<SmartAdviceItem> {
+        val combined = "$vehicleModelId $vinMake $vinModel".lowercase()
         val modelSpecific = when {
-            vehicleModelId.startsWith("toyota_prado", ignoreCase = true) -> pradoItems
-            vehicleModelId.startsWith("kia_optima", ignoreCase = true) -> kiaOptimaItems
-            vehicleModelId.startsWith("jeep_cherokee", ignoreCase = true) -> jeepCherokeeItems
-            else -> havalH9Items
+            combined.contains("prado") || combined.contains("برادو") -> pradoItems
+            combined.contains("optima") || combined.contains("k5") || combined.contains("أوبتيما") -> kiaOptimaItems
+            combined.contains("cherokee") || combined.contains("شيروكي") -> jeepCherokeeItems
+            combined.contains("haval") || combined.contains("h9") -> havalH9Items
+            else -> emptyList()
         }
         return modelSpecific + commonItems
     }
 
     fun filterItems(
         vehicleModelId: String,
-        category: SmartAdviceCategory
+        category: SmartAdviceCategory,
+        vinMake: String = "",
+        vinModel: String = ""
     ): List<SmartAdviceItem> {
-        val all = libraryItemsForVehicle(vehicleModelId)
+        val all = libraryItemsForVehicle(vehicleModelId, vinMake, vinModel)
         return if (category == SmartAdviceCategory.ALL) all else all.filter { it.category == category }
     }
 
@@ -309,11 +413,16 @@ object SmartVehicleLibrary {
         weatherConditionAr: String?,
         mostConsumedMaintenanceTitleAr: String?,
         mostConsumedMaintenancePercent: Int,
-        recentlyShownIds: Set<String>
+        recentlyShownIds: Set<String>,
+        vinMake: String = "",
+        vinModel: String = ""
     ): SmartAdviceItem {
-        val catalog = libraryItemsForVehicle(vehicleModelId)
+        val catalog = libraryItemsForVehicle(vehicleModelId, vinMake, vinModel)
         val priorityId = when {
-            engineTempC >= 100 || gearboxTempC >= 98 || (weatherTempC != null && weatherTempC >= 43) ->
+            engineTempC >= 100 ->
+                if (vehicleModelId.startsWith("haval_h9")) "h9_intercooler_sand" else "specs_normal_engine_temp"
+            gearboxTempC >= 98 -> "specs_normal_gearbox_temp"
+            weatherTempC != null && weatherTempC >= 43 ->
                 if (vehicleModelId.startsWith("haval_h9")) "h9_intercooler_sand" else "weather_heat_alert"
             minTirePsi in 1..29 -> "care_tire_pressure_heat"
             weatherConditionAr?.contains("غبار") == true || weatherConditionAr?.contains("رمال") == true || weatherConditionAr?.contains("عاصف") == true -> "weather_dust_filter"

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brightness4
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -45,10 +47,12 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Tab
@@ -62,6 +66,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -80,7 +85,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,16 +151,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-enum class CustomizationSection {
-    ALL,
-    THEMES
-}
-
 @Composable
 fun CustomizationScreen(
     settings: CockpitSettings,
     screenMetrics: ScreenMetricsInfo,
-    selectedSection: CustomizationSection = CustomizationSection.ALL,
+    selectedSection: CustomizationSection = CustomizationSection.DEFAULT,
     onSelectSection: (CustomizationSection) -> Unit = {},
     isEditLayoutMode: Boolean,
     onToggleEditLayoutMode: (Boolean) -> Unit,
@@ -237,6 +239,7 @@ fun CustomizationScreen(
     hasLocationPermission: Boolean = false,
     hasGpsLock: Boolean = false,
     onOpenSmartLibrary: () -> Unit = {},
+    onOpenVinDialog: () -> Unit = {},
     onTriggerTestSmartBanner: () -> Unit = {},
     onToggleSmartTips: (Boolean) -> Unit = {},
     onToggleSmartAiAuto: (Boolean) -> Unit = {},
@@ -273,102 +276,262 @@ fun CustomizationScreen(
         )
     }
     val sceneRows = remember { CockpitBackgroundScene.entries.chunked(3) }
-    var themesSubFilter by remember { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
+    var themesSubFilter by rememberSaveable { mutableStateOf(0) } // 0 = الاثنين معاً, 1 = الثيمات فقط, 2 = الصور فقط
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val trimmedSearch = searchQuery.trim()
+    val isSearchActive = trimmedSearch.isNotEmpty()
+    val matchedCardKeys = remember(trimmedSearch) {
+        SettingsSearchHelper.matchingCardKeys(trimmedSearch)
+    }
+
+    fun showCard(key: SettingsCardKey): Boolean =
+        SettingsSearchHelper.isCardVisible(
+            card = key,
+            selectedSection = selectedSection,
+            searchQuery = trimmedSearch,
+            matchedKeys = matchedCardKeys
+        )
+
     val isDefaultLauncher by produceState(initialValue = false, context) {
         value = withContext(Dispatchers.IO) {
             LauncherUtils.isDefaultHomeLauncher(context)
         }
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(selectedSection) {
+    LaunchedEffect(selectedSection, isSearchActive) {
         listState.scrollToItem(0)
     }
 
-    LazyColumn(
-        state = listState,
+    Column(
         modifier = modifier
             .fillMaxSize()
             .testTag("customization_screen"),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Quick Top Section Switcher (Direct Themes vs All Settings)
-        item(key = "section_switcher") {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Pinned Search + Organized Sub-Tabs Navigation Header (always accessible without scrolling)
+        Surface(
+            color = cardGlassColor,
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_navigation_header")
         ) {
-            val themesTabSelected = selectedSection == CustomizationSection.THEMES
-            val allTabSelected = selectedSection == CustomizationSection.ALL
-            Surface(
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectSection(CustomizationSection.THEMES) }
-                    .testTag("customization_tab_themes"),
-                color = if (themesTabSelected) accent.primary else cardGlassColor,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    width = if (themesTabSelected) 1.5.dp else 1.dp,
-                    color = if (themesTabSelected) accent.primary else CockpitOutline
-                )
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Live Search Input across all Settings tabs
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "بحث في الإعدادات",
+                            tint = accent.primary
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("settings_search_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "مسح البحث",
+                                    tint = textColors.secondary
+                                )
+                            }
+                        }
+                    },
+                    placeholder = {
+                        Text(
+                            text = "ابحث في الإعدادات (الشاصي، الخط، الثيم، الشفافية، السرعة، OBD...)",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColors.secondary
+                        )
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent.primary,
+                        unfocusedBorderColor = CockpitOutline,
+                        focusedTextColor = textColors.heading,
+                        unfocusedTextColor = textColors.primary,
+                        focusedContainerColor = CockpitCardElevated.copy(alpha = 0.72f),
+                        unfocusedContainerColor = CockpitCardElevated.copy(alpha = 0.56f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .testTag("settings_search_input")
+                )
+
+                // Organized 6 Sub-Tabs Bar
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = "اختيار الثيم",
-                        tint = if (themesTabSelected) ObsidianBlack else accent.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    CustomizationSection.entries.forEach { section ->
+                        val isSelected = !isSearchActive && selectedSection == section
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    if (searchQuery.isNotEmpty()) searchQuery = ""
+                                    onSelectSection(section)
+                                }
+                                .testTag("customization_tab_${section.id}"),
+                            color = if (isSelected) accent.primary else CockpitCardElevated.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) accent.primary else CockpitOutline
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = section.icon,
+                                    contentDescription = section.titleAr,
+                                    tint = if (isSelected) ObsidianBlack else accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = section.titleAr,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = if (isSelected) ObsidianBlack else textColors.heading,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact status / active tab subtitle OR live search match count
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "اختيار الثيم (${ReadyThemePresets.presets.size})",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (themesTabSelected) ObsidianBlack else textColors.heading
+                        text = if (isSearchActive) {
+                            "نتائج البحث عن «$trimmedSearch»: ${matchedCardKeys.size} قسم"
+                        } else {
+                            "${selectedSection.titleAr} — ${selectedSection.subtitleAr}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSearchActive) accent.primary else textColors.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (isSearchActive) {
+                        Text(
+                            text = "إلغاء البحث",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accent.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { searchQuery = "" }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectSection(CustomizationSection.ALL) }
-                    .testTag("customization_tab_all"),
-                color = if (allTabSelected) accent.primary else cardGlassColor,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    width = if (allTabSelected) 1.5.dp else 1.dp,
-                    color = if (allTabSelected) accent.primary else CockpitOutline
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DashboardCustomize,
-                        contentDescription = "جميع الإعدادات",
-                        tint = if (allTabSelected) ObsidianBlack else accent.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "جميع الإعدادات",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = if (allTabSelected) ObsidianBlack else textColors.heading
-                    )
-                }
-            }
-        }
         }
 
-        if (selectedSection == CustomizationSection.ALL) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("customization_items_list"),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+        if (isSearchActive && matchedCardKeys.isEmpty()) {
+            item(key = "settings_search_empty") {
+                Surface(
+                    color = cardGlassColor,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(1.dp, CockpitOutline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_search_empty_state")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = accent.primary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Text(
+                            text = "لم نجد إعداداً يطابق «$trimmedSearch»",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = textColors.heading
+                        )
+                        Text(
+                            text = "جرّب البحث بكلمة أخرى أو اختر أحد الاختصارات السريعة:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColors.secondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SettingsSearchHelper.QUICK_SEARCH_SUGGESTIONS.forEach { suggestion ->
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { searchQuery = suggestion },
+                                    color = CockpitCardElevated,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = suggestion,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                            color = accent.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TAB 1: Vehicle Identity & Smart Advisor
+        if (showCard(SettingsCardKey.VEHICLE_HERO)) {
         // Vehicle Hero Banner with Editable Vehicle Name
         item(key = "vehicle_hero_banner") {
         Surface(
@@ -495,18 +658,34 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end VEHICLE_HERO
 
-        item(key = "topic_divider_system") {
-            SettingsTopicSectionHeader(
-                icon = Icons.Rounded.Home,
-                title = "النظام والشاشة الرئيسية والتحديثات",
-                subtitle = "تعيين الواجهة الافتراضية، التحديثات، واتصال OBD-II",
-                showTopDivider = false,
-                tag = "settings_topic_system"
+        // TAB 1: Smart Vehicle Library, VIN, Gemini AI Coach & Athkar Audio Controls
+        if (showCard(SettingsCardKey.SMART_COACH_ATHKAR)) {
+        item(key = "smart_coach_athkar_card") {
+            SmartCoachAndAthkarSettingsCard(
+                settings = settings,
+                cardGlassColor = cardGlassColor,
+                hasLocationPermission = hasLocationPermission,
+                hasGpsLock = hasGpsLock,
+                onOpenSmartLibrary = onOpenSmartLibrary,
+                onOpenVinDialog = onOpenVinDialog,
+                onTriggerTestSmartBanner = onTriggerTestSmartBanner,
+                onToggleSmartTips = onToggleSmartTips,
+                onToggleSmartAiAuto = onToggleSmartAiAuto,
+                onSmartIntervalChange = onSmartIntervalChange,
+                onToggleAthkarStartup = onToggleAthkarStartup,
+                onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
+                onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
+                onSaveHomeLocation = onSaveHomeLocation,
+                onClearHomeLocation = onClearHomeLocation,
+                onRequestLocationPermission = onRequestLocationPermission
             )
         }
+        } // end SMART_COACH_ATHKAR
 
-        // 0. Android Car Home Launcher Mode & Instant Revert
+        // TAB 6: Android Car Home Launcher Mode & Instant Revert
+        if (showCard(SettingsCardKey.HOME_LAUNCHER)) {
         item(key = "home_launcher_card") {
         Surface(
             color = cardGlassColor,
@@ -614,8 +793,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end HOME_LAUNCHER
 
-        // 0.05 In-App Auto-Updater (one-tap download & install)
+        // TAB 6: In-App Auto-Updater (one-tap download & install)
+        if (showCard(SettingsCardKey.APP_UPDATES)) {
         item(key = "app_update_card") {
             AppUpdateCard(
                 cardGlassColor = cardGlassColor,
@@ -627,8 +808,10 @@ fun CustomizationScreen(
                 onInstallViaFallback = onInstallUpdateFallback
             )
         }
+        } // end APP_UPDATES
 
-        // 0.1 OBD-II Multi-Adapter Connection (HAVAL H9 + Auto-Connect)
+        // TAB 1: OBD-II Multi-Adapter Connection (Auto-Connect)
+        if (showCard(SettingsCardKey.OBD2_CONNECTION)) {
         item(key = "obd2_connection_card") {
             Obd2ConnectionCard(
                 settings = settings,
@@ -640,17 +823,10 @@ fun CustomizationScreen(
                 onDisconnect = onDisconnectObd
             )
         }
+        } // end OBD2_CONNECTION
 
-        item(key = "topic_divider_layout") {
-            SettingsTopicSectionHeader(
-                icon = Icons.Rounded.AspectRatio,
-                title = "أبعاد الشاشة وتخطيط التبويبات",
-                subtitle = "تكييف مقاس الشاشة وترتيب الأيقونات والتنقل",
-                tag = "settings_topic_layout"
-            )
-        }
-
-        // 0.2 Screen Dimensions, Top Bar Alignment/Size/Auto Mode & All-Screen Adaptation
+        // TAB 4: Screen Dimensions, Top Bar Alignment/Size/Auto Mode & All-Screen Adaptation
+        if (showCard(SettingsCardKey.SCREEN_DIMENSIONS)) {
         item(key = "screen_dimensions_card") {
         Surface(
             color = cardGlassColor,
@@ -710,8 +886,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end SCREEN_DIMENSIONS
 
-        // 0.5 Easy Tab & Icon Management + Quick Navigation
+        // TAB 4: Easy Tab & Icon Management + Quick Navigation
+        if (showCard(SettingsCardKey.LAYOUT_EDITOR)) {
         item(key = "settings_layout_editor_card") {
         Surface(
             color = cardGlassColor,
@@ -771,18 +949,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end LAYOUT_EDITOR
 
-        item(key = "topic_divider_appearance") {
-            SettingsTopicSectionHeader(
-                icon = Icons.Rounded.Palette,
-                title = "المظهر والثيمات والألوان والخطوط",
-                subtitle = "الثيمات، صور الخلفية، الألوان، الشفافية، ونوع الخط",
-                tag = "settings_topic_appearance"
-            )
-        }
-        } // end ALL pre-themes settings
-
-        if (selectedSection == CustomizationSection.THEMES) {
+        // TAB 2: Themes & Independent Background Wallpapers
+        if (!isSearchActive && selectedSection == CustomizationSection.THEMES) {
             item(key = "themes_subfilter_bar") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -826,7 +996,7 @@ fun CustomizationScreen(
         }
 
         // 1. 15 Full UI + Icon + Shape Themes (completely independent from background wallpaper photos)
-        if (selectedSection == CustomizationSection.ALL || themesSubFilter != 2) {
+        if (showCard(SettingsCardKey.THEMES_PRESETS) && (isSearchActive || themesSubFilter != 2)) {
             item(key = "themes_presets_header") {
                 Surface(
                     color = cardGlassColor,
@@ -928,8 +1098,10 @@ fun CustomizationScreen(
                     }
                 }
             }
+        }
 
-            // 1.1 Unified Color Customization for ALL 15 Themes + Top / Middle / Bottom Bars Together
+        // TAB 3: Unified Color Customization for ALL 15 Themes + Top / Middle / Bottom Bars Together
+        if (showCard(SettingsCardKey.UNIFIED_THEME_COLORS)) {
             item(key = "unified_theme_colors_card") {
                 UnifiedThemeAndBarsColorCard(
                     settings = settings,
@@ -942,8 +1114,10 @@ fun CustomizationScreen(
                     onResetCustomColorsToDefault = onResetCustomColorsToDefault
                 )
             }
+        }
 
-            // 1.15 Unified Icon & Tab Size Controls for ALL 15 Themes (Top / Middle / Bottom Bars + All Together)
+        // TAB 4: Unified Icon & Tab Size Controls for ALL 15 Themes (Top / Middle / Bottom Bars + All Together)
+        if (showCard(SettingsCardKey.UNIFIED_BARS_SIZE)) {
             item(key = "unified_bars_size_card") {
                 UnifiedBarsIconAndTabSizeCard(
                     settings = settings,
@@ -957,8 +1131,8 @@ fun CustomizationScreen(
             }
         }
 
-        // 1.2 Independent 15 Background Photos Switcher (changes background image only!)
-        if (selectedSection == CustomizationSection.ALL || themesSubFilter != 1) {
+        // TAB 2: Independent 15 Background Photos Switcher (changes background image only!)
+        if (showCard(SettingsCardKey.BACKGROUND_SCENES) && (isSearchActive || themesSubFilter != 1)) {
             item(key = "background_scenes_header") {
                 Surface(
                     color = cardGlassColor,
@@ -1054,41 +1228,8 @@ fun CustomizationScreen(
             }
         }
 
-        if (selectedSection == CustomizationSection.THEMES) {
-            item(key = "open_all_settings_from_themes") {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelectSection(CustomizationSection.ALL) }
-                    .testTag("open_all_settings_from_themes"),
-                color = cardGlassColor,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.50f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DashboardCustomize,
-                        contentDescription = null,
-                        tint = accent.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "فتح باقي الإعدادات والأدوات",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent.primary
-                    )
-                }
-            }
-            }
-        } else {
-        // 1.5 Typography, Boldness & Font Color Customization
+        // TAB 3: Typography, Boldness & Font Color Customization
+        if (showCard(SettingsCardKey.TYPOGRAPHY)) {
         item(key = "typography_card") {
         Surface(
             color = cardGlassColor,
@@ -1229,8 +1370,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end TYPOGRAPHY
 
-        // 2. Customize Colors of All Tabs
+        // TAB 3: Customize Colors of All Tabs
+        if (showCard(SettingsCardKey.TAB_COLORS)) {
         item(key = "tab_colors_card") {
         Surface(
             color = cardGlassColor,
@@ -1356,8 +1499,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end TAB_COLORS
 
-        // 2.5 Transparency & HUD/Tab Glass Backgrounds
+        // TAB 3: Transparency & HUD/Tab Glass Backgrounds
+        if (showCard(SettingsCardKey.TRANSPARENCY_EYE_COMFORT)) {
         item(key = "transparency_card") {
         val combinedAlpha = ((settings.hudBackgroundAlpha + settings.tabBackgroundAlpha) / 2f).coerceIn(0.05f, 0.85f)
         Surface(
@@ -1494,8 +1639,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end TRANSPARENCY_EYE_COMFORT
 
-        // 3. General Accent Theme
+        // TAB 3: General Accent Theme
+        if (showCard(SettingsCardKey.ACCENT_THEME)) {
         item(key = "accent_theme_card") {
         Surface(
             color = cardGlassColor,
@@ -1551,17 +1698,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end ACCENT_THEME
 
-        item(key = "topic_divider_gauges_safety") {
-            SettingsTopicSectionHeader(
-                icon = Icons.Rounded.Speed,
-                title = "الطقس والعدادات وتنبيهات الأمان",
-                subtitle = "شكل الطقس، عداد السرعة، تنبيه السرعة، والحرارة والإطارات",
-                tag = "settings_topic_gauges_safety"
-            )
-        }
-
-        // 3.5 Weather Icon Style & Full-Screen Atmospheric Effects
+        // TAB 5: Weather Icon Style & Full-Screen Atmospheric Effects
+        if (showCard(SettingsCardKey.WEATHER_VISUALS)) {
         item(key = "weather_visuals_card") {
         Surface(
             color = cardGlassColor,
@@ -1691,8 +1831,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end WEATHER_VISUALS
 
-        // 4. Speedometer Style & Size + Compass Size + Trip Scale
+        // TAB 5: Speedometer Style & Size + Compass Size + Trip Scale
+        if (showCard(SettingsCardKey.SPEEDOMETER)) {
         item(key = "speedometer_card") {
         Surface(
             color = cardGlassColor,
@@ -1914,8 +2056,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end SPEEDOMETER
 
-        // 5. GPS Speed Limit Alert, 10s Alarm / 30s Banner, Eye Comfort & Units
+        // TAB 5: GPS Speed Limit Alert, 10s Alarm / 30s Banner & Tire Units
+        if (showCard(SettingsCardKey.ALERTS_UNITS)) {
         item(key = "alerts_units_card") {
         Surface(
             color = cardGlassColor,
@@ -2086,8 +2230,10 @@ fun CustomizationScreen(
             }
         }
         }
+        } // end ALERTS_UNITS
 
-        // 5.5 Engine / Gearbox Temp & Tire Pressure Safety Alerts
+        // TAB 5: Engine / Gearbox Temp & Tire Pressure Safety Alerts
+        if (showCard(SettingsCardKey.SAFETY_THRESHOLDS)) {
         item(key = "safety_thresholds_card") {
         Surface(
             color = cardGlassColor,
@@ -2217,38 +2363,9 @@ fun CustomizationScreen(
             }
         }
         }
-
-        item(key = "topic_divider_smart_athkar") {
-            SettingsTopicSectionHeader(
-                icon = Icons.Rounded.SmartToy,
-                title = "المكتبة الذكية والأذكار والذكاء الاصطناعي",
-                subtitle = "التنبيهات الصوتية، دعاء الخروج من المنزل، ونصائح القيادة الذكية",
-                tag = "settings_topic_smart_athkar"
-            )
-        }
-
-        // 5.6 Smart Vehicle Library, Gemini AI Coach & Athkar Audio Controls
-        item(key = "smart_coach_athkar_card") {
-            SmartCoachAndAthkarSettingsCard(
-                settings = settings,
-                cardGlassColor = cardGlassColor,
-                hasLocationPermission = hasLocationPermission,
-                hasGpsLock = hasGpsLock,
-                onOpenSmartLibrary = onOpenSmartLibrary,
-                onTriggerTestSmartBanner = onTriggerTestSmartBanner,
-                onToggleSmartTips = onToggleSmartTips,
-                onToggleSmartAiAuto = onToggleSmartAiAuto,
-                onSmartIntervalChange = onSmartIntervalChange,
-                onToggleAthkarStartup = onToggleAthkarStartup,
-                onToggleAthkarScreenAudio = onToggleAthkarScreenAudio,
-                onToggleAthkarScreenBanner = onToggleAthkarScreenBanner,
-                onSaveHomeLocation = onSaveHomeLocation,
-                onClearHomeLocation = onClearHomeLocation,
-                onRequestLocationPermission = onRequestLocationPermission
-            )
-        }
-        } // end ALL post-themes settings
-    }
+        } // end SAFETY_THRESHOLDS
+        } // end LazyColumn
+    } // end root Column
 
     if (showEditNameDialog) {
         AlertDialog(
@@ -3245,6 +3362,7 @@ private fun SmartCoachAndAthkarSettingsCard(
     hasLocationPermission: Boolean,
     hasGpsLock: Boolean,
     onOpenSmartLibrary: () -> Unit,
+    onOpenVinDialog: () -> Unit,
     onTriggerTestSmartBanner: () -> Unit,
     onToggleSmartTips: (Boolean) -> Unit,
     onToggleSmartAiAuto: (Boolean) -> Unit,
@@ -3260,6 +3378,10 @@ private fun SmartCoachAndAthkarSettingsCard(
     val textColors = LocalCockpitTextColors.current
     val context = LocalContext.current
     val hasSavedHome = settings.homeLatitude != null && settings.homeLongitude != null
+    val hasSavedVin = settings.vehicleVin.isNotBlank()
+    val vinSummary = listOf(settings.vinDecodedMake, settings.vinDecodedModel, settings.vinDecodedYear)
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
 
     Surface(
         color = cardGlassColor,
@@ -3279,6 +3401,81 @@ private fun SmartCoachAndAthkarSettingsCard(
                 saveTag = "save_smart_coach_button",
                 toastText = "تم حفظ إعدادات النصائح الذكية والأذكار ✓"
             )
+
+            // Vehicle VIN registration status card (optional)
+            Surface(
+                color = CockpitCardElevated,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (hasSavedVin) StatusOptimal.copy(alpha = 0.55f) else accent.primary.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenVinDialog)
+                    .testTag("settings_vin_profile_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                (if (hasSavedVin) StatusOptimal else accent.primary).copy(alpha = 0.16f)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCode2,
+                            contentDescription = "رقم الشاصي",
+                            tint = if (hasSavedVin) StatusOptimal else accent.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (hasSavedVin) "رقم الشاصي (VIN) مسجل ومفعّل ✓" else "رقم الشاصي (VIN) — اختياري",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (hasSavedVin) StatusOptimal else textColors.heading
+                        )
+                        Text(
+                            text = if (hasSavedVin) {
+                                buildString {
+                                    append(settings.vehicleVin)
+                                    if (vinSummary.isNotBlank()) append(" • $vinSummary")
+                                }
+                            } else {
+                                "أدخل رقم الشاصي لتفعيل المواصفات الدقيقة (حرارة المكينة، القير، وضغط الكفرات)"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                    }
+                    Surface(
+                        color = accent.primary.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (hasSavedVin) "تعديل" else "إدخال",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

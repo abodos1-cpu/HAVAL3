@@ -1154,6 +1154,19 @@ class ExampleUnitTest {
                 newUnknownAiException("Something unexpected happened.", IllegalStateException("HTTP 403 App Check token invalid"))
             ).contains("App Check")
         )
+        // Regression test: kotlinx JsonDecodingException extends IllegalArgumentException; SSE EOF '{' must trigger unary/model failover
+        class SimulatedJsonDecodingException(msg: String) : IllegalArgumentException(msg)
+        val sseJsonEof = newUnknownAiException(
+            "Something unexpected happened.",
+            SimulatedJsonDecodingException("Expected end of the object '}', but had 'EOF' instead at path: \$\nJSON input: {")
+        )
+        assertTrue(VehicleSmartAdvisorService.isTransientAiFailure(sseJsonEof))
+        assertTrue(VehicleSmartAdvisorService.formatAiFailureMessageAr(sseJsonEof).contains("الإنترنت"))
+        assertFalse(
+            VehicleSmartAdvisorService.isTransientAiFailure(
+                newUnknownAiException("Invalid request", IllegalArgumentException("Bad prompt argument"))
+            )
+        )
 
         // 8. Male Arabic TTS voice ranking & calm Athkar phrasing
         val selectedVoice = selectPreferredMaleArabicVoiceName(
@@ -1244,5 +1257,179 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun vinDecodingReferenceSpecsAndExpandedAdvisorWork() {
+        // 1. Offline ISO 3779 decoding & strict validation
+        val pradoVin = com.example.data.advisor.VehicleVinDecoder.decodeOffline("jtebu3fj5nk123456")
+        assertTrue(pradoVin.isValidFormat)
+        assertEquals("JTEBU3FJ5NK123456", pradoVin.normalizedVin)
+        assertEquals("Toyota", pradoVin.makeEn)
+        assertEquals("تويوتا", pradoVin.makeAr)
+        assertEquals("2022", pradoVin.modelYear)
+        assertEquals("اليابان", pradoVin.countryAr)
+
+        val havalVin = com.example.data.advisor.VehicleVinDecoder.decodeOffline("LGWFF7A56NH000123")
+        assertTrue(havalVin.isValidFormat)
+        assertEquals("هافال / جريت وول", havalVin.makeAr)
+        assertEquals("الصين", havalVin.countryAr)
+        assertEquals("2022", havalVin.modelYear)
+
+        val jeepVin = com.example.data.advisor.VehicleVinDecoder.decodeOffline("1C4PJLAB5GW123456")
+        assertTrue(jeepVin.isValidFormat)
+        assertEquals("Jeep", jeepVin.makeEn)
+        assertEquals("جيب", jeepVin.makeAr)
+        assertEquals("2016", jeepVin.modelYear)
+        assertEquals("الولايات المتحدة", jeepVin.countryAr)
+
+        val invalidShort = com.example.data.advisor.VehicleVinDecoder.decodeOffline("JTEBU3FJ5")
+        assertFalse(invalidShort.isValidFormat)
+        assertNotNull(invalidShort.errorAr)
+
+        val invalidLetterO = com.example.data.advisor.VehicleVinDecoder.decodeOffline("1C4PJLAB5GW12345O")
+        assertFalse(invalidLetterO.isValidFormat)
+        assertTrue(invalidLetterO.errorAr?.contains("O") == true)
+
+        // 2. NHTSA vPIC JSON merging (full confirmed vs GCC make-only)
+        val nhtsaFullJson = """
+            {"Results":[{"Make":"JEEP","Model":"Cherokee","ModelYear":"2016","DisplacementL":"3.2","EngineCylinders":"6","Turbo":"No","FuelTypePrimary":"Gasoline","DriveType":"4WD"}]}
+        """.trimIndent()
+        val mergedJeep = com.example.data.advisor.VehicleVinDecoder.mergeNhtsaResponse(jeepVin, nhtsaFullJson)
+        assertTrue(mergedJeep.isModelConfirmedByRegistry)
+        assertEquals("Cherokee", mergedJeep.model)
+        assertTrue(mergedJeep.engineSummary.contains("3.2L"))
+        assertTrue(mergedJeep.engineSummary.contains("6"))
+
+        val nhtsaEmptyModelJson = """{"Results":[{"Make":"GREAT WALL","Model":"","ModelYear":"2022"}]}"""
+        val mergedHaval = com.example.data.advisor.VehicleVinDecoder.mergeNhtsaResponse(havalVin, nhtsaEmptyModelJson)
+        assertFalse(mergedHaval.isModelConfirmedByRegistry)
+        assertEquals("2022", mergedHaval.modelYear)
+
+        // 3. Verified baseline reference specs & JSON round-trip
+        val pradoSpecs = com.example.data.advisor.VehicleVinDecoder.fallbackReferenceSpecs(
+            vehicleDisplayName = "تويوتا برادو",
+            vehicleModelId = "toyota_prado_2022",
+            vinMake = "تويوتا",
+            vinModel = "برادو",
+            vinYear = "2022"
+        )
+        assertTrue(pradoSpecs.normalEngineTempAr.contains("85"))
+        assertTrue(pradoSpecs.normalGearboxTempAr.contains("70"))
+        assertTrue(pradoSpecs.recommendedTirePsiAr.contains("PSI"))
+        val roundTripped = com.example.data.advisor.VehicleReferenceSpecs.fromJsonStringOrNull(pradoSpecs.toJsonString())
+        assertEquals(pradoSpecs, roundTripped)
+
+        // 4. AI structured vehicle specs JSON parsing & VIN prompt inclusion
+        val aiSpecsJson = """
+            {
+              "vehicleTitleAr": "جيب شيروكي 2016",
+              "normalEngineTempAr": "90°C – 104°C طبيعي",
+              "normalGearboxTempAr": "72°C – 96°C لقير ZF 9HP",
+              "recommendedTirePsiAr": "35 PSI بارداً (تحقق من ملصق باب السائق)",
+              "engineOilSpecAr": "5W-20 تخليقي MS-6395 كل 7,000 كم",
+              "gearboxOilSpecAr": "Mopar 8&9 Speed ATF كل 60,000 كم",
+              "coolantAndBatteryAr": "Mopar OAT البنفسجي • البطارية 12.6V",
+              "commonIssuesSummaryAr": "تفقد مبرد الزيت والترموستات وتحديث TCM",
+              "sourcesNoteAr": "كتيب مالك جيب شيروكي KL ومواصفات Mopar"
+            }
+        """.trimIndent()
+        val parsedSpecs = VehicleSmartAdvisorService.parseStructuredSpecsJson(aiSpecsJson)
+        assertEquals("جيب شيروكي 2016", parsedSpecs.vehicleTitleAr)
+        assertTrue(parsedSpecs.isAiVerifiedForVin)
+
+        val vinCtx = VehicleAdvicePromptContext(
+            vehicleDisplayName = "جيب شيروكي 2016",
+            vehicleModelId = "jeep_cherokee_2015",
+            odometerKm = 118_000.0,
+            speedKmh = 80,
+            engineTempC = 95,
+            gearboxTempC = 84,
+            minTirePsi = 35,
+            batteryVolts = 14.2f,
+            weatherTempC = 42,
+            weatherConditionAr = "مشمس حار",
+            weatherWindKmh = 14,
+            topDueMaintenanceSummaryAr = "زيت المحرك (50%)",
+            vehicleVin = "1C4PJLAB5GW123456",
+            vinMake = "جيب",
+            vinModel = "Cherokee",
+            vinYear = "2016",
+            vinEngine = "3.2L • 6 سلندر",
+            vinCountry = "الولايات المتحدة"
+        )
+        val specsPrompt = VehicleSmartAdvisorService().buildSpecsReportPrompt(vinCtx)
+        assertTrue(specsPrompt.contains("1C4PJLAB5GW123456"))
+        assertTrue(specsPrompt.contains("Cherokee"))
+
+        // 5. Expanded Smart Library matches VIN make/model even on default visual model
+        val vinMatchedPradoItems = SmartVehicleLibrary.libraryItemsForVehicle(
+            vehicleModelId = "haval_h9_2022",
+            vinMake = "تويوتا",
+            vinModel = "برادو"
+        )
+        assertTrue(vinMatchedPradoItems.any { it.id == "prado_4wd_exercise" })
+        assertTrue(vinMatchedPradoItems.any { it.id == "prado_atf_fuel_filter" })
+        assertTrue(vinMatchedPradoItems.any { it.id == "specs_normal_engine_temp" })
+        assertTrue(vinMatchedPradoItems.any { it.id == "specs_normal_gearbox_temp" })
+    }
+
+    @Test
+    fun settingsTabsAndArabicSearchWork() {
+        // 1. All 6 cohesive settings tabs are populated and balanced
+        assertEquals(6, com.example.ui.screens.CustomizationSection.entries.size)
+        com.example.ui.screens.CustomizationSection.entries.forEach { section ->
+            val cardsInSection = com.example.ui.screens.SettingsCardKey.entries.filter { it.section == section }
+            assertTrue("Section ${section.id} should not be empty", cardsInSection.isNotEmpty())
+        }
+
+        // 2. Arabic normalization handles hamza, taa marbuta, alif maqsura, and diacritics
+        assertEquals(
+            com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الأذكار"),
+            com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الاذكار")
+        )
+        assertEquals(
+            com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الشفافية"),
+            com.example.ui.screens.SettingsSearchHelper.normalizeArabicSearchText("الشفافيه")
+        )
+
+        // 3. Cross-tab search finds exact settings cards in Arabic and English
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("رقم الشاصي")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("VIN")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.SMART_COACH_ATHKAR in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("اذكار")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.OBD2_CONNECTION in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("OBD")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.SAFETY_THRESHOLDS in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("حرارة القير")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.THEMES_PRESETS in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("ثيمات")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.TYPOGRAPHY in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("الخط")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsCardKey.APP_UPDATES in
+                com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("تحديث")
+        )
+        assertTrue(
+            com.example.ui.screens.SettingsSearchHelper.matchingCardKeys("كلمةغيرموجودة12345").isEmpty()
+        )
+    }
 }
+
+
 

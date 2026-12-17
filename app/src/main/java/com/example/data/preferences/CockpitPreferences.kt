@@ -540,7 +540,17 @@ data class CockpitSettings(
     val athkarScreenToggleAudioEnabled: Boolean = true,
     val athkarScreenBannerEnabled: Boolean = true,
     val homeLatitude: Double? = null,
-    val homeLongitude: Double? = null
+    val homeLongitude: Double? = null,
+    val vehicleVin: String = "",
+    val vinDecodedMake: String = "",
+    val vinDecodedModel: String = "",
+    val vinDecodedYear: String = "",
+    val vinDecodedEngine: String = "",
+    val vinDecodedCountry: String = "",
+    val vinDecodedSource: String = "",
+    val vinOnboardingSeen: Boolean = false,
+    val vinLastReminderEpochDay: Long = 0L,
+    val vinSpecsReportJson: String = ""
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -676,6 +686,16 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ATHKAR_SCREEN_BANNER_ENABLED = booleanPreferencesKey("athkar_screen_banner_enabled")
         val HOME_LATITUDE = doublePreferencesKey("home_latitude")
         val HOME_LONGITUDE = doublePreferencesKey("home_longitude")
+        val VEHICLE_VIN = stringPreferencesKey("vehicle_vin")
+        val VIN_DECODED_MAKE = stringPreferencesKey("vin_decoded_make")
+        val VIN_DECODED_MODEL = stringPreferencesKey("vin_decoded_model")
+        val VIN_DECODED_YEAR = stringPreferencesKey("vin_decoded_year")
+        val VIN_DECODED_ENGINE = stringPreferencesKey("vin_decoded_engine")
+        val VIN_DECODED_COUNTRY = stringPreferencesKey("vin_decoded_country")
+        val VIN_DECODED_SOURCE = stringPreferencesKey("vin_decoded_source")
+        val VIN_ONBOARDING_SEEN = booleanPreferencesKey("vin_onboarding_seen")
+        val VIN_LAST_REMINDER_EPOCH_DAY = longPreferencesKey("vin_last_reminder_epoch_day")
+        val VIN_SPECS_REPORT_JSON = stringPreferencesKey("vin_specs_report_json")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -911,7 +931,17 @@ class CockpitPreferencesRepository(private val context: Context) {
             homeLongitude = prefs[Keys.HOME_LONGITUDE]?.takeIf {
                 it.isFinite() && it in -180.0..180.0 &&
                     prefs[Keys.HOME_LATITUDE]?.let { lat -> lat.isFinite() && lat in -90.0..90.0 } == true
-            }
+            },
+            vehicleVin = prefs[Keys.VEHICLE_VIN].orEmpty().trim().take(17),
+            vinDecodedMake = prefs[Keys.VIN_DECODED_MAKE].orEmpty().trim().take(48),
+            vinDecodedModel = prefs[Keys.VIN_DECODED_MODEL].orEmpty().trim().take(48),
+            vinDecodedYear = prefs[Keys.VIN_DECODED_YEAR].orEmpty().trim().take(8),
+            vinDecodedEngine = prefs[Keys.VIN_DECODED_ENGINE].orEmpty().trim().take(64),
+            vinDecodedCountry = prefs[Keys.VIN_DECODED_COUNTRY].orEmpty().trim().take(40),
+            vinDecodedSource = prefs[Keys.VIN_DECODED_SOURCE].orEmpty().trim().take(64),
+            vinOnboardingSeen = prefs[Keys.VIN_ONBOARDING_SEEN] ?: false,
+            vinLastReminderEpochDay = (prefs[Keys.VIN_LAST_REMINDER_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
+            vinSpecsReportJson = prefs[Keys.VIN_SPECS_REPORT_JSON].orEmpty()
         )
     }
 
@@ -1811,5 +1841,68 @@ class CockpitPreferencesRepository(private val context: Context) {
             it.remove(Keys.HOME_LATITUDE)
             it.remove(Keys.HOME_LONGITUDE)
         }
+    }
+
+    suspend fun saveVehicleVinProfile(
+        vin: String,
+        make: String,
+        model: String,
+        year: String,
+        engine: String,
+        country: String,
+        source: String,
+        updateVehicleDisplayName: Boolean = true
+    ) {
+        val cleanVin = com.example.data.advisor.VehicleVinDecoder.normalizeVin(vin)
+        val cleanMake = make.trim().take(48)
+        val cleanModel = model.trim().take(48)
+        val cleanYear = year.trim().take(8)
+        val cleanEngine = engine.trim().take(64)
+        val cleanCountry = country.trim().take(40)
+        val cleanSource = source.trim().take(64)
+        val combinedName = listOf(cleanMake, cleanModel, cleanYear)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+            .take(48)
+        updatePrefs {
+            it[Keys.VEHICLE_VIN] = cleanVin
+            it[Keys.VIN_DECODED_MAKE] = cleanMake
+            it[Keys.VIN_DECODED_MODEL] = cleanModel
+            it[Keys.VIN_DECODED_YEAR] = cleanYear
+            it[Keys.VIN_DECODED_ENGINE] = cleanEngine
+            it[Keys.VIN_DECODED_COUNTRY] = cleanCountry
+            it[Keys.VIN_DECODED_SOURCE] = cleanSource
+            it[Keys.VIN_ONBOARDING_SEEN] = true
+            it.remove(Keys.VIN_SPECS_REPORT_JSON)
+            if (updateVehicleDisplayName && combinedName.isNotBlank()) {
+                it[Keys.VEHICLE_NAME] = combinedName
+            }
+        }
+    }
+
+    suspend fun clearVehicleVinProfile() {
+        updatePrefs {
+            it.remove(Keys.VEHICLE_VIN)
+            it.remove(Keys.VIN_DECODED_MAKE)
+            it.remove(Keys.VIN_DECODED_MODEL)
+            it.remove(Keys.VIN_DECODED_YEAR)
+            it.remove(Keys.VIN_DECODED_ENGINE)
+            it.remove(Keys.VIN_DECODED_COUNTRY)
+            it.remove(Keys.VIN_DECODED_SOURCE)
+            it.remove(Keys.VIN_SPECS_REPORT_JSON)
+        }
+    }
+
+    suspend fun markVinOnboardingSeen() {
+        updatePrefs { it[Keys.VIN_ONBOARDING_SEEN] = true }
+    }
+
+    suspend fun markVinReminderShownToday(epochDay: Long) {
+        updatePrefs { it[Keys.VIN_LAST_REMINDER_EPOCH_DAY] = epochDay.coerceAtLeast(0L) }
+    }
+
+    suspend fun saveVinSpecsReportJson(json: String) {
+        updatePrefs { it[Keys.VIN_SPECS_REPORT_JSON] = json.take(4096) }
     }
 }

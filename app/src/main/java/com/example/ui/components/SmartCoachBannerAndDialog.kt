@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Verified
@@ -92,6 +93,7 @@ import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.VehicleSpecsUiState
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.ui.SmartCoachBannerState
@@ -128,6 +130,7 @@ fun SmartFiveSecondBannerOverlay(
             val badgeAccent = when {
                 isWarning -> StatusCritical
                 banner.isAthkar -> StatusOptimal
+                banner.isVinReminder -> accent.primary
                 isAi -> accent.secondary
                 else -> accent.primary
             }
@@ -188,6 +191,7 @@ fun SmartFiveSecondBannerOverlay(
                                     imageVector = when {
                                         isWarning -> Icons.Rounded.WarningAmber
                                         banner.isAthkar -> Icons.Rounded.NotificationsActive
+                                        banner.isVinReminder -> Icons.Rounded.QrCode2
                                         isAi -> Icons.Rounded.AutoAwesome
                                         else -> Icons.Rounded.Lightbulb
                                     },
@@ -279,7 +283,10 @@ fun SmartVehicleLibraryDialog(
     onSaveHomeLocation: () -> Boolean,
     onClearHomeLocation: () -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    vehicleSpecsState: VehicleSpecsUiState = VehicleSpecsUiState.Idle,
+    onOpenVinDialog: () -> Unit = {},
+    onRefreshVehicleSpecs: () -> Unit = {}
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
@@ -287,8 +294,18 @@ fun SmartVehicleLibraryDialog(
     var selectedCategory by rememberSaveable { mutableStateOf(SmartAdviceCategory.ALL) }
     var customAiTopic by rememberSaveable { mutableStateOf("") }
 
-    val libraryItems = remember(settings.selectedVehicleModelId, selectedCategory) {
-        SmartVehicleLibrary.filterItems(settings.selectedVehicleModelId, selectedCategory)
+    val libraryItems = remember(
+        settings.selectedVehicleModelId,
+        settings.vinDecodedMake,
+        settings.vinDecodedModel,
+        selectedCategory
+    ) {
+        SmartVehicleLibrary.filterItems(
+            vehicleModelId = settings.selectedVehicleModelId,
+            category = selectedCategory,
+            vinMake = settings.vinDecodedMake,
+            vinModel = settings.vinDecodedModel
+        )
     }
 
     val dialogGlass = resolveHudGlassColor(
@@ -431,7 +448,18 @@ fun SmartVehicleLibraryDialog(
                             }
                         }
 
-                        // 2. Live Gemini AI Smart Advisor Card
+                        // 2. Accurate Multi-Source Vehicle Reference Specs Card (VIN-linked)
+                        item(key = "vehicle_reference_specs_panel") {
+                            VehicleReferenceSpecsCard(
+                                settings = settings,
+                                isInternetConnected = isInternetConnected,
+                                specsState = vehicleSpecsState,
+                                onOpenVinDialog = onOpenVinDialog,
+                                onRefreshVehicleSpecs = onRefreshVehicleSpecs
+                            )
+                        }
+
+                        // 3. Live Gemini AI Smart Advisor Card
                         item(key = "gemini_ai_advisor_panel") {
                             GeminiSmartAdvisorCard(
                                 isInternetConnected = isInternetConnected,
@@ -809,6 +837,8 @@ private fun GeminiSmartAdvisorCard(
     val quickTopics = remember {
         listOf(
             "تحليل حالة سيارتي الآن",
+            "حرارة المكينة والقير الطبيعية لسيارتي",
+            "ضغط الكفرات الموصى به وزيت المحرك",
             "أهم مشاكل طرازي وكيف أتجنبها",
             "جدول الصيانة الدورية الأنسب لعداد سيارتي",
             "نصيحة تجهيز للسفر والجو الحار"

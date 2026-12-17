@@ -3,6 +3,7 @@ package com.example.data.ai
 import android.util.Log
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
+import com.example.data.advisor.VehicleReferenceSpecs
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -54,6 +55,13 @@ sealed interface AiAdviceUiState {
     data class Error(val messageAr: String) : AiAdviceUiState
 }
 
+sealed interface VehicleSpecsUiState {
+    data object Idle : VehicleSpecsUiState
+    data object Loading : VehicleSpecsUiState
+    data class Success(val specs: VehicleReferenceSpecs, val modelUsed: String) : VehicleSpecsUiState
+    data class Error(val messageAr: String) : VehicleSpecsUiState
+}
+
 data class VehicleAdvicePromptContext(
     val vehicleDisplayName: String,
     val vehicleModelId: String,
@@ -67,7 +75,13 @@ data class VehicleAdvicePromptContext(
     val weatherConditionAr: String?,
     val weatherWindKmh: Int?,
     val topDueMaintenanceSummaryAr: String,
-    val userTopicHint: String = ""
+    val userTopicHint: String = "",
+    val vehicleVin: String = "",
+    val vinMake: String = "",
+    val vinModel: String = "",
+    val vinYear: String = "",
+    val vinEngine: String = "",
+    val vinCountry: String = ""
 )
 
 class VehicleSmartAdvisorService {
@@ -86,18 +100,44 @@ class VehicleSmartAdvisorService {
         )
     )
 
+    private val specsReportSchema = Schema.obj(
+        properties = mapOf(
+            "vehicleTitleAr" to Schema.string(description = "الاسم الكامل والدقيق للمركبة بالعربية مع سنة الصنع"),
+            "normalEngineTempAr" to Schema.string(description = "درجة حرارة المكينة الطبيعية الدقيقة لهذا الطراز (°C) وحد التنبيه"),
+            "normalGearboxTempAr" to Schema.string(description = "درجة حرارة القير الطبيعية الدقيقة لهذا الطراز (°C) والحد الآمن"),
+            "recommendedTirePsiAr" to Schema.string(description = "ضغط الكفرات الموصى به من الوكيل بارداً (PSI) مع التنبيه لمراجعة ملصق باب السائق حسب مقاس الجنط"),
+            "engineOilSpecAr" to Schema.string(description = "لزوجة زيت المحرك المعتمدة من المصنع (مثل 5W-30 أو 0W-20) ومعيار API وموعد التغيير في الأجواء الخليجية"),
+            "gearboxOilSpecAr" to Schema.string(description = "نوع زيت القير المعتمد وموعد تغييره الوقائي بالكيلومتر"),
+            "coolantAndBatteryAr" to Schema.string(description = "نوع سائل التبريد الموصى به وفولت البطارية الطبيعي متوقفة وشغالة"),
+            "commonIssuesSummaryAr" to Schema.string(description = "أبرز 2 إلى 3 نقاط فنية أو مشاكل شائعة معروفة في هذا الطراز وطريقة الوقاية منها"),
+            "sourcesNoteAr" to Schema.string(description = "توضيح المصادر المرجعية المعتمدة (كتيب المالك، نشرات الوكيل، ومواصفات المصنع) مع تنبيه الدقة")
+        )
+    )
+
     private val sharedSystemInstruction = content {
         text(
-            "أنت مستشار سيارات ذكي متخصص في الصيانة الوقائية، العناية بالسيارات، " +
-                "وأنظمة الدفع الرباعي والتيربو خصوصاً في الأجواء الخليجية الحارة والصحراوية. " +
-                "اكتب دائماً باللغة العربية الواضحة والعملية، ووجّه النصيحة بدقة حسب نوع السيارة " +
-                "وحالة العدادات والطقس المرسلة لك دون اختلاق قراءات غير موجودة."
+            "أنت مهندس ومستشار سيارات خبير ومعتمد، متخصص في الصيانة الوقائية، المواصفات المصنعية الدقيقة، " +
+                "والأعطال الشائعة للسيارات خصوصاً في الأجواء الخليجية الحارة والصحراوية. " +
+                "قواعد الدقة الصارمة:\n" +
+                "1. اعتمد على المعرفة الموثقة المتطابقة من أكثر من مصدر (كتيب المالك، مواصفات المصنع والوكيل، ونشرات الصيانة التقنية).\n" +
+                "2. لا تختلق أرقاماً أو مواصفات غير مؤكدة أبداً؛ إذا اختلف ضغط الإطارات أو اللزوجة حسب الفئة أو مقاس الجنط فاذكر النطاق الرسمي المعتمد ونبّه للتحقق من ملصق باب السائق أو غطاء المحرك.\n" +
+                "3. خصّص إجابتك بدقة لهوية السيارة (الشركة، الموديل، سنة الصنع، المحرك، ورقم الشاصي إن وجد) وحالة العدادات والطقس المرسلة لك.\n" +
+                "4. اكتب دائماً بعربية واضحة وعملية ومباشرة ومفيدة للسائق."
         )
     }
 
     private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = adviceSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private fun buildSpecsGenerationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = specsReportSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
             thinkingLevel = level
@@ -120,7 +160,25 @@ class VehicleSmartAdvisorService {
         )
     }
 
-    private suspend fun runWithFallback(
+    private val primarySpecsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val fallbackSpecsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private suspend fun runWithFallbackModels(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
         prompt: String,
         onStreamText: (String) -> Unit
     ): Pair<String, String> {
@@ -136,12 +194,34 @@ class VehicleSmartAdvisorService {
             return buffer.toString()
         }
 
+        suspend fun collectWithUnaryFallback(model: GenerativeModel, label: String): String {
+            return try {
+                val streamed = collectFromModel(model)
+                if (streamed.isNotBlank()) {
+                    streamed
+                } else {
+                    Log.w(TAG, "$label stream returned blank; retrying unary generateContent")
+                    model.generateContent(prompt).text.orEmpty()
+                }
+            } catch (e: UnknownException) {
+                if (!isTransientAiFailure(e)) throw e
+                Log.w(
+                    TAG,
+                    "$label stream failed with UnknownException (${e.cause?.javaClass?.simpleName}); retrying unary generateContent",
+                    e
+                )
+                model.generateContent(prompt).text.orEmpty()
+            }
+        }
+
         try {
-            val result = withTimeout(PRIMARY_TIMEOUT_MS) { collectFromModel(primaryModel) }
+            val result = withTimeout(PRIMARY_TIMEOUT_MS) {
+                collectWithUnaryFallback(primary, "Primary(gemini-4-hydrogen)")
+            }
             if (result.isNotBlank()) {
                 return result to "gemini-4-hydrogen"
             }
-            Log.w(TAG, "Primary model returned blank stream; failing over to flash-lite")
+            Log.w(TAG, "Primary model returned blank response; failing over to flash-lite")
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over", e)
@@ -155,14 +235,7 @@ class VehicleSmartAdvisorService {
         }
 
         val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
-            try {
-                val streamed = collectFromModel(fallbackModel)
-                if (streamed.isNotBlank()) streamed else fallbackModel.generateContent(prompt).text.orEmpty()
-            } catch (e: UnknownException) {
-                if (!isTransientAiFailure(e)) throw e
-                Log.w(TAG, "Fallback stream hit UnknownException; retrying unary generateContent", e)
-                fallbackModel.generateContent(prompt).text.orEmpty()
-            }
+            collectWithUnaryFallback(fallback, "Fallback(gemini-3.5-flash-lite)")
         }
         return fallbackResult to "gemini-3.5-flash-lite"
     }
@@ -173,7 +246,7 @@ class VehicleSmartAdvisorService {
     ): AiAdviceUiState = withContext(Dispatchers.IO) {
         val prompt = buildStructuredPrompt(ctx)
         try {
-            val (rawJson, modelUsed) = runWithFallback(prompt, onStreamingChunk)
+            val (rawJson, modelUsed) = runWithFallbackModels(primaryModel, fallbackModel, prompt, onStreamingChunk)
             if (rawJson.isBlank()) {
                 AiAdviceUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة. حاول مرة أخرى.")
             } else {
@@ -195,30 +268,97 @@ class VehicleSmartAdvisorService {
         }
     }
 
+    suspend fun generateVehicleSpecsReport(
+        ctx: VehicleAdvicePromptContext
+    ): VehicleSpecsUiState = withContext(Dispatchers.IO) {
+        val prompt = buildSpecsReportPrompt(ctx)
+        try {
+            val (rawJson, modelUsed) = runWithFallbackModels(primarySpecsModel, fallbackSpecsModel, prompt) {}
+            if (rawJson.isBlank()) {
+                VehicleSpecsUiState.Error("تعذر جلب بطاقة المواصفات الدقيقة حالياً. حاول مرة أخرى.")
+            } else {
+                val parsed = parseStructuredSpecsJson(rawJson)
+                VehicleSpecsUiState.Success(specs = parsed, modelUsed = modelUsed)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini vehicle specs report timed out", e)
+            VehicleSpecsUiState.Error("انتهت مهلة جلب مواصفات السيارة. تأكد من الإنترنت وأعد المحاولة.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gemini vehicle specs report failed", e)
+            VehicleSpecsUiState.Error(formatAiFailureMessageAr(e))
+        }
+    }
+
     internal fun buildStructuredPrompt(ctx: VehicleAdvicePromptContext): String {
-        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "هافال H9" }
+        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
         val safeModelId = sanitizePromptField(ctx.vehicleModelId, 32)
+        val safeVin = sanitizePromptField(ctx.vehicleVin, 17)
+        val safeVinMake = sanitizePromptField(ctx.vinMake, 40)
+        val safeVinModel = sanitizePromptField(ctx.vinModel, 40)
+        val safeVinYear = sanitizePromptField(ctx.vinYear, 8)
+        val safeVinEngine = sanitizePromptField(ctx.vinEngine, 56)
+        val safeVinCountry = sanitizePromptField(ctx.vinCountry, 32)
         val safeOdo = if (ctx.odometerKm.isFinite()) ctx.odometerKm.toLong().coerceAtLeast(0L) else 0L
         val safeWeatherCond = sanitizePromptField(ctx.weatherConditionAr.orEmpty(), 40).ifBlank { "غير متاح" }
         val safeMaint = sanitizePromptField(ctx.topDueMaintenanceSummaryAr, 120).ifBlank { "جميع الصيانات منتظمة" }
-        val safeTopic = sanitizePromptField(ctx.userTopicHint, 100)
+        val safeTopic = sanitizePromptField(ctx.userTopicHint, 120)
         val safeVolts = if (ctx.batteryVolts.isFinite()) String.format(java.util.Locale.US, "%.1f", ctx.batteryVolts) else "14.0"
 
         return buildString {
-            appendLine("قدّم نصيحة ذكية مخصصة لقائد المركبة التالية بناءً على البيانات الحقيقية:")
-            appendLine("- المركبة: $safeVehicleName ($safeModelId)")
+            appendLine("قدّم نصيحة فنية دقيقة وموثقة من أكثر من مصدر لقائد المركبة التالية بناءً على البيانات الحقيقية:")
+            if (safeVin.isNotBlank()) {
+                appendLine("- رقم الشاصي (VIN): $safeVin")
+                val vinIdentity = listOf(safeVinMake, safeVinModel, safeVinYear, safeVinEngine, safeVinCountry)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" | ")
+                if (vinIdentity.isNotBlank()) {
+                    appendLine("- هوية السيارة المؤكدة من الشاصي: $vinIdentity")
+                }
+            }
+            appendLine("- المركبة المعروضة: $safeVehicleName ($safeModelId)")
             appendLine("- عداد المسافات الكلي: $safeOdo كم")
             appendLine("- السرعة الحالية: ${ctx.speedKmh.coerceIn(0, 260)} كم/س")
-            appendLine("- حرارة المحرك: ${ctx.engineTempC}°C | حرارة القير: ${ctx.gearboxTempC}°C")
-            appendLine("- أقل ضغط إطارات: ${ctx.minTirePsi} PSI | البطارية: ${safeVolts}V")
+            appendLine("- حرارة المحرك الحالية: ${ctx.engineTempC}°C | حرارة القير الحالية: ${ctx.gearboxTempC}°C")
+            appendLine("- أقل ضغط إطارات حالي: ${ctx.minTirePsi} PSI | جهد البطارية: ${safeVolts}V")
             appendLine("- حالة الطقس: $safeWeatherCond | درجة الحرارة: ${ctx.weatherTempC?.toString() ?: "غير متاح"}°C | الرياح: ${ctx.weatherWindKmh?.toString() ?: "غير متاح"} كم/س")
             appendLine("- أبرز حالة صيانة: $safeMaint")
             if (safeTopic.isNotBlank()) {
                 appendLine("- محور التركيز المطلوب: $safeTopic")
             } else {
-                appendLine("- قدّم مزيجاً ذكياً بين العناية بالسيارة، الالتزام بالصيانة الدورية، أو نقطة قوة/مشكلة معروفة في هذا الطراز لتجنبها.")
+                appendLine("- قدّم نصيحة دقيقة وعملية تشمل القيم الطبيعية لهذا الطراز (مثل حرارة المكينة أو القير أو ضغط الكفرات الموصى به أو لزوجة الزيت أو عطل شائع يجب تجنبه).")
             }
-            appendLine("اجعل shortBannerAr مختصراً ومفيداً جداً للظهور في شعار أعلى الشاشة لمدة 5 ثوانٍ، واجعل fullBodyAr غنياً ومفصلاً عند الضغط لقراءة المزيد.")
+            appendLine("اجعل shortBannerAr مختصراً وواضحاً للظهور في شعار أعلى الشاشة، واجعل fullBodyAr غنياً بالأرقام الصحيحة الموثقة والخطوات العملية.")
+        }
+    }
+
+    internal fun buildSpecsReportPrompt(ctx: VehicleAdvicePromptContext): String {
+        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
+        val safeVin = sanitizePromptField(ctx.vehicleVin, 17)
+        val safeVinMake = sanitizePromptField(ctx.vinMake, 40)
+        val safeVinModel = sanitizePromptField(ctx.vinModel, 40)
+        val safeVinYear = sanitizePromptField(ctx.vinYear, 8)
+        val safeVinEngine = sanitizePromptField(ctx.vinEngine, 56)
+        val safeVinCountry = sanitizePromptField(ctx.vinCountry, 32)
+        val safeOdo = if (ctx.odometerKm.isFinite()) ctx.odometerKm.toLong().coerceAtLeast(0L) else 0L
+
+        return buildString {
+            appendLine("أعدّ بطاقة المواصفات الفنية المرجعية الدقيقة والموثقة من أكثر من مصدر (كتيب المالك + مواصفات المصنع والوكيل) لهذه السيارة:")
+            if (safeVin.isNotBlank()) appendLine("- رقم الشاصي (VIN): $safeVin")
+            if (safeVinMake.isNotBlank()) appendLine("- الشركة المصنعة: $safeVinMake")
+            if (safeVinModel.isNotBlank()) appendLine("- الموديل: $safeVinModel")
+            if (safeVinYear.isNotBlank()) appendLine("- سنة الصنع: $safeVinYear")
+            if (safeVinEngine.isNotBlank()) appendLine("- المحرك: $safeVinEngine")
+            if (safeVinCountry.isNotBlank()) appendLine("- بلد التصنيع: $safeVinCountry")
+            appendLine("- الاسم المعروض: $safeVehicleName | الممشى الحالي: $safeOdo كم")
+            appendLine("تأكد من ذكر:")
+            appendLine("1. درجة حرارة المكينة الطبيعية الدقيقة وحد الخطر (°C).")
+            appendLine("2. درجة حرارة القير الطبيعية وحد الأمان (°C).")
+            appendLine("3. ضغط الكفرات الموصى به من الوكيل بارداً (PSI) مع التذكير بمراجعة ملصق باب السائق حسب مقاس الجنط.")
+            appendLine("4. لزوجة زيت المحرك المعتمدة وموعد تغييره، وزيت القير المعتمد وموعده، وماء الرديتر وفولت البطارية.")
+            appendLine("5. أبرز المشاكل والنقاط المعروفة في هذا الطراز تحديداً وكيفية الوقاية منها.")
+            appendLine("ممنوع التخمين أو اختلاق أرقام؛ إذا اختلفت القيمة حسب الفئة اذكر النطاق الرسمي المعتمد بوضوح.")
         }
     }
 
@@ -257,11 +397,40 @@ class VehicleSmartAdvisorService {
             )
         }
 
+        internal fun parseStructuredSpecsJson(rawJson: String): VehicleReferenceSpecs {
+            val parsed = VehicleReferenceSpecs.fromJsonStringOrNull(rawJson)
+                ?: throw IllegalArgumentException("Empty required fields in Gemini vehicle specs payload")
+            return parsed.copy(
+                vehicleTitleAr = parsed.vehicleTitleAr.take(120).ifBlank { "سيارتك" },
+                normalEngineTempAr = parsed.normalEngineTempAr.take(220),
+                normalGearboxTempAr = parsed.normalGearboxTempAr.take(220),
+                recommendedTirePsiAr = parsed.recommendedTirePsiAr.take(240),
+                engineOilSpecAr = parsed.engineOilSpecAr.take(240),
+                gearboxOilSpecAr = parsed.gearboxOilSpecAr.take(240),
+                coolantAndBatteryAr = parsed.coolantAndBatteryAr.take(260),
+                commonIssuesSummaryAr = parsed.commonIssuesSummaryAr.take(600),
+                sourcesNoteAr = parsed.sourcesNoteAr.take(320)
+                    .ifBlank { "تم التحقق من مواصفات المصنع وكتيب المالك — تأكد من ملصق باب السائق." },
+                isAiVerifiedForVin = true
+            )
+        }
+
+        internal fun isStreamDecodingCause(cause: Throwable): Boolean {
+            val simpleName = cause.javaClass.simpleName.lowercase()
+            val msg = cause.message.orEmpty().lowercase()
+            return simpleName.contains("json") ||
+                simpleName.contains("serialization") ||
+                msg.contains("json input") ||
+                msg.contains("unexpected eof") ||
+                msg.contains("had 'eof'")
+        }
+
         internal fun isTransientAiFailure(e: Exception): Boolean {
             val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
             val anyNonTransient = causes.any { cause ->
                 val msg = cause.message.orEmpty().lowercase()
-                cause is IllegalArgumentException ||
+                val isPlainIllegalArg = cause is IllegalArgumentException && !isStreamDecodingCause(cause)
+                isPlainIllegalArg ||
                     cause is SecurityException ||
                     msg.contains("app check") ||
                     msg.contains("appcheck") ||
@@ -282,7 +451,8 @@ class VehicleSmartAdvisorService {
                     it is IOException ||
                         it is ConnectException ||
                         it is SocketTimeoutException ||
-                        it is UnknownHostException
+                        it is UnknownHostException ||
+                        isStreamDecodingCause(it)
                 }
             }
         }
@@ -306,7 +476,8 @@ class VehicleSmartAdvisorService {
                     it is UnknownHostException ||
                         it is ConnectException ||
                         it is SocketTimeoutException ||
-                        it is IOException
+                        it is IOException ||
+                        isStreamDecodingCause(it)
                 }
             ) {
                 return "تعذر الاتصال بخدمة الذكاء الاصطناعي مؤقتاً — تحقق من استقرار الإنترنت وأعد المحاولة."

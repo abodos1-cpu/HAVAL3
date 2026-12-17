@@ -14,12 +14,9 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.lifecycleScope
 import com.example.data.ai.configureAppCheck
 import com.example.ui.CockpitViewModel
 import com.example.ui.HavalCockpitApp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val cockpitViewModel: CockpitViewModel by viewModels()
@@ -33,12 +30,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         createdUptimeMillis = SystemClock.uptimeMillis()
 
-        // Offload Firebase App Check + SharedPreferences I/O off the Main Thread so initial frame draws immediately
-        val launchIntent = intent
-        val appCtx = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
-            configureAppCheck(appCtx, launchIntent)
-        }
+        // Configure Firebase App Check synchronously with launch intent BEFORE setContent, ViewModels, or any Firebase call
+        configureAppCheck(this, intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

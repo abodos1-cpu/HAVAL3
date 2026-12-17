@@ -18,9 +18,12 @@ import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
+import com.example.data.advisor.VehicleVinDecoder
 import com.example.data.ai.AiAdviceUiState
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
+import com.example.data.ai.VehicleSpecsUiState
+import com.example.ui.components.VinDecodeUiState
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
 import com.example.data.audio.AthkarVoicePlayer
@@ -81,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -174,7 +178,8 @@ data class SmartCoachBannerState(
     val adviceItem: SmartAdviceItem? = null,
     val athkarEntry: AthkarEntry? = null,
     val durationMs: Long = 5_000L,
-    val eventToken: Long = 0L
+    val eventToken: Long = 0L,
+    val isVinReminder: Boolean = false
 )
 
 @Immutable
@@ -273,6 +278,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val selectedSmartAdviceFlow = MutableStateFlow<SmartAdviceItem?>(null)
     private val isSmartLibraryOpenFlow = MutableStateFlow(false)
 
+    // Kept separate from CockpitUiState so VIN modal/specs refreshes never trigger Home/Dock recompositions
+    private val isVinDialogOpenFlow = MutableStateFlow(false)
+    val isVinDialogOpen: StateFlow<Boolean> = isVinDialogOpenFlow.asStateFlow()
+    private val vinDecodeUiStateFlow = MutableStateFlow<VinDecodeUiState>(VinDecodeUiState.Idle)
+    val vinDecodeUiState: StateFlow<VinDecodeUiState> = vinDecodeUiStateFlow.asStateFlow()
+    private val vehicleSpecsStateFlow = MutableStateFlow<VehicleSpecsUiState>(VehicleSpecsUiState.Idle)
+    val vehicleSpecsState: StateFlow<VehicleSpecsUiState> = vehicleSpecsStateFlow.asStateFlow()
+
     private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
     private val toneLock = Any()
@@ -287,6 +300,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var smartBannerTimerJob: Job? = null
     private var smartAdviceSchedulerJob: Job? = null
     private var aiGenerationJob: Job? = null
+    private var vinDecodeJob: Job? = null
+    private var vehicleSpecsJob: Job? = null
+    private var vinReminderDelayJob: Job? = null
     private var foregroundActivityRef: WeakReference<Activity>? = null
 
     private val smartBannerSeq = AtomicLong(0L)
@@ -1917,8 +1933,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 speedKmh = tel.speedKmh
             )
 
+            var athkarShownAtStartup = false
             if (s.athkarStartupEnabled && isAtHome) {
                 if (shouldRunPowerAthkarNow()) {
+                    athkarShownAtStartup = true
                     val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
                     if (s.athkarScreenToggleAudioEnabled) {
                         athkarVoicePlayer.speakArabic(
@@ -1940,6 +1958,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
             } else if (s.athkarScreenToggleAudioEnabled) {
                 if (shouldRunPowerAthkarNow()) {
+                    athkarShownAtStartup = true
                     val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
                     athkarVoicePlayer.speakArabic(
                         text = powerEntry.spokenText,
@@ -1961,9 +1980,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
 
-            delay(12_500L)
-            if (uiState.value.settings.smartTipsEnabled && activeSmartBannerFlow.value == null) {
-                showNextSmartBannerNow(preferAiIfOnline = false)
+            delay(if (athkarShownAtStartup) 11_500L else 1_600L)
+            val latest = prefsRepo.settingsFlow.first()
+            when {
+                !latest.vinOnboardingSeen && latest.vehicleVin.isBlank() -> {
+                    isVinDialogOpenFlow.value = true
+                }
+                latest.vehicleVin.isBlank() && showDailyVinReminderBannerIfNeeded(latest) -> {
+                    // Once-daily VIN reminder banner shown; skip normal tip right on top of it
+                }
+                latest.smartTipsEnabled && activeSmartBannerFlow.value == null && !isVinDialogOpenFlow.value -> {
+                    showNextSmartBannerNow(preferAiIfOnline = false)
+                }
             }
             startSmartAdvicePeriodicScheduler()
         }
@@ -2001,7 +2029,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             homeLon = s.homeLongitude,
             speedKmh = tel.speedKmh
         )
+        var athkarPlayed = false
         if (s.athkarStartupEnabled && isAtHome) {
+            athkarPlayed = true
             val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
             if (s.athkarScreenToggleAudioEnabled) {
                 athkarVoicePlayer.speakArabic(
@@ -2023,6 +2053,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         } else if (s.athkarScreenToggleAudioEnabled) {
+            athkarPlayed = true
             val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
             athkarVoicePlayer.speakArabic(
                 text = powerEntry.spokenText,
@@ -2042,6 +2073,43 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
         }
+        scheduleDailyVinReminderAfterScreenOn(delayMs = if (athkarPlayed) 11_500L else 2_000L)
+    }
+
+    private fun currentLocalEpochDay(): Long {
+        val cal = java.util.Calendar.getInstance()
+        val year = cal.get(java.util.Calendar.YEAR).toLong()
+        val dayOfYear = cal.get(java.util.Calendar.DAY_OF_YEAR).toLong()
+        return year * 400L + dayOfYear
+    }
+
+    private fun scheduleDailyVinReminderAfterScreenOn(delayMs: Long) {
+        vinReminderDelayJob?.cancel()
+        vinReminderDelayJob = viewModelScope.launch(Dispatchers.Default) {
+            delay(delayMs)
+            val latest = prefsRepo.settingsFlow.first()
+            if (latest.vehicleVin.isBlank() && latest.vinOnboardingSeen && !isVinDialogOpenFlow.value) {
+                showDailyVinReminderBannerIfNeeded(latest)
+            }
+        }
+    }
+
+    private suspend fun showDailyVinReminderBannerIfNeeded(settings: CockpitSettings): Boolean {
+        if (settings.vehicleVin.isNotBlank()) return false
+        val today = currentLocalEpochDay()
+        if (settings.vinLastReminderEpochDay == today) return false
+        prefsRepo.markVinReminderShownToday(today)
+        showSmartBanner(
+            SmartCoachBannerState(
+                id = "daily_vin_reminder_$today",
+                isAthkar = false,
+                isVinReminder = true,
+                titleAr = "تذكير رقم الشاصي (VIN)",
+                shortTextAr = "أدخل رقم الشاصي لتفعيل المستشار الذكي ومواصفات سيارتك الدقيقة (حرارة المكينة والقير وضغط الكفرات) — اضغط هنا",
+                durationMs = 7_500L
+            )
+        )
+        return true
     }
 
     private suspend fun handleScreenTurnedOff() {
@@ -2083,6 +2151,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun openReaderFromActiveBanner() {
         val active = activeSmartBannerFlow.value ?: return
         dismissSmartBanner()
+        if (active.isVinReminder) {
+            openVinDialog()
+            return
+        }
         if (active.adviceItem != null) {
             selectedSmartAdviceFlow.value = active.adviceItem
         }
@@ -2091,6 +2163,95 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun closeSmartLibrary() {
         isSmartLibraryOpenFlow.value = false
+    }
+
+    fun openVinDialog() {
+        dismissSmartBanner()
+        vinDecodeUiStateFlow.value = VinDecodeUiState.Idle
+        isVinDialogOpenFlow.value = true
+    }
+
+    fun dismissVinDialog() {
+        isVinDialogOpenFlow.value = false
+        vinDecodeJob?.cancel()
+        vinDecodeUiStateFlow.value = VinDecodeUiState.Idle
+        viewModelScope.launch {
+            prefsRepo.markVinOnboardingSeen()
+        }
+    }
+
+    fun decodeVinInput(rawVin: String) {
+        vinDecodeJob?.cancel()
+        vinDecodeUiStateFlow.value = VinDecodeUiState.Decoding
+        vinDecodeJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = VehicleVinDecoder.decodeWithRegistry(rawVin)
+            vinDecodeUiStateFlow.value = VinDecodeUiState.Ready(result)
+        }
+    }
+
+    fun saveVinProfile(
+        vin: String,
+        make: String,
+        model: String,
+        year: String,
+        engine: String,
+        country: String,
+        source: String
+    ) {
+        val normalized = VehicleVinDecoder.normalizeVin(vin)
+        isVinDialogOpenFlow.value = false
+        vinDecodeUiStateFlow.value = VinDecodeUiState.Idle
+        viewModelScope.launch {
+            prefsRepo.saveVehicleVinProfile(
+                vin = normalized,
+                make = make,
+                model = model,
+                year = year,
+                engine = engine,
+                country = country,
+                source = source
+            )
+            val composedDisplayName = listOf(make, model, year)
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString(" ")
+            if (composedDisplayName.isNotBlank()) {
+                prefsRepo.setVehicleName(composedDisplayName)
+            }
+            if (connectivityMonitor.state.value.isInternetConnected) {
+                refreshVehicleSpecsReport()
+            }
+        }
+    }
+
+    fun clearVinProfile() {
+        vehicleSpecsJob?.cancel()
+        vinDecodeJob?.cancel()
+        vinDecodeUiStateFlow.value = VinDecodeUiState.Idle
+        vehicleSpecsStateFlow.value = VehicleSpecsUiState.Idle
+        isVinDialogOpenFlow.value = false
+        viewModelScope.launch {
+            prefsRepo.clearVehicleVinProfile()
+        }
+    }
+
+    fun refreshVehicleSpecsReport() {
+        if (!connectivityMonitor.state.value.isInternetConnected) {
+            vehicleSpecsStateFlow.value = VehicleSpecsUiState.Error(
+                "لا يوجد اتصال بالإنترنت حالياً — يتم عرض المواصفات المرجعية المحفوظة لسيارتك."
+            )
+            return
+        }
+        vehicleSpecsJob?.cancel()
+        vehicleSpecsStateFlow.value = VehicleSpecsUiState.Loading
+        vehicleSpecsJob = viewModelScope.launch(Dispatchers.IO) {
+            val ctx = buildVehicleAdvicePromptContext("المواصفات المرجعية الدقيقة لسيارتي")
+            val result = smartAdvisorService.generateVehicleSpecsReport(ctx)
+            vehicleSpecsStateFlow.value = result
+            if (result is VehicleSpecsUiState.Success) {
+                prefsRepo.saveVinSpecsReportJson(result.specs.toJsonString())
+            }
+        }
     }
 
     fun selectSmartAdviceForReader(item: SmartAdviceItem?) {
@@ -2157,7 +2318,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             weatherConditionAr = readyWeather?.conditionAr,
             mostConsumedMaintenanceTitleAr = topMaint?.entity?.titleAr,
             mostConsumedMaintenancePercent = topMaint?.consumedPercent ?: 0,
-            recentlyShownIds = recentSet
+            recentlyShownIds = recentSet,
+            vinMake = current.settings.vinDecodedMake,
+            vinModel = current.settings.vinDecodedModel
         )
         synchronized(recentSmartAdviceLock) {
             recentSmartAdviceIds.remove(chosen.id)
@@ -2198,7 +2361,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             weatherConditionAr = readyWeather?.conditionAr,
             weatherWindKmh = readyWeather?.windKmh,
             topDueMaintenanceSummaryAr = maintSummary,
-            userTopicHint = topicHint
+            userTopicHint = topicHint,
+            vehicleVin = current.settings.vehicleVin,
+            vinMake = current.settings.vinDecodedMake,
+            vinModel = current.settings.vinDecodedModel,
+            vinYear = current.settings.vinDecodedYear,
+            vinEngine = current.settings.vinDecodedEngine,
+            vinCountry = current.settings.vinDecodedCountry
         )
     }
 
@@ -2275,6 +2444,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         smartBannerTimerJob?.cancel()
         smartAdviceSchedulerJob?.cancel()
         aiGenerationJob?.cancel()
+        vinDecodeJob?.cancel()
+        vehicleSpecsJob?.cancel()
+        vinReminderDelayJob?.cancel()
         alertToneJob?.cancel()
         continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()

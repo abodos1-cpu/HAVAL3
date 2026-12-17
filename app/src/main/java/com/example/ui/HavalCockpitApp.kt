@@ -73,6 +73,7 @@ import com.example.ui.components.SmartFiveSecondBannerOverlay
 import com.example.ui.components.SmartVehicleLibraryDialog
 import com.example.ui.components.TopStatusBar
 import com.example.ui.components.VehicleSelectorDialog
+import com.example.ui.components.VinRegistrationDialog
 import com.example.ui.components.WeatherAtmosphereOverlay
 import com.example.ui.screens.CustomizationScreen
 import com.example.ui.screens.CustomizationSection
@@ -88,9 +89,12 @@ import kotlin.math.roundToInt
 @Composable
 fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val isVinDialogOpen by viewModel.isVinDialogOpen.collectAsStateWithLifecycle()
+    val vinDecodeUiState by viewModel.vinDecodeUiState.collectAsStateWithLifecycle()
+    val vehicleSpecsState by viewModel.vehicleSpecsState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
-    var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.ALL) }
+    var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.DEFAULT) }
     var showScreenDimensionsDialog by remember { mutableStateOf(false) }
     var showMiniMapOverlay by remember { mutableStateOf(false) }
     var isEditLayoutMode by remember { mutableStateOf(false) }
@@ -236,7 +240,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             onOpenBuiltinMap = {
                 showMiniMapOverlay = false
                 isEditLayoutMode = false
-                customizationSection = CustomizationSection.ALL
+                customizationSection = CustomizationSection.DEFAULT
                 currentDestination = CockpitDestination.NAVIGATION
             }
         )
@@ -245,7 +249,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val onBackToHomeAction = remember {
         {
             isEditLayoutMode = false
-            customizationSection = CustomizationSection.ALL
+            customizationSection = CustomizationSection.DEFAULT
             currentDestination = CockpitDestination.COCKPIT
         }
     }
@@ -264,8 +268,13 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val onDockSelectAction: (CockpitDestination) -> Unit = remember {
         { dest ->
             showMiniMapOverlay = false
+            showScreenDimensionsDialog = false
+            showLayoutEditorDialog = false
+            showObdDeviceDialog = false
+            showVehicleSelectorDialog = false
+            showNavAppPickerDialog = false
             isEditLayoutMode = false
-            customizationSection = CustomizationSection.ALL
+            customizationSection = CustomizationSection.DEFAULT
             currentDestination = dest
         }
     }
@@ -277,7 +286,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             showMiniMapOverlay -> showMiniMapOverlay = false
             isEditLayoutMode -> isEditLayoutMode = false
             else -> {
-                customizationSection = CustomizationSection.ALL
+                customizationSection = CustomizationSection.DEFAULT
                 currentDestination = CockpitDestination.COCKPIT
             }
         }
@@ -314,7 +323,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                     enableImageLoad = isPostFirstFrame,
                     modifier = Modifier.fillMaxSize()
                 )
-                if (isAmbientEffectsReady) {
+                if (
+                    isAmbientEffectsReady &&
+                    currentDestination == CockpitDestination.COCKPIT &&
+                    !state.isSmartLibraryDialogOpen &&
+                    !isVinDialogOpen
+                ) {
                     WeatherAtmosphereOverlay(
                         weather = state.weather,
                         effectStyle = state.settings.weatherScreenEffectStyle,
@@ -490,7 +504,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onDismissUpdateBanner = viewModel::dismissHomeUpdateBanner,
                                             onNavigate = {
                                                 isEditLayoutMode = false
-                                                customizationSection = CustomizationSection.ALL
+                                                customizationSection = CustomizationSection.DEFAULT
                                                 currentDestination = it
                                             },
                                             onOpenThemes = {
@@ -609,7 +623,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onResetLayoutToDefault = viewModel::resetLayoutToDefault,
                                             onNavigate = {
                                                 isEditLayoutMode = false
-                                                customizationSection = CustomizationSection.ALL
+                                                customizationSection = CustomizationSection.DEFAULT
                                                 currentDestination = it
                                             },
                                             onTripScaleChange = viewModel::setTripCustomScale,
@@ -695,6 +709,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             hasLocationPermission = state.hasLocationPermission,
                                             hasGpsLock = state.telemetry.hasGpsLock,
                                             onOpenSmartLibrary = { viewModel.openSmartLibrary() },
+                                            onOpenVinDialog = viewModel::openVinDialog,
                                             onTriggerTestSmartBanner = { viewModel.showNextSmartBannerNow(preferAiIfOnline = false) },
                                             onToggleSmartTips = viewModel::setSmartTipsEnabled,
                                             onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
@@ -865,7 +880,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onNavigate = {
                                     showMiniMapOverlay = false
                                     isEditLayoutMode = false
-                                    customizationSection = CustomizationSection.ALL
+                                    customizationSection = CustomizationSection.DEFAULT
                                     currentDestination = it
                                 },
                                 onResetLayout = viewModel::resetLayoutToDefault,
@@ -950,7 +965,22 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
                                 onClearHomeLocation = viewModel::clearSavedHomeLocation,
                                 onRequestLocationPermission = requestLocationPermissions,
-                                onDismiss = viewModel::closeSmartLibrary
+                                onDismiss = viewModel::closeSmartLibrary,
+                                vehicleSpecsState = vehicleSpecsState,
+                                onOpenVinDialog = viewModel::openVinDialog,
+                                onRefreshVehicleSpecs = viewModel::refreshVehicleSpecsReport
+                            )
+                        }
+
+                        if (isVinDialogOpen) {
+                            VinRegistrationDialog(
+                                settings = state.settings,
+                                isInternetConnected = state.connectivity.isInternetConnected,
+                                decodeState = vinDecodeUiState,
+                                onDecodeVin = viewModel::decodeVinInput,
+                                onSaveVinProfile = viewModel::saveVinProfile,
+                                onClearVinProfile = viewModel::clearVinProfile,
+                                onDismiss = viewModel::dismissVinDialog
                             )
                         }
                     }
