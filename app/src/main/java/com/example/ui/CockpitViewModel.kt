@@ -23,6 +23,7 @@ import com.example.data.advisor.VehicleDocumentType
 import com.example.data.advisor.VehicleDocumentsEvaluator
 import com.example.data.advisor.VehicleVinDecoder
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.PeriodicTipsUiState
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
 import com.example.data.ai.VehicleSpecsUiState
@@ -304,6 +305,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val obdDtcAiExplainState: StateFlow<ObdDtcAiExplainUiState> = obdDtcAiExplainStateFlow.asStateFlow()
     private val backupRestoreStateFlow = MutableStateFlow<BackupRestoreUiState>(BackupRestoreUiState.Idle)
     val backupRestoreState: StateFlow<BackupRestoreUiState> = backupRestoreStateFlow.asStateFlow()
+    private val periodicTipsStateFlow = MutableStateFlow<PeriodicTipsUiState>(PeriodicTipsUiState.Idle)
+    val periodicTipsState: StateFlow<PeriodicTipsUiState> = periodicTipsStateFlow.asStateFlow()
+    private val refreshedPeriodicTipsFlow = MutableStateFlow<List<SmartAdviceItem>>(emptyList())
+    val refreshedPeriodicTips: StateFlow<List<SmartAdviceItem>> = refreshedPeriodicTipsFlow.asStateFlow()
 
     private val travelRestTracker = TravelRestTracker()
 
@@ -321,6 +326,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var smartBannerTimerJob: Job? = null
     private var smartAdviceSchedulerJob: Job? = null
     private var aiGenerationJob: Job? = null
+    private var periodicTipsRefreshJob: Job? = null
+    private var lastPeriodicAutoAttemptElapsedMs: Long = 0L
     private var vinDecodeJob: Job? = null
     private var vehicleSpecsJob: Job? = null
     private var vinReminderDelayJob: Job? = null
@@ -610,6 +617,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
         runStartupAthkarAndSmartCoachSequence()
         startTravelRestMonitor()
+        observePeriodicTipsCacheAndAutoRefresh()
     }
 
     private data class ObdConfigKey(
@@ -2176,6 +2184,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             dismissSmartBanner()
         }
         isSmartLibraryOpenFlow.value = true
+        refreshPeriodicSmartTips(force = false)
     }
 
     fun openReaderFromActiveBanner() {
@@ -2350,7 +2359,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             mostConsumedMaintenancePercent = topMaint?.consumedPercent ?: 0,
             recentlyShownIds = recentSet,
             vinMake = current.settings.vinDecodedMake,
-            vinModel = current.settings.vinDecodedModel
+            vinModel = current.settings.vinDecodedModel,
+            dynamicRefreshedTips = refreshedPeriodicTipsFlow.value
         )
         synchronized(recentSmartAdviceLock) {
             recentSmartAdviceIds.remove(chosen.id)
@@ -2360,6 +2370,125 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         return chosen
+    }
+
+    private fun currentPeriodicVehicleKey(settings: CockpitSettings): String =
+        SmartVehicleLibrary.buildPeriodicTipsVehicleKey(
+            vehicleModelId = settings.selectedVehicleModelId,
+            vehicleVin = settings.vehicleVin,
+            vinMake = settings.vinDecodedMake,
+            vinModel = settings.vinDecodedModel,
+            vinYear = settings.vinDecodedYear,
+            vehicleName = settings.vehicleName
+        )
+
+    private fun observePeriodicTipsCacheAndAutoRefresh() {
+        // Hydrate cached 3-day tips asynchronously off the main thread
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { Triple(it.periodicTipsJson, it.periodicTipsLastRefreshMillis, it.periodicTipsModelUsed) }
+                .distinctUntilChanged()
+                .collect { (json, refreshedAt, modelUsed) ->
+                    val parsed = SmartVehicleLibrary.deserializeDynamicAdviceList(json)
+                    refreshedPeriodicTipsFlow.value = parsed
+                    if (parsed.isNotEmpty() && periodicTipsStateFlow.value is PeriodicTipsUiState.Idle) {
+                        periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
+                            items = parsed,
+                            refreshedAtMillis = refreshedAt,
+                            modelUsed = modelUsed.ifBlank { "gemini-4-hydrogen" }
+                        )
+                    }
+                }
+        }
+
+        // Wait until cold startup settles before checking 3-day automatic AI refresh
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(5_500L)
+            combine(
+                connectivityMonitor.state.map { it.isInternetConnected }.distinctUntilChanged(),
+                prefsRepo.settingsFlow.map { currentPeriodicVehicleKey(it) }.distinctUntilChanged()
+            ) { online, vehicleKey -> online to vehicleKey }
+                .distinctUntilChanged()
+                .collect { (online, _) ->
+                    if (online) {
+                        refreshPeriodicSmartTips(force = false)
+                    }
+                }
+        }
+    }
+
+    fun refreshPeriodicSmartTips(force: Boolean = true) {
+        val online = connectivityMonitor.state.value.isInternetConnected
+        if (!online) {
+            if (force) {
+                periodicTipsStateFlow.value = PeriodicTipsUiState.Error(
+                    "لا يوجد اتصال بالإنترنت حالياً — يتم عرض النصائح المحفوظة وملاحظات الملاك."
+                )
+            }
+            return
+        }
+
+        if (!force && periodicTipsRefreshJob?.isActive == true) {
+            return
+        }
+
+        val settings = uiState.value.settings
+        val currentVehicleKey = currentPeriodicVehicleKey(settings)
+        val cachedItems = refreshedPeriodicTipsFlow.value
+        val nowMillis = System.currentTimeMillis()
+
+        if (!force) {
+            val due = SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = settings.periodicTipsLastRefreshMillis,
+                nowMillis = nowMillis,
+                cachedVehicleKey = settings.periodicTipsVehicleKey,
+                currentVehicleKey = currentVehicleKey,
+                cachedItemCount = cachedItems.size
+            )
+            if (!due) return
+
+            val nowElapsed = android.os.SystemClock.elapsedRealtime()
+            if (lastPeriodicAutoAttemptElapsedMs > 0L && (nowElapsed - lastPeriodicAutoAttemptElapsedMs) < 5 * 60_000L) {
+                return
+            }
+            lastPeriodicAutoAttemptElapsedMs = nowElapsed
+        }
+
+        periodicTipsRefreshJob?.cancel()
+        periodicTipsStateFlow.value = PeriodicTipsUiState.Loading
+        periodicTipsRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            val previousTitles = cachedItems.map { it.titleAr }
+            val ctx = buildVehicleAdvicePromptContext("تحديث النصائح الدورية كل 3 أيام وملاحظات الملاك المتكررة")
+            val result = smartAdvisorService.generatePeriodicTipsAndCommunityAlerts(
+                ctx = ctx,
+                previousTitles = previousTitles,
+                nowMillis = System.currentTimeMillis()
+            )
+            when (result) {
+                is PeriodicTipsUiState.Success -> {
+                    refreshedPeriodicTipsFlow.value = result.items
+                    periodicTipsStateFlow.value = result
+                    prefsRepo.savePeriodicSmartTips(
+                        json = SmartVehicleLibrary.serializeDynamicAdviceList(result.items),
+                        refreshedAtMillis = result.refreshedAtMillis,
+                        vehicleKey = currentVehicleKey,
+                        modelUsed = result.modelUsed
+                    )
+                }
+                is PeriodicTipsUiState.Error -> {
+                    if (force || refreshedPeriodicTipsFlow.value.isEmpty()) {
+                        periodicTipsStateFlow.value = result
+                    } else {
+                        periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
+                            items = refreshedPeriodicTipsFlow.value,
+                            refreshedAtMillis = settings.periodicTipsLastRefreshMillis,
+                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-4-hydrogen" }
+                        )
+                    }
+                }
+                else -> periodicTipsStateFlow.value = result
+            }
+        }
     }
 
     private fun buildVehicleAdvicePromptContext(topicHint: String = ""): VehicleAdvicePromptContext {

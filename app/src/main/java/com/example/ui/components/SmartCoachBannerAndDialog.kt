@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.MyLocation
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -93,9 +95,13 @@ import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.PeriodicTipsUiState
 import com.example.data.ai.VehicleSpecsUiState
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.resolveHudGlassColor
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.ui.SmartCoachBannerState
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
@@ -126,9 +132,11 @@ fun SmartFiveSecondBannerOverlay(
             val accent = LocalCockpitAccent.current
             val textColors = LocalCockpitTextColors.current
             val isWarning = banner.adviceItem?.isWarning == true
+            val isCommunity = banner.adviceItem?.isCommunityReport == true
             val isAi = banner.adviceItem?.isAiGenerated == true
             val badgeAccent = when {
                 isWarning -> StatusCritical
+                isCommunity -> StatusCaution
                 banner.isAthkar -> StatusOptimal
                 banner.isVinReminder -> accent.primary
                 isAi -> accent.secondary
@@ -190,6 +198,7 @@ fun SmartFiveSecondBannerOverlay(
                                 Icon(
                                     imageVector = when {
                                         isWarning -> Icons.Rounded.WarningAmber
+                                        isCommunity -> Icons.Rounded.Groups
                                         banner.isAthkar -> Icons.Rounded.NotificationsActive
                                         banner.isVinReminder -> Icons.Rounded.QrCode2
                                         isAi -> Icons.Rounded.AutoAwesome
@@ -201,20 +210,30 @@ fun SmartFiveSecondBannerOverlay(
                                 )
                             }
 
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable(onClick = onReadMore)
                                     .padding(vertical = 4.dp, horizontal = 4.dp)
-                                    .testTag("smart_banner_card")
+                                    .testTag("smart_banner_card"),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
+                                if (isCommunity) {
+                                    Text(
+                                        text = "ملاحظة متكررة من ملاك السيارة • أرجو التأكد والبحث للتأكيد",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = StatusCaution,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                                 val displayContent = banner.shortTextAr.ifBlank { banner.titleAr }
                                 Text(
                                     text = displayContent,
                                     style = MaterialTheme.typography.titleLarge.copy(
-                                        fontSize = if (banner.isAthkar) 22.sp else 19.sp,
-                                        lineHeight = if (banner.isAthkar) 31.sp else 27.sp,
+                                        fontSize = if (banner.isAthkar) 22.sp else 18.sp,
+                                        lineHeight = if (banner.isAthkar) 31.sp else 25.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     ),
                                     color = textColors.heading,
@@ -286,7 +305,10 @@ fun SmartVehicleLibraryDialog(
     onDismiss: () -> Unit,
     vehicleSpecsState: VehicleSpecsUiState = VehicleSpecsUiState.Idle,
     onOpenVinDialog: () -> Unit = {},
-    onRefreshVehicleSpecs: () -> Unit = {}
+    onRefreshVehicleSpecs: () -> Unit = {},
+    periodicTipsState: PeriodicTipsUiState = PeriodicTipsUiState.Idle,
+    refreshedPeriodicTips: List<SmartAdviceItem> = emptyList(),
+    onRefreshPeriodicTips: () -> Unit = {}
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
@@ -298,13 +320,15 @@ fun SmartVehicleLibraryDialog(
         settings.selectedVehicleModelId,
         settings.vinDecodedMake,
         settings.vinDecodedModel,
-        selectedCategory
+        selectedCategory,
+        refreshedPeriodicTips
     ) {
         SmartVehicleLibrary.filterItems(
             vehicleModelId = settings.selectedVehicleModelId,
             category = selectedCategory,
             vinMake = settings.vinDecodedMake,
-            vinModel = settings.vinDecodedModel
+            vinModel = settings.vinDecodedModel,
+            dynamicRefreshedTips = refreshedPeriodicTips
         )
     }
 
@@ -502,7 +526,18 @@ fun SmartVehicleLibraryDialog(
                             )
                         }
 
-                        // 4. Smart Curated Vehicle Library Header + Category Filter Chips
+                        // 4. Auto-Refreshing Every-3-Days Tips & Recurring Owner Reports Status Card
+                        item(key = "periodic_tips_status_card") {
+                            PeriodicTipsRefreshStatusCard(
+                                lastRefreshMillis = settings.periodicTipsLastRefreshMillis,
+                                cachedCount = refreshedPeriodicTips.size,
+                                isInternetConnected = isInternetConnected,
+                                periodicTipsState = periodicTipsState,
+                                onRefreshNow = onRefreshPeriodicTips
+                            )
+                        }
+
+                        // 5. Smart Curated Vehicle Library Header + Category Filter Chips
                         item(key = "smart_library_filters") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(
@@ -515,7 +550,7 @@ fun SmartVehicleLibraryDialog(
                                         tint = accent.primary
                                     )
                                     Text(
-                                        text = "موسوعة النصائح والصيانة (${libraryItems.size})",
+                                        text = "موسوعة النصائح وملاحظات الصيانة (${libraryItems.size})",
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = textColors.heading
                                     )
@@ -557,21 +592,29 @@ fun SmartVehicleLibraryDialog(
                             }
                         }
 
-                        // 5. Library Cards
+                        // 6. Library Cards
                         items(libraryItems, key = { it.id }) { item ->
                             val isSelected = selectedAdvice?.id == item.id
-                            val catColor = categoryAccentColor(item.category, accent.primary)
+                            val catColor = if (item.isCommunityReport) StatusCaution else categoryAccentColor(item.category, accent.primary)
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable { onSelectAdvice(item) }
                                     .testTag("library_advice_${item.id}"),
-                                color = if (isSelected) catColor.copy(alpha = 0.14f) else CockpitCardElevated.copy(alpha = 0.88f),
+                                color = when {
+                                    isSelected -> catColor.copy(alpha = 0.16f)
+                                    item.isCommunityReport -> StatusCaution.copy(alpha = 0.08f)
+                                    else -> CockpitCardElevated.copy(alpha = 0.88f)
+                                },
                                 shape = RoundedCornerShape(18.dp),
                                 border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) catColor else CockpitOutline
+                                    width = if (isSelected || item.isCommunityReport) 1.4.dp else 1.dp,
+                                    color = when {
+                                        isSelected -> catColor
+                                        item.isCommunityReport -> StatusCaution.copy(alpha = 0.55f)
+                                        else -> CockpitOutline
+                                    }
                                 )
                             ) {
                                 Row(
@@ -589,7 +632,7 @@ fun SmartVehicleLibraryDialog(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = categoryIcon(item.category),
+                                            imageVector = if (item.isCommunityReport) Icons.Rounded.Groups else categoryIcon(item.category),
                                             contentDescription = item.category.labelAr,
                                             tint = catColor,
                                             modifier = Modifier.size(20.dp)
@@ -605,10 +648,23 @@ fun SmartVehicleLibraryDialog(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = item.category.labelAr,
+                                                text = if (item.isCommunityReport) "ملاحظة ملاك" else item.category.labelAr,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                                 color = catColor
                                             )
+                                            if (item.isAiGenerated && item.generatedAtMillis > 0L) {
+                                                Surface(
+                                                    color = accent.secondary.copy(alpha = 0.16f),
+                                                    shape = RoundedCornerShape(999.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "محدّثة AI",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = accent.secondary,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             if (item.actionHintAr.isNotBlank()) {
                                                 Text(
                                                     text = "• ${item.actionHintAr}",
@@ -631,6 +687,26 @@ fun SmartVehicleLibraryDialog(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        if (item.isCommunityReport) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.WarningAmber,
+                                                    contentDescription = null,
+                                                    tint = StatusCaution,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "ملاحظة متكررة من السوشال ميديا — أرجو التأكد والبحث للتأكيد",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = StatusCaution,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                         Text(
                                             text = "اضغط لإكمال قراءة النصيحة كاملة ←",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -746,6 +822,38 @@ private fun SmartAdviceFullReaderCard(
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                 color = textColors.primary
             )
+
+            if (advice.isCommunityReport) {
+                Surface(
+                    color = StatusCaution.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.2.dp, StatusCaution.copy(alpha = 0.72f)),
+                    modifier = Modifier.testTag("community_verification_callout")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "تنبيه التحقق والبحث",
+                            tint = StatusCaution,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = SmartVehicleLibrary.ensureCommunityVerificationDisclaimer(advice.verificationNoteAr),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 20.sp
+                            ),
+                            color = StatusCaution
+                        )
+                    }
+                }
+            }
 
             if (advice.actionHintAr.isNotBlank()) {
                 Surface(
@@ -1291,7 +1399,205 @@ private fun AthkarAndHomeLocationCard(
     }
 }
 
+@Composable
+private fun PeriodicTipsRefreshStatusCard(
+    lastRefreshMillis: Long,
+    cachedCount: Int,
+    isInternetConnected: Boolean,
+    periodicTipsState: PeriodicTipsUiState,
+    onRefreshNow: () -> Unit
+) {
+    val accent = LocalCockpitAccent.current
+    val textColors = LocalCockpitTextColors.current
+    val isLoading = periodicTipsState is PeriodicTipsUiState.Loading
+    val effectiveRefreshedAt = (periodicTipsState as? PeriodicTipsUiState.Success)?.refreshedAtMillis
+        ?.takeIf { it > 0L } ?: lastRefreshMillis
+    val formattedDate = remember(effectiveRefreshedAt) {
+        if (effectiveRefreshedAt <= 0L) {
+            "لم يتم التحديث بعد"
+        } else {
+            runCatching {
+                SimpleDateFormat("yyyy/MM/dd • hh:mm a", Locale.forLanguageTag("ar")).format(Date(effectiveRefreshedAt))
+            }.getOrDefault("محدّث")
+        }
+    }
+    val countdownAr = remember(effectiveRefreshedAt) {
+        SmartVehicleLibrary.nextRefreshCountdownAr(
+            lastRefreshMillis = effectiveRefreshedAt,
+            nowMillis = System.currentTimeMillis()
+        )
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("periodic_tips_status_card"),
+        color = CockpitCard,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.2.dp, StatusCaution.copy(alpha = 0.58f))
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Schedule,
+                        contentDescription = null,
+                        tint = StatusCaution
+                    )
+                    Column {
+                        Text(
+                            text = "تحديث النصائح كل 3 أيام + ملاحظات ملاك السيارة",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = textColors.heading
+                        )
+                        Text(
+                            text = "آخر تحديث: $formattedDate • $countdownAr",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onRefreshNow,
+                    enabled = !isLoading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent.primary,
+                        contentColor = ObsidianBlack
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("refresh_periodic_tips_button")
+                ) {
+                    if (isLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = ObsidianBlack
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("جاري التحديث…", fontWeight = FontWeight.Bold)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "تحديث النصائح الدورية الآن",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("تحديث الآن", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = StatusOptimal.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (cachedCount >= SmartVehicleLibrary.PERIODIC_TIPS_MIN_COUNT) {
+                            "$cachedCount نصائح محدّثة جاهزة"
+                        } else {
+                            "5+ نصائح متجددة كل 3 أيام"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = StatusOptimal,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+                if (!isInternetConnected) {
+                    Surface(
+                        color = StatusCaution.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "وضع دون اتصال",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = StatusCaution,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                color = StatusCaution.copy(alpha = 0.10f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, StatusCaution.copy(alpha = 0.42f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Groups,
+                        contentDescription = null,
+                        tint = StatusCaution,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "الملاحظات المتكررة من ملاك السيارة على السوشال ميديا تُضاف ضمن الصيانة للمساعدة الوقائية — أرجو التأكد والبحث للتأكيد.",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 18.sp
+                        ),
+                        color = StatusCaution
+                    )
+                }
+            }
+
+            if (periodicTipsState is PeriodicTipsUiState.Error) {
+                Surface(
+                    color = StatusCritical.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = StatusCritical,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = periodicTipsState.messageAr,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun categoryIcon(category: SmartAdviceCategory) = when (category) {
+    SmartAdviceCategory.COMMUNITY_REPORTS -> Icons.Rounded.Groups
     SmartAdviceCategory.MAINTENANCE -> Icons.Rounded.Build
     SmartAdviceCategory.VEHICLE_CARE -> Icons.Rounded.Lightbulb
     SmartAdviceCategory.VEHICLE_SPECS_ISSUES -> Icons.Rounded.DirectionsCar
@@ -1300,6 +1606,7 @@ private fun categoryIcon(category: SmartAdviceCategory) = when (category) {
 }
 
 private fun categoryAccentColor(category: SmartAdviceCategory, defaultAccent: Color): Color = when (category) {
+    SmartAdviceCategory.COMMUNITY_REPORTS -> StatusCaution
     SmartAdviceCategory.MAINTENANCE -> Color(0xFF38BDF8)
     SmartAdviceCategory.VEHICLE_CARE -> StatusOptimal
     SmartAdviceCategory.VEHICLE_SPECS_ISSUES -> defaultAccent

@@ -569,7 +569,12 @@ data class CockpitSettings(
     val fahasExpiryIso: String = "",
     val lastDocumentAlertEpochDay: Long = 0L,
     val travelRestReminderEnabled: Boolean = true,
-    val travelRestIntervalMinutes: Int = 120
+    val travelRestIntervalMinutes: Int = 120,
+    // 3-day auto-refreshing AI tips & recurring owner observations cache
+    val periodicTipsJson: String = "",
+    val periodicTipsLastRefreshMillis: Long = 0L,
+    val periodicTipsVehicleKey: String = "",
+    val periodicTipsModelUsed: String = ""
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -731,6 +736,10 @@ class CockpitPreferencesRepository(private val context: Context) {
         val LAST_DOC_ALERT_EPOCH_DAY = longPreferencesKey("last_doc_alert_epoch_day")
         val TRAVEL_REST_ENABLED = booleanPreferencesKey("travel_rest_enabled")
         val TRAVEL_REST_INTERVAL_MIN = intPreferencesKey("travel_rest_interval_min")
+        val PERIODIC_TIPS_JSON = stringPreferencesKey("periodic_tips_json")
+        val PERIODIC_TIPS_LAST_REFRESH_MS = longPreferencesKey("periodic_tips_last_refresh_ms")
+        val PERIODIC_TIPS_VEHICLE_KEY = stringPreferencesKey("periodic_tips_vehicle_key")
+        val PERIODIC_TIPS_MODEL_USED = stringPreferencesKey("periodic_tips_model_used")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1002,7 +1011,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             fahasExpiryIso = prefs[Keys.FAHAS_EXPIRY_ISO].orEmpty().trim().take(10),
             lastDocumentAlertEpochDay = (prefs[Keys.LAST_DOC_ALERT_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
             travelRestReminderEnabled = prefs[Keys.TRAVEL_REST_ENABLED] ?: true,
-            travelRestIntervalMinutes = (prefs[Keys.TRAVEL_REST_INTERVAL_MIN] ?: 120).coerceIn(30, 240)
+            travelRestIntervalMinutes = (prefs[Keys.TRAVEL_REST_INTERVAL_MIN] ?: 120).coerceIn(30, 240),
+            periodicTipsJson = prefs[Keys.PERIODIC_TIPS_JSON].orEmpty().take(65_536),
+            periodicTipsLastRefreshMillis = (prefs[Keys.PERIODIC_TIPS_LAST_REFRESH_MS] ?: 0L).coerceAtLeast(0L),
+            periodicTipsVehicleKey = prefs[Keys.PERIODIC_TIPS_VEHICLE_KEY].orEmpty().trim().take(140),
+            periodicTipsModelUsed = prefs[Keys.PERIODIC_TIPS_MODEL_USED].orEmpty().trim().take(48)
         )
     }
 
@@ -2040,6 +2053,24 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setTravelRestIntervalMinutes(minutes: Int) {
         updatePrefs { it[Keys.TRAVEL_REST_INTERVAL_MIN] = minutes.coerceIn(30, 240) }
+    }
+
+    suspend fun savePeriodicSmartTips(
+        json: String,
+        refreshedAtMillis: Long,
+        vehicleKey: String,
+        modelUsed: String
+    ) {
+        val boundedJson = json.take(65_536)
+        val safeTime = refreshedAtMillis.coerceAtLeast(0L)
+        val safeKey = vehicleKey.trim().take(140)
+        val safeModel = modelUsed.trim().take(48)
+        updatePrefs { prefs ->
+            prefs[Keys.PERIODIC_TIPS_JSON] = boundedJson
+            prefs[Keys.PERIODIC_TIPS_LAST_REFRESH_MS] = safeTime
+            prefs[Keys.PERIODIC_TIPS_VEHICLE_KEY] = safeKey
+            prefs[Keys.PERIODIC_TIPS_MODEL_USED] = safeModel
+        }
     }
 
     suspend fun applyBackupSettings(restored: CockpitSettings) {

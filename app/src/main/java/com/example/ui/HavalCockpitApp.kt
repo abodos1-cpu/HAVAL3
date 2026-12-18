@@ -1100,6 +1100,8 @@ private fun CockpitProOverlaysHost(
     onRequestLocationPermission: () -> Unit
 ) {
     if (state.isSmartLibraryDialogOpen) {
+        val periodicTipsState by viewModel.periodicTipsState.collectAsStateWithLifecycle()
+        val refreshedPeriodicTips by viewModel.refreshedPeriodicTips.collectAsStateWithLifecycle()
         SmartVehicleLibraryDialog(
             settings = state.settings,
             hasLocationPermission = state.hasLocationPermission,
@@ -1127,7 +1129,10 @@ private fun CockpitProOverlaysHost(
             onDismiss = viewModel::closeSmartLibrary,
             vehicleSpecsState = vehicleSpecsState,
             onOpenVinDialog = viewModel::openVinDialog,
-            onRefreshVehicleSpecs = viewModel::refreshVehicleSpecsReport
+            onRefreshVehicleSpecs = viewModel::refreshVehicleSpecsReport,
+            periodicTipsState = periodicTipsState,
+            refreshedPeriodicTips = refreshedPeriodicTips,
+            onRefreshPeriodicTips = { viewModel.refreshPeriodicSmartTips(force = true) }
         )
     }
 

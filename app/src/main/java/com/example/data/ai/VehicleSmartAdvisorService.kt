@@ -3,6 +3,7 @@ package com.example.data.ai
 import android.util.Log
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
+import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.advisor.VehicleReferenceSpecs
 import com.example.data.security.LogSanitizer
 import com.example.data.telemetry.ObdDtcAiExplainUiState
@@ -66,6 +67,17 @@ sealed interface VehicleSpecsUiState {
     data class Error(val messageAr: String) : VehicleSpecsUiState
 }
 
+sealed interface PeriodicTipsUiState {
+    data object Idle : PeriodicTipsUiState
+    data object Loading : PeriodicTipsUiState
+    data class Success(
+        val items: List<SmartAdviceItem>,
+        val refreshedAtMillis: Long,
+        val modelUsed: String
+    ) : PeriodicTipsUiState
+    data class Error(val messageAr: String) : PeriodicTipsUiState
+}
+
 data class VehicleAdvicePromptContext(
     val vehicleDisplayName: String,
     val vehicleModelId: String,
@@ -94,13 +106,38 @@ class VehicleSmartAdvisorService {
         properties = mapOf(
             "titleAr" to Schema.string(description = "عنوان عربي واضح ومختصر للنصيحة الذكية"),
             "categoryId" to Schema.enumeration(
-                values = listOf("maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
+                values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
                 description = "تصنيف النصيحة"
             ),
             "shortBannerAr" to Schema.string(description = "ملخص عربي مختصر في سطر واحد أو سطرين مناسب لشعار مدته 5 ثوانٍ على شاشة السيارة"),
             "fullBodyAr" to Schema.string(description = "شرح تفصيلي عملي بالعربية يشمل السبب والخطوات العملية والمشاكل التي ينبغي تجنبها"),
             "actionHintAr" to Schema.string(description = "توصية سريعة أو موعد صيانة مقترح بالعربية"),
-            "isWarning" to Schema.boolean(description = "true إذا كان هناك تنبيه حراري أو صيانة أو إطارات عاجلة")
+            "isWarning" to Schema.boolean(description = "true إذا كان هناك تنبيه حراري أو صيانة أو إطارات عاجلة"),
+            "isCommunityReport" to Schema.boolean(description = "true إذا كانت المعلومة مبنية على ملاحظات متكررة لملاك السيارة على السوشال ميديا"),
+            "verificationNoteAr" to Schema.string(description = "عندما يكون isCommunityReport=true يجب كتابة عبارة: ملاحظة متكررة من ملاك السيارة — أرجو التأكد والبحث للتأكيد")
+        )
+    )
+
+    private val periodicTipsBatchSchema = Schema.obj(
+        properties = mapOf(
+            "items" to Schema.array(
+                items = Schema.obj(
+                    properties = mapOf(
+                        "titleAr" to Schema.string(description = "عنوان عربي واضح ومميز للنصيحة أو الملاحظة"),
+                        "categoryId" to Schema.enumeration(
+                            values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
+                            description = "تصنيف النصيحة؛ استخدم community_reports لملاحظات الملاك المتكررة من السوشال ميديا"
+                        ),
+                        "shortBannerAr" to Schema.string(description = "سطر أو سطران مختصران لشعار شاشة السيارة (5 ثوانٍ)"),
+                        "fullBodyAr" to Schema.string(description = "شرح عملي ومفيد بالعربية؛ وإن كانت ملاحظة متكررة من الملاك يجب ختمها بعبارة: أرجو التأكد والبحث للتأكيد"),
+                        "actionHintAr" to Schema.string(description = "خلاصة عملية قصيرة أو فحص مقترح"),
+                        "isWarning" to Schema.boolean(description = "true للتنبيهات الوقائية المهمة أو الأعطال المتكررة الحساسة"),
+                        "isCommunityReport" to Schema.boolean(description = "true إذا كانت هذه الملاحظة مجمّعة من تجارب وملاحظات متكررة لملاك نفس السيارة في السوشال ميديا"),
+                        "verificationNoteAr" to Schema.string(description = "ملاحظة تحقق للمستخدم تتضمن عبارة (أرجو التأكد والبحث للتأكيد) لكل ملاحظة ملاك")
+                    )
+                ),
+                description = "قائمة تحتوي على 6 نصائح متجددة على الأقل (حد أدنى 5 نصائح): تشمل نصائح عامة وصيانة وقائية + 2 إلى 3 ملاحظات متكررة من ملاك نفس الطراز على السوشال ميديا"
+            )
         )
     )
 
@@ -198,6 +235,15 @@ class VehicleSmartAdvisorService {
         )
     }
 
+    private fun buildPeriodicTipsGenerationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = periodicTipsBatchSchema
+        maxOutputTokens = 8192
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private val primaryDtcModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -210,6 +256,22 @@ class VehicleSmartAdvisorService {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val primaryPeriodicTipsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val fallbackPeriodicTipsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -364,6 +426,46 @@ class VehicleSmartAdvisorService {
         }
     }
 
+    suspend fun generatePeriodicTipsAndCommunityAlerts(
+        ctx: VehicleAdvicePromptContext,
+        previousTitles: List<String> = emptyList(),
+        nowMillis: Long = System.currentTimeMillis()
+    ): PeriodicTipsUiState = withContext(Dispatchers.IO) {
+        val prompt = buildPeriodicTipsBatchPrompt(ctx, previousTitles, nowMillis)
+        try {
+            val (rawJson, modelUsed) = runWithFallbackModels(
+                primaryPeriodicTipsModel,
+                fallbackPeriodicTipsModel,
+                prompt
+            ) {}
+            if (rawJson.isBlank()) {
+                PeriodicTipsUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة لتحديث النصائح. حاول مجدداً.")
+            } else {
+                val items = parseStructuredPeriodicTipsJson(rawJson, modelUsed, nowMillis)
+                if (items.size < SmartVehicleLibrary.PERIODIC_TIPS_MIN_COUNT) {
+                    PeriodicTipsUiState.Error("عدد النصائح المستلمة أقل من المطلوب (${items.size}). أعد المحاولة لتحديث القائمة.")
+                } else {
+                    PeriodicTipsUiState.Success(
+                        items = items,
+                        refreshedAtMillis = nowMillis,
+                        modelUsed = modelUsed
+                    )
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini periodic tips batch timed out")
+            PeriodicTipsUiState.Error("انتهت مهلة تحديث النصائح الدورية وملاحظات الملاك. تحقق من الإنترنت وأعد المحاولة.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(
+                TAG,
+                "Gemini periodic tips batch failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+            )
+            PeriodicTipsUiState.Error(formatAiFailureMessageAr(e))
+        }
+    }
+
     internal fun buildStructuredPrompt(ctx: VehicleAdvicePromptContext): String {
         val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
         val safeModelId = sanitizePromptField(ctx.vehicleModelId, 32)
@@ -466,6 +568,52 @@ class VehicleSmartAdvisorService {
         }
     }
 
+    internal fun buildPeriodicTipsBatchPrompt(
+        ctx: VehicleAdvicePromptContext,
+        previousTitles: List<String>,
+        nowMillis: Long
+    ): String {
+        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
+        val safeModelId = sanitizePromptField(ctx.vehicleModelId, 32)
+        val safeVin = sanitizePromptField(ctx.vehicleVin, 17)
+        val safeVinMake = sanitizePromptField(ctx.vinMake, 40)
+        val safeVinModel = sanitizePromptField(ctx.vinModel, 40)
+        val safeVinYear = sanitizePromptField(ctx.vinYear, 8)
+        val safeVinEngine = sanitizePromptField(ctx.vinEngine, 56)
+        val safeOdo = if (ctx.odometerKm.isFinite()) ctx.odometerKm.toLong().coerceAtLeast(0L) else 0L
+        val safeWeatherCond = sanitizePromptField(ctx.weatherConditionAr.orEmpty(), 40).ifBlank { "غير متاح" }
+        val safeMaint = sanitizePromptField(ctx.topDueMaintenanceSummaryAr, 120).ifBlank { "جميع الصيانات منتظمة" }
+        val cycleIndex = (nowMillis / SmartVehicleLibrary.PERIODIC_TIPS_REFRESH_INTERVAL_MS).coerceAtLeast(1L)
+        val cleanedPrev = previousTitles
+            .map { sanitizePromptField(it, 80) }
+            .filter { it.isNotBlank() }
+            .take(8)
+
+        return buildString {
+            appendLine("أنت تعدّ حزمة «التحديث الدوري كل 3 أيام» لقسم المستشار الذكي والصيانة (الدورة رقم #$cycleIndex).")
+            appendLine("المطلوب توليد 6 عناصر عربية متجددة ومفيدة جداً (الحد الأدنى الإلزامي 5 عناصر) ومخصّصة للسيارة التالية:")
+            appendLine("- السيارة: $safeVehicleName ($safeModelId)")
+            if (safeVin.isNotBlank()) appendLine("- رقم الشاصي (VIN): $safeVin")
+            val vinIdentity = listOf(safeVinMake, safeVinModel, safeVinYear, safeVinEngine).filter { it.isNotBlank() }
+            if (vinIdentity.isNotEmpty()) appendLine("- هوية السيارة الدقيقة: ${vinIdentity.joinToString(" | ")}")
+            appendLine("- العداد الحالي: $safeOdo كم | حالة الطقس: $safeWeatherCond (${ctx.weatherTempC?.toString() ?: "—"}°C)")
+            appendLine("- حرارة المحرك: ${ctx.engineTempC}°C | حرارة القير: ${ctx.gearboxTempC}°C | أقل ضغط إطارات: ${ctx.minTirePsi} PSI")
+            appendLine("- حالة الصيانة الأعلى استهلاكاً: $safeMaint")
+            appendLine()
+            appendLine("توزيع العناصر الـ 6 المطلوبة:")
+            appendLine("أولاً (3 إلى 4 نصائح): نصائح عامة وصيانة وقائية وعناية بالسيارة وقيادة آمنة متجددة ومختلفة عن النصائح التقليدية المكررة، ومناسبة للممشى الحالي والأجواء الخليجية.")
+            appendLine("ثانياً (2 إلى 3 ملاحظات متكررة من ملاك السيارة في السوشال ميديا والمنتديات وقروبات الملاك):")
+            appendLine("  - اجمع أشهر المشاكل أو نقاط الضعف الميكانيكية/البلاستيكية/الحساسات التي أجمع وتكرر حديث ملاك هذا الطراز وسنة الصنع عنها على السوشال ميديا وتحتاج فحصاً أو استبدالاً وقائياً ضمن الصيانة (مثال توضيحي: في هافال H9 2022 يتكرر حديث الملاك عن كوع الماء البلاستيكي خلف المكينة المعرض للتشقق والكسر، ومثلها في باقي الطرازات حسب مشاكلها المعروفة فعلاً بين الملاك).")
+            appendLine("  - لا تختلق عيوباً غير معروفة؛ اقتصر على الملاحظات المتكررة المعروفة فعلاً بين ملاك هذا الطراز أو فئة محركه.")
+            appendLine("  - لكل ملاحظة ملاك: اجعل categoryId = \"community_reports\" و isCommunityReport = true، واكتب بوضوح داخل fullBodyAr و verificationNoteAr العبارة الإلزامية التالية نصاً: «أرجو التأكد والبحث للتأكيد».")
+            if (cleanedPrev.isNotEmpty()) {
+                appendLine()
+                appendLine("تجنّب تكرار هذه العناوين التي ظهرت في الدورة السابقة وقدّم زوايا ونصائح جديدة:")
+                cleanedPrev.forEach { appendLine("- $it") }
+            }
+        }
+    }
+
     companion object {
         internal fun sanitizePromptField(raw: String, maxLen: Int): String {
             return raw
@@ -483,6 +631,10 @@ class VehicleSmartAdvisorService {
             val fullBody = json.getString("fullBodyAr").trim().take(3500)
             val actionHint = json.optString("actionHintAr", "").trim().take(140)
             val isWarning = json.optBoolean("isWarning", false)
+            val rawCategory = SmartAdviceCategory.fromId(catId)
+            val isCommunity = json.optBoolean("isCommunityReport", false) ||
+                rawCategory == SmartAdviceCategory.COMMUNITY_REPORTS
+            val rawVerification = json.optString("verificationNoteAr", "").trim().take(240)
 
             require(title.isNotEmpty() && shortBanner.isNotEmpty() && fullBody.isNotEmpty()) {
                 "Empty required fields in Gemini advice payload"
@@ -490,15 +642,79 @@ class VehicleSmartAdvisorService {
 
             return SmartAdviceItem(
                 id = "ai_${System.currentTimeMillis()}",
-                category = SmartAdviceCategory.fromId(catId),
+                category = if (rawCategory == SmartAdviceCategory.ALL) SmartAdviceCategory.VEHICLE_CARE else rawCategory,
                 titleAr = title,
-                shortBannerAr = shortBanner,
-                fullBodyAr = fullBody,
-                actionHintAr = actionHint.ifBlank { "موصى به عبر المستشار الذكي" },
+                shortBannerAr = if (isCommunity) SmartVehicleLibrary.ensureShortBannerContainsVerificationHint(shortBanner) else shortBanner,
+                fullBodyAr = if (isCommunity) SmartVehicleLibrary.ensureBodyContainsVerificationPhrase(fullBody) else fullBody,
+                actionHintAr = actionHint.ifBlank {
+                    if (isCommunity) SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR else "موصى به عبر المستشار الذكي"
+                },
                 isWarning = isWarning,
                 isAiGenerated = true,
-                modelTag = modelUsed
+                modelTag = modelUsed,
+                isCommunityReport = isCommunity,
+                verificationNoteAr = if (isCommunity) SmartVehicleLibrary.ensureCommunityVerificationDisclaimer(rawVerification) else rawVerification,
+                generatedAtMillis = System.currentTimeMillis()
             )
+        }
+
+        internal fun parseStructuredPeriodicTipsJson(
+            rawJson: String,
+            modelUsed: String,
+            nowMillis: Long
+        ): List<SmartAdviceItem> {
+            val root = JSONObject(rawJson)
+            val arr = root.optJSONArray("items")
+                ?: throw IllegalArgumentException("Missing items array in Gemini periodic tips payload")
+            val seenTitles = HashSet<String>()
+            return buildList {
+                val limit = arr.length().coerceAtMost(10)
+                for (i in 0 until limit) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("titleAr", "").trim().take(130)
+                    val shortBanner = obj.optString("shortBannerAr", "").trim().take(220)
+                    val fullBody = obj.optString("fullBodyAr", "").trim().take(2200)
+                    if (title.isEmpty() || shortBanner.isEmpty() || fullBody.isEmpty()) continue
+                    if (!seenTitles.add(title.lowercase())) continue
+
+                    val rawCategory = SmartAdviceCategory.fromId(obj.optString("categoryId", "vehicle_care").trim())
+                    val isCommunity = obj.optBoolean("isCommunityReport", false) ||
+                        rawCategory == SmartAdviceCategory.COMMUNITY_REPORTS
+                    val actionHint = obj.optString("actionHintAr", "").trim().take(150)
+                    val verification = obj.optString("verificationNoteAr", "").trim().take(240)
+
+                    add(
+                        SmartAdviceItem(
+                            id = "ai_periodic_${nowMillis}_$i",
+                            category = if (rawCategory == SmartAdviceCategory.ALL) SmartAdviceCategory.VEHICLE_CARE else rawCategory,
+                            titleAr = title,
+                            shortBannerAr = if (isCommunity) {
+                                SmartVehicleLibrary.ensureShortBannerContainsVerificationHint(shortBanner)
+                            } else {
+                                shortBanner
+                            },
+                            fullBodyAr = if (isCommunity) {
+                                SmartVehicleLibrary.ensureBodyContainsVerificationPhrase(fullBody)
+                            } else {
+                                fullBody
+                            },
+                            actionHintAr = actionHint.ifBlank {
+                                if (isCommunity) SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR else "نصيحة دورية محدّثة"
+                            },
+                            isWarning = obj.optBoolean("isWarning", false),
+                            isAiGenerated = true,
+                            modelTag = modelUsed,
+                            isCommunityReport = isCommunity,
+                            verificationNoteAr = if (isCommunity) {
+                                SmartVehicleLibrary.ensureCommunityVerificationDisclaimer(verification)
+                            } else {
+                                verification
+                            },
+                            generatedAtMillis = nowMillis
+                        )
+                    )
+                }
+            }
         }
 
         internal fun parseStructuredSpecsJson(rawJson: String): VehicleReferenceSpecs {

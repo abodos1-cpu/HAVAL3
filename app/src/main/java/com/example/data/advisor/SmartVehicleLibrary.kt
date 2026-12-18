@@ -1,5 +1,7 @@
 package com.example.data.advisor
 
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -8,6 +10,7 @@ import kotlin.math.sqrt
 
 enum class SmartAdviceCategory(val id: String, val labelAr: String) {
     ALL("all", "الكل"),
+    COMMUNITY_REPORTS("community_reports", "ملاحظات الملاك"),
     MAINTENANCE("maintenance", "الصيانة الدورية"),
     VEHICLE_CARE("vehicle_care", "العناية بالسيارة"),
     VEHICLE_SPECS_ISSUES("vehicle_specs_issues", "سيارتك ومشاكلها"),
@@ -28,7 +31,10 @@ data class SmartAdviceItem(
     val actionHintAr: String = "",
     val isWarning: Boolean = false,
     val isAiGenerated: Boolean = false,
-    val modelTag: String? = null
+    val modelTag: String? = null,
+    val isCommunityReport: Boolean = false,
+    val verificationNoteAr: String = "",
+    val generatedAtMillis: Long = 0L
 )
 
 enum class AthkarKind(val id: String, val labelAr: String) {
@@ -54,6 +60,168 @@ object SmartVehicleLibrary {
     const val ATHKAR_RIDING_TEXT = "سُبْحانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ، وَإِنَّا إِلَى رَبِّنَا لَمُنْقَلِبُونَ"
     const val ATHKAR_TRAVEL_TEXT = "اللهم إنا نسألك في سفرنا هذا البر والتقوى، ومن العمل ما ترضى، اللهم هون علينا سفرنا هذا واطوِ عنا بعده"
     const val HOME_RADIUS_METERS = 180.0
+    const val PERIODIC_TIPS_REFRESH_INTERVAL_MS = 3L * 24L * 60L * 60L * 1_000L
+    const val PERIODIC_TIPS_MIN_COUNT = 5
+    const val REQUIRED_VERIFICATION_PHRASE_AR = "أرجو التأكد والبحث للتأكيد"
+    const val COMMUNITY_VERIFICATION_DISCLAIMER_AR =
+        "ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص قبل التغيير."
+
+    fun ensureCommunityVerificationDisclaimer(noteAr: String): String {
+        val cleaned = noteAr.trim()
+        return when {
+            cleaned.isEmpty() -> COMMUNITY_VERIFICATION_DISCLAIMER_AR
+            cleaned.contains(REQUIRED_VERIFICATION_PHRASE_AR) ||
+                cleaned.contains("ارجو التاكد والبحث للتاكيد") -> cleaned
+            else -> "$cleaned — $REQUIRED_VERIFICATION_PHRASE_AR"
+        }
+    }
+
+    fun ensureBodyContainsVerificationPhrase(bodyAr: String): String {
+        val cleaned = bodyAr.trim()
+        return if (
+            cleaned.contains(REQUIRED_VERIFICATION_PHRASE_AR) ||
+            cleaned.contains("ارجو التاكد والبحث للتاكيد")
+        ) {
+            cleaned
+        } else {
+            "$cleaned\n\nتنبيه هام: هذه ملاحظة متكررة ومتداولة بين ملاك السيارة على السوشال ميديا — $REQUIRED_VERIFICATION_PHRASE_AR ومراجعة فني مختص أو الوكيل."
+        }
+    }
+
+    fun ensureShortBannerContainsVerificationHint(shortBannerAr: String): String {
+        val cleaned = shortBannerAr.trim()
+        return if (
+            cleaned.contains(REQUIRED_VERIFICATION_PHRASE_AR) ||
+            cleaned.contains("ارجو التاكد والبحث للتاكيد")
+        ) {
+            cleaned
+        } else {
+            "$cleaned ($REQUIRED_VERIFICATION_PHRASE_AR)"
+        }
+    }
+
+    fun buildPeriodicTipsVehicleKey(
+        vehicleModelId: String,
+        vehicleVin: String = "",
+        vinMake: String = "",
+        vinModel: String = "",
+        vinYear: String = "",
+        vehicleName: String = ""
+    ): String {
+        val parts = listOf(vehicleModelId, vehicleVin, vinMake, vinModel, vinYear, vehicleName)
+            .map { it.trim().lowercase().replace(Regex("\\s+"), " ") }
+        return parts.joinToString("|").take(140)
+    }
+
+    fun isPeriodicTipsRefreshDue(
+        lastRefreshMillis: Long,
+        nowMillis: Long,
+        cachedVehicleKey: String,
+        currentVehicleKey: String,
+        cachedItemCount: Int,
+        minItemCount: Int = PERIODIC_TIPS_MIN_COUNT,
+        refreshIntervalMillis: Long = PERIODIC_TIPS_REFRESH_INTERVAL_MS
+    ): Boolean {
+        if (lastRefreshMillis <= 0L) return true
+        if (cachedItemCount < minItemCount) return true
+        if (currentVehicleKey.isNotBlank() && cachedVehicleKey != currentVehicleKey) return true
+        if (nowMillis < lastRefreshMillis) return true
+        return (nowMillis - lastRefreshMillis) >= refreshIntervalMillis
+    }
+
+    fun nextRefreshCountdownAr(
+        lastRefreshMillis: Long,
+        nowMillis: Long,
+        refreshIntervalMillis: Long = PERIODIC_TIPS_REFRESH_INTERVAL_MS
+    ): String {
+        if (lastRefreshMillis <= 0L || nowMillis < lastRefreshMillis) {
+            return "سيتم التحديث التلقائي فور توفر الإنترنت"
+        }
+        val remainingMs = refreshIntervalMillis - (nowMillis - lastRefreshMillis)
+        if (remainingMs <= 0L) return "مستحق للتحديث التلقائي الآن"
+        val remainingHours = (remainingMs / (60L * 60L * 1_000L)).coerceAtLeast(1L)
+        return when {
+            remainingHours >= 48L -> "التحديث القادم خلال ${(remainingHours + 12L) / 24L} أيام"
+            remainingHours >= 24L -> "التحديث القادم خلال يوم و${remainingHours - 24L} ساعة"
+            else -> "التحديث القادم خلال $remainingHours ساعة"
+        }
+    }
+
+    fun serializeDynamicAdviceList(items: List<SmartAdviceItem>): String {
+        val arr = JSONArray()
+        items.take(12).forEach { item ->
+            val obj = JSONObject().apply {
+                put("id", item.id.take(80))
+                put("categoryId", item.category.id)
+                put("titleAr", item.titleAr.take(140))
+                put("shortBannerAr", item.shortBannerAr.take(240))
+                put("fullBodyAr", item.fullBodyAr.take(2200))
+                put("actionHintAr", item.actionHintAr.take(160))
+                put("isWarning", item.isWarning)
+                put("isAiGenerated", item.isAiGenerated)
+                put("modelTag", item.modelTag.orEmpty().take(48))
+                put("isCommunityReport", item.isCommunityReport)
+                put("verificationNoteAr", item.verificationNoteAr.take(260))
+                put("generatedAtMillis", item.generatedAtMillis)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun deserializeDynamicAdviceList(rawJson: String): List<SmartAdviceItem> {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty() || trimmed.length > 65_536) return emptyList()
+        return try {
+            val arr = JSONArray(trimmed)
+            buildList {
+                val limit = arr.length().coerceAtMost(12)
+                for (i in 0 until limit) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val title = obj.optString("titleAr", "").trim().take(140)
+                    val shortBanner = obj.optString("shortBannerAr", "").trim().take(240)
+                    val fullBody = obj.optString("fullBodyAr", "").trim().take(2200)
+                    if (title.isEmpty() || shortBanner.isEmpty() || fullBody.isEmpty()) continue
+                    val rawCategory = SmartAdviceCategory.fromId(obj.optString("categoryId", "vehicle_care"))
+                    val isCommunity = obj.optBoolean("isCommunityReport", false) ||
+                        rawCategory == SmartAdviceCategory.COMMUNITY_REPORTS
+                    val finalVerification = if (isCommunity) {
+                        ensureCommunityVerificationDisclaimer(obj.optString("verificationNoteAr", ""))
+                    } else {
+                        obj.optString("verificationNoteAr", "").trim().take(260)
+                    }
+                    val finalBody = if (isCommunity) {
+                        ensureBodyContainsVerificationPhrase(fullBody)
+                    } else {
+                        fullBody
+                    }
+                    val finalBanner = if (isCommunity) {
+                        ensureShortBannerContainsVerificationHint(shortBanner)
+                    } else {
+                        shortBanner
+                    }
+                    add(
+                        SmartAdviceItem(
+                            id = obj.optString("id", "ai_periodic_$i").trim().ifBlank { "ai_periodic_$i" },
+                            category = if (rawCategory == SmartAdviceCategory.ALL) SmartAdviceCategory.VEHICLE_CARE else rawCategory,
+                            titleAr = title,
+                            shortBannerAr = finalBanner,
+                            fullBodyAr = finalBody,
+                            actionHintAr = obj.optString("actionHintAr", "").trim().take(160),
+                            isWarning = obj.optBoolean("isWarning", false),
+                            isAiGenerated = obj.optBoolean("isAiGenerated", true),
+                            modelTag = obj.optString("modelTag", "").trim().ifBlank { null },
+                            isCommunityReport = isCommunity,
+                            verificationNoteAr = finalVerification,
+                            generatedAtMillis = obj.optLong("generatedAtMillis", 0L).coerceAtLeast(0L)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     val athkarEntries: List<AthkarEntry> = listOf(
         AthkarEntry(
@@ -231,6 +399,28 @@ object SmartVehicleLibrary {
 
     private val havalH9Items: List<SmartAdviceItem> = listOf(
         SmartAdviceItem(
+            id = "h9_community_coolant_elbow",
+            category = SmartAdviceCategory.COMMUNITY_REPORTS,
+            titleAr = "ملاحظة ملاك هافال H9: كوع الماء البلاستيكي خلف المكينة",
+            shortBannerAr = "ملاحظة متكررة من ملاك H9: تفقد كوع الماء البلاستيكي خلف المكينة لتفادي الكسر والتهريب (أرجو التأكد والبحث للتأكيد)",
+            fullBodyAr = "من أكثر الملاحظات المتكررة التي أجمع عليها ملاك هافال H9 (خصوصاً موديلات 2020–2022) في مجموعات الملاك والسوشال ميديا أن «كوع الماء البلاستيكي خلف المكينة» (موصل لي التبريد الخلفي) قد يجف أو يتشقق مع حرارة الصيف العالية وكثرة الاستخدام، مما يسبب تهريب ماء رديتر مفاجئ وارتفاع حرارة المحرك.\n\nما يفعله كثير من الملاك وقائياً: فحص منطقة خلف المحرك وأسفله عند كل صيانة للبحث عن آثار تكلّس أو تهريب، وتغيير الكوع البلاستيكي وقائياً عند الممشى المتوسط أو الترقية لقطعة ألمنيوم/مقوّاة متى ما توفرت بمواصفة مطابقة لدى فني موثوق.\n\nتنبيه هام: هذه ملاحظة متكررة ومتداولة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص أو الوكيل قبل التغيير.",
+            actionHintAr = "فحص كوع الماء خلف المكينة دورياً • أرجو التأكد والبحث للتأكيد",
+            isWarning = true,
+            isCommunityReport = true,
+            verificationNoteAr = COMMUNITY_VERIFICATION_DISCLAIMER_AR
+        ),
+        SmartAdviceItem(
+            id = "h9_community_intercooler_clamps",
+            category = SmartAdviceCategory.COMMUNITY_REPORTS,
+            titleAr = "ملاحظة ملاك هافال H9: قفزان ليات التيربو والإنتركولر",
+            shortBannerAr = "ملاحظة متكررة من ملاك H9: تفقد إحكام قفزان ليات التيربو بعد البر والحر (أرجو التأكد والبحث للتأكيد)",
+            fullBodyAr = "أشار عدد من ملاك هافال H9 في قروبات السوشال ميديا إلى أن قفزان ليات الإنتركولر والتيربو قد ترتخي قليلاً مع الاهتزازات في الطرق الوعرة ودورات الحرارة، ما يسبب صفير هواء خفيف أو ضعفاً ملحوظاً في العزم أو إضاءة لمبة المكينة.\n\nالفحص الوقائي السريع عند تبديل الزيت والتأكد من شد القفزان وسلامة الليات يجنبك هذا العطل البسيط.\n\nتنبيه هام: هذه ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص.",
+            actionHintAr = "فحص شد قفزان التيربو مع الصيانة • أرجو التأكد والبحث للتأكيد",
+            isWarning = false,
+            isCommunityReport = true,
+            verificationNoteAr = COMMUNITY_VERIFICATION_DISCLAIMER_AR
+        ),
+        SmartAdviceItem(
             id = "h9_zf8hp_service",
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
             titleAr = "هافال H9: ميزة قير ZF 8 سرعات وصيانته الذهبية",
@@ -274,6 +464,17 @@ object SmartVehicleLibrary {
 
     private val pradoItems: List<SmartAdviceItem> = listOf(
         SmartAdviceItem(
+            id = "prado_community_heater_t_connectors",
+            category = SmartAdviceCategory.COMMUNITY_REPORTS,
+            titleAr = "ملاحظة ملاك برادو: وصلات وقسامات لي ماء المكيف الحار البلاستيكية",
+            shortBannerAr = "ملاحظة متكررة من ملاك برادو: تفقد قسامات ماء الرديتر البلاستيكية مع الممشى العالي (أرجو التأكد والبحث للتأكيد)",
+            fullBodyAr = "يتداول عدد من ملاك تويوتا برادو في مجموعات السوشال ميديا ملاحظة حول جفاف وتشقق قسامات (T-Connectors) ليات الماء البلاستيكية القريبة من صدر المكينة بعد سنوات طويلة من الحر، ويوصي بعضهم بفحصها بصرياً عند كل صيانة وتبديلها وقائياً قبل السفر.\n\nتنبيه هام: هذه ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص.",
+            actionHintAr = "فحص وصلات ليات التبريد • أرجو التأكد والبحث للتأكيد",
+            isWarning = true,
+            isCommunityReport = true,
+            verificationNoteAr = COMMUNITY_VERIFICATION_DISCLAIMER_AR
+        ),
+        SmartAdviceItem(
             id = "prado_4wd_exercise",
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
             titleAr = "تويوتا برادو: تفعيل الدبل دورياً وصيانة الأكتويتر",
@@ -309,6 +510,17 @@ object SmartVehicleLibrary {
 
     private val kiaOptimaItems: List<SmartAdviceItem> = listOf(
         SmartAdviceItem(
+            id = "optima_community_oil_and_coupler",
+            category = SmartAdviceCategory.COMMUNITY_REPORTS,
+            titleAr = "ملاحظة ملاك كيا أوبتيما: معايرة نقص زيت GDI ونجمة الدركسون",
+            shortBannerAr = "ملاحظة متكررة من ملاك أوبتيما: راقب عيار الزيت كل 2,000 كم وتفقد نجمة الدركسون (أرجو التأكد والبحث للتأكيد)",
+            fullBodyAr = "يتكرر بين ملاك كيا أوبتيما على السوشال ميديا التنبيه بضرورة معايرة مستوى زيت محرك GDI دورياً كل 2,000 كم خصوصاً في الصيف، مع التحقق من تحديثات الوكالة لنظام الحماية (KSDS)، إضافةً إلى فحص نجمة الدركسون عند سماع طقة خفيفة.\n\nتنبيه هام: هذه ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص.",
+            actionHintAr = "معايرة الزيت دورياً • أرجو التأكد والبحث للتأكيد",
+            isWarning = true,
+            isCommunityReport = true,
+            verificationNoteAr = COMMUNITY_VERIFICATION_DISCLAIMER_AR
+        ),
+        SmartAdviceItem(
             id = "optima_gdi_oil_care",
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
             titleAr = "كيا أوبتيما: زيت محرك GDI وتنظيف البخاخات",
@@ -343,6 +555,17 @@ object SmartVehicleLibrary {
     )
 
     private val jeepCherokeeItems: List<SmartAdviceItem> = listOf(
+        SmartAdviceItem(
+            id = "jeep_community_oil_cooler_housing",
+            category = SmartAdviceCategory.COMMUNITY_REPORTS,
+            titleAr = "ملاحظة ملاك جيب شيروكي: كرسي مبرد وفلتر الزيت البلاستيكي",
+            shortBannerAr = "ملاحظة متكررة من ملاك شيروكي: تفقد كرسي مبرد الزيت من الترشيح في محركات V6 (أرجو التأكد والبحث للتأكيد)",
+            fullBodyAr = "يُجمع العديد من ملاك جيب شيروكي (خاصة محرك 3.2L Pentastar V6) في مجموعات الملاك والسوشال ميديا على ضرورة فحص كرسي فلتر ومبرد الزيت البلاستيكي بحثاً عن ترشيح زيت أو ماء في وادي المكينة، كما يتجه كثير منهم للترقية لنسخة ألمنيوم معتمدة عند التلف.\n\nتنبيه هام: هذه ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص.",
+            actionHintAr = "فحص كرسي مبرد الزيت عند الصيانة • أرجو التأكد والبحث للتأكيد",
+            isWarning = true,
+            isCommunityReport = true,
+            verificationNoteAr = COMMUNITY_VERIFICATION_DISCLAIMER_AR
+        ),
         SmartAdviceItem(
             id = "jeep_cherokee_zf9_care",
             category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
@@ -380,7 +603,8 @@ object SmartVehicleLibrary {
     fun libraryItemsForVehicle(
         vehicleModelId: String,
         vinMake: String = "",
-        vinModel: String = ""
+        vinModel: String = "",
+        dynamicRefreshedTips: List<SmartAdviceItem> = emptyList()
     ): List<SmartAdviceItem> {
         val combined = "$vehicleModelId $vinMake $vinModel".lowercase()
         val modelSpecific = when {
@@ -390,17 +614,37 @@ object SmartVehicleLibrary {
             combined.contains("haval") || combined.contains("h9") -> havalH9Items
             else -> emptyList()
         }
-        return modelSpecific + commonItems
+        val merged = dynamicRefreshedTips + modelSpecific + commonItems
+        val seenTitles = HashSet<String>()
+        return merged.filter { item ->
+            val key = item.titleAr.trim().lowercase()
+            key.isNotEmpty() && seenTitles.add(key)
+        }
     }
 
     fun filterItems(
         vehicleModelId: String,
         category: SmartAdviceCategory,
         vinMake: String = "",
-        vinModel: String = ""
+        vinModel: String = "",
+        dynamicRefreshedTips: List<SmartAdviceItem> = emptyList()
     ): List<SmartAdviceItem> {
-        val all = libraryItemsForVehicle(vehicleModelId, vinMake, vinModel)
-        return if (category == SmartAdviceCategory.ALL) all else all.filter { it.category == category }
+        val all = libraryItemsForVehicle(
+            vehicleModelId = vehicleModelId,
+            vinMake = vinMake,
+            vinModel = vinModel,
+            dynamicRefreshedTips = dynamicRefreshedTips
+        )
+        return when (category) {
+            SmartAdviceCategory.ALL -> all
+            SmartAdviceCategory.COMMUNITY_REPORTS -> all.filter {
+                it.isCommunityReport || it.category == SmartAdviceCategory.COMMUNITY_REPORTS
+            }
+            SmartAdviceCategory.MAINTENANCE -> all.filter {
+                it.category == SmartAdviceCategory.MAINTENANCE || it.isCommunityReport
+            }
+            else -> all.filter { it.category == category }
+        }
     }
 
     fun selectContextualAdvice(
@@ -415,9 +659,15 @@ object SmartVehicleLibrary {
         mostConsumedMaintenancePercent: Int,
         recentlyShownIds: Set<String>,
         vinMake: String = "",
-        vinModel: String = ""
+        vinModel: String = "",
+        dynamicRefreshedTips: List<SmartAdviceItem> = emptyList()
     ): SmartAdviceItem {
-        val catalog = libraryItemsForVehicle(vehicleModelId, vinMake, vinModel)
+        val catalog = libraryItemsForVehicle(
+            vehicleModelId = vehicleModelId,
+            vinMake = vinMake,
+            vinModel = vinModel,
+            dynamicRefreshedTips = dynamicRefreshedTips
+        )
         val priorityId = when {
             engineTempC >= 100 ->
                 if (vehicleModelId.startsWith("haval_h9")) "h9_intercooler_sand" else "specs_normal_engine_temp"
@@ -428,12 +678,17 @@ object SmartVehicleLibrary {
             weatherConditionAr?.contains("غبار") == true || weatherConditionAr?.contains("رمال") == true || weatherConditionAr?.contains("عاصف") == true -> "weather_dust_filter"
             weatherConditionAr?.contains("مطر") == true || weatherConditionAr?.contains("أمطار") == true || weatherConditionAr?.contains("رعد") == true -> "weather_rain_safety"
             mostConsumedMaintenancePercent >= 75 -> "maint_oil_discipline"
-            speedKmh == 0 && vehicleModelId.startsWith("haval_h9") -> "h9_zf8hp_service"
+            speedKmh == 0 && vehicleModelId.startsWith("haval_h9") -> "h9_community_coolant_elbow"
             else -> null
         }
 
         if (priorityId != null && priorityId !in recentlyShownIds) {
             catalog.firstOrNull { it.id == priorityId }?.let { return it }
+        }
+
+        val unseenDynamic = dynamicRefreshedTips.filterNot { it.id in recentlyShownIds }
+        if (unseenDynamic.isNotEmpty()) {
+            return unseenDynamic.first()
         }
 
         val unseen = catalog.filterNot { it.id in recentlyShownIds }

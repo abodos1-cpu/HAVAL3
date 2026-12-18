@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceCategory
+import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
@@ -1759,8 +1760,141 @@ class ExampleUnitTest {
             assertTrue(CockpitBackupManager.parseBackupJson("""{"format":"wrong"}""").isFailure)
         }
     }
+
+    @Test
+    fun periodicSmartTipsAndCommunityReportsWorkCorrectly() {
+        val threeDaysMs = SmartVehicleLibrary.PERIODIC_TIPS_REFRESH_INTERVAL_MS
+        assertEquals(3L * 24L * 60L * 60L * 1_000L, threeDaysMs)
+
+        val baseTime = 1_760_000_000_000L
+        val h9Key = SmartVehicleLibrary.buildPeriodicTipsVehicleKey(
+            vehicleModelId = "haval_h9_2022",
+            vehicleName = "هافال H9 2022"
+        )
+        val pradoKey = SmartVehicleLibrary.buildPeriodicTipsVehicleKey(
+            vehicleModelId = "toyota_prado",
+            vehicleName = "تويوتا برادو"
+        )
+
+        // Never refreshed -> due
+        assertTrue(
+            SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = 0L,
+                nowMillis = baseTime,
+                cachedVehicleKey = "",
+                currentVehicleKey = h9Key,
+                cachedItemCount = 0
+            )
+        )
+        // Fresh within 3 days with >= 5 items and matching vehicle -> not due
+        assertTrue(
+            !SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = baseTime,
+                nowMillis = baseTime + (2L * 24L * 60L * 60L * 1_000L),
+                cachedVehicleKey = h9Key,
+                currentVehicleKey = h9Key,
+                cachedItemCount = 6
+            )
+        )
+        // >= 3 days elapsed -> due
+        assertTrue(
+            SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = baseTime,
+                nowMillis = baseTime + threeDaysMs,
+                cachedVehicleKey = h9Key,
+                currentVehicleKey = h9Key,
+                cachedItemCount = 6
+            )
+        )
+        // Fewer than 5 cached items -> due
+        assertTrue(
+            SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = baseTime,
+                nowMillis = baseTime + 60_000L,
+                cachedVehicleKey = h9Key,
+                currentVehicleKey = h9Key,
+                cachedItemCount = 4
+            )
+        )
+        // Vehicle switched -> due
+        assertTrue(
+            SmartVehicleLibrary.isPeriodicTipsRefreshDue(
+                lastRefreshMillis = baseTime,
+                nowMillis = baseTime + 60_000L,
+                cachedVehicleKey = h9Key,
+                currentVehicleKey = pradoKey,
+                cachedItemCount = 6
+            )
+        )
+
+        // Mandatory verification disclaimer enforcement
+        val enforcedBlank = SmartVehicleLibrary.ensureCommunityVerificationDisclaimer("")
+        assertTrue(enforcedBlank.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+        val enforcedCustom = SmartVehicleLibrary.ensureCommunityVerificationDisclaimer("ملاحظة من قروبات الملاك")
+        assertTrue(enforcedCustom.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+        val enforcedBody = SmartVehicleLibrary.ensureBodyContainsVerificationPhrase("افحص كوع الماء البلاستيكي.")
+        assertTrue(enforcedBody.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+        val enforcedBanner = SmartVehicleLibrary.ensureShortBannerContainsVerificationHint("تفقد كوع الماء")
+        assertTrue(enforcedBanner.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+
+        // Curated Haval H9 2022 library includes plastic coolant elbow behind engine with community flag & disclaimer
+        val h9Items = SmartVehicleLibrary.libraryItemsForVehicle("haval_h9_2022")
+        val coolantElbow = h9Items.firstOrNull { it.id == "h9_community_coolant_elbow" }
+        assertNotNull(coolantElbow)
+        assertTrue(coolantElbow!!.isCommunityReport)
+        assertTrue(coolantElbow.titleAr.contains("كوع الماء"))
+        assertTrue(coolantElbow.fullBodyAr.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+        assertTrue(coolantElbow.verificationNoteAr.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+
+        // Community reports appear under BOTH COMMUNITY_REPORTS and MAINTENANCE tabs
+        val communityFiltered = SmartVehicleLibrary.filterItems("haval_h9_2022", SmartAdviceCategory.COMMUNITY_REPORTS)
+        assertTrue(communityFiltered.any { it.id == "h9_community_coolant_elbow" })
+        val maintFiltered = SmartVehicleLibrary.filterItems("haval_h9_2022", SmartAdviceCategory.MAINTENANCE)
+        assertTrue(maintFiltered.any { it.id == "h9_community_coolant_elbow" })
+
+        // Dynamic 3-day refreshed tips appear first and participate in contextual banner selection
+        val dynamicBatch = listOf(
+            SmartAdviceItem(
+                id = "ai_periodic_test_1",
+                category = SmartAdviceCategory.COMMUNITY_REPORTS,
+                titleAr = "ملاحظة ملاك محدثة: فحص حساس الأكسجين",
+                shortBannerAr = "ملاحظة متكررة من الملاك (أرجو التأكد والبحث للتأكيد)",
+                fullBodyAr = "تفاصيل الملاحظة — أرجو التأكد والبحث للتأكيد",
+                isAiGenerated = true,
+                isCommunityReport = true,
+                verificationNoteAr = SmartVehicleLibrary.COMMUNITY_VERIFICATION_DISCLAIMER_AR,
+                generatedAtMillis = baseTime
+            )
+        )
+        val merged = SmartVehicleLibrary.libraryItemsForVehicle(
+            vehicleModelId = "haval_h9_2022",
+            dynamicRefreshedTips = dynamicBatch
+        )
+        assertEquals("ai_periodic_test_1", merged.first().id)
+
+        // Batch AI prompt enforces 3-day schedule, >=5 tips, social media owner reports, and disclaimer phrase
+        val advisor = VehicleSmartAdvisorService()
+        val prompt = advisor.buildPeriodicTipsBatchPrompt(
+            ctx = VehicleAdvicePromptContext(
+                vehicleDisplayName = "هافال H9 2022",
+                vehicleModelId = "haval_h9_2022",
+                odometerKm = 95_000.0,
+                speedKmh = 0,
+                engineTempC = 90,
+                gearboxTempC = 82,
+                minTirePsi = 34,
+                batteryVolts = 14.1f,
+                weatherTempC = 41,
+                weatherConditionAr = "مشمس",
+                weatherWindKmh = 18,
+                topDueMaintenanceSummaryAr = "زيت المحرك (60%)"
+            ),
+            previousTitles = listOf("نصيحة سابقة"),
+            nowMillis = baseTime
+        )
+        assertTrue(prompt.contains("3 أيام"))
+        assertTrue(prompt.contains("5 عناصر"))
+        assertTrue(prompt.contains("السوشال ميديا"))
+        assertTrue(prompt.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+    }
 }
-
-
-
-
