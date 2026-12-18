@@ -5,6 +5,9 @@ import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.VehicleReferenceSpecs
 import com.example.data.security.LogSanitizer
+import com.example.data.telemetry.ObdDtcAiExplainUiState
+import com.example.data.telemetry.ObdDtcCatalog
+import com.example.data.telemetry.ObdDtcEntry
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -161,6 +164,24 @@ class VehicleSmartAdvisorService {
         )
     }
 
+    private val dtcExplainSchema = Schema.obj(
+        properties = mapOf(
+            "summaryAr" to Schema.string(description = "شرح عربي واضح ومبسط لمعنى كود العطل لهذا الطراز"),
+            "likelyCausesAr" to Schema.string(description = "أبرز 3 أسباب محتملة لهذا الكود مرتبة من الأكثر شيوعاً"),
+            "actionStepsAr" to Schema.string(description = "الخطوات العملية المقترحة للفحص والإصلاح قبل استبدال قطع غالية"),
+            "safeToDriveAr" to Schema.string(description = "تقييم واضح لمدى أمان القيادة حالياً (آمن مؤقتاً / تجنب السرعة العالية / توقف فوراً)")
+        )
+    )
+
+    private fun buildDtcExplainGenerationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = dtcExplainSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
     private val primarySpecsModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-4-hydrogen",
@@ -173,6 +194,22 @@ class VehicleSmartAdvisorService {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = buildSpecsGenerationConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val primaryDtcModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val fallbackDtcModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -296,6 +333,37 @@ class VehicleSmartAdvisorService {
         }
     }
 
+    suspend fun explainDtcCodeInArabic(
+        rawCode: String,
+        offlineEntry: ObdDtcEntry,
+        ctx: VehicleAdvicePromptContext
+    ): ObdDtcAiExplainUiState = withContext(Dispatchers.IO) {
+        val code = ObdDtcCatalog.normalizeDtcCode(rawCode)
+        if (!ObdDtcCatalog.isValidDtcCode(code)) {
+            return@withContext ObdDtcAiExplainUiState.Error("صيغة كود العطل غير صحيحة (مثال صحيح: P0420 أو P0300).")
+        }
+        val prompt = buildDtcExplainPrompt(code, offlineEntry, ctx)
+        try {
+            val (rawJson, modelUsed) = runWithFallbackModels(primaryDtcModel, fallbackDtcModel, prompt) {}
+            if (rawJson.isBlank()) {
+                ObdDtcAiExplainUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة لكود $code. حاول مرة أخرى.")
+            } else {
+                parseStructuredDtcExplainJson(code, rawJson, modelUsed)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini DTC explanation timed out")
+            ObdDtcAiExplainUiState.Error("انتهت مهلة تحليل كود العطل $code. تحقق من الإنترنت وأعد المحاولة.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(
+                TAG,
+                "Gemini DTC explanation failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+            )
+            ObdDtcAiExplainUiState.Error(formatAiFailureMessageAr(e))
+        }
+    }
+
     internal fun buildStructuredPrompt(ctx: VehicleAdvicePromptContext): String {
         val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
         val safeModelId = sanitizePromptField(ctx.vehicleModelId, 32)
@@ -367,6 +435,37 @@ class VehicleSmartAdvisorService {
         }
     }
 
+    internal fun buildDtcExplainPrompt(
+        code: String,
+        offlineEntry: ObdDtcEntry,
+        ctx: VehicleAdvicePromptContext
+    ): String {
+        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "السيارة" }
+        val safeVin = sanitizePromptField(ctx.vehicleVin, 17)
+        val safeVinMake = sanitizePromptField(ctx.vinMake, 40)
+        val safeVinModel = sanitizePromptField(ctx.vinModel, 40)
+        val safeVinYear = sanitizePromptField(ctx.vinYear, 8)
+        val safeVinEngine = sanitizePromptField(ctx.vinEngine, 56)
+        val safeOdo = if (ctx.odometerKm.isFinite()) ctx.odometerKm.toLong().coerceAtLeast(0L) else 0L
+        val safeVolts = if (ctx.batteryVolts.isFinite()) String.format(java.util.Locale.US, "%.1f", ctx.batteryVolts) else "14.0"
+
+        return buildString {
+            appendLine("اشرح كود عطل OBD-II التالي بدقة عالية وبأسلوب عملي واضح للسائق باللغة العربية:")
+            appendLine("- كود العطل: $code (${if (offlineEntry.isPending) "معلّق / Pending" else "مسجّل / Stored"})")
+            appendLine("- التصنيف الأولي: ${offlineEntry.titleAr}")
+            appendLine("- السيارة: $safeVehicleName")
+            if (safeVin.isNotBlank()) appendLine("- رقم الشاصي (VIN): $safeVin")
+            val vinParts = listOf(safeVinMake, safeVinModel, safeVinYear, safeVinEngine).filter { it.isNotBlank() }
+            if (vinParts.isNotEmpty()) appendLine("- تفاصيل الطراز: ${vinParts.joinToString(" | ")}")
+            appendLine("- الممشى: $safeOdo كم | حرارة المحرك: ${ctx.engineTempC}°C | حرارة القير: ${ctx.gearboxTempC}°C | البطارية: ${safeVolts}V")
+            appendLine("اذكر:")
+            appendLine("1. المعنى الدقيق للكود $code لهذا المحرك أو المنظومة.")
+            appendLine("2. أبرز الأسباب الشائعة (الأبسط أولاً مثل فيوز، لي هواء، فيش، حساس).")
+            appendLine("3. خطوات الفحص العملية قبل تغيير قطع مكلفة.")
+            appendLine("4. هل القيادة آمنة الآن أم يجب التوقف فوراً؟")
+        }
+    }
+
     companion object {
         internal fun sanitizePromptField(raw: String, maxLen: Int): String {
             return raw
@@ -417,6 +516,29 @@ class VehicleSmartAdvisorService {
                 sourcesNoteAr = parsed.sourcesNoteAr.take(320)
                     .ifBlank { "تم التحقق من مواصفات المصنع وكتيب المالك — تأكد من ملصق باب السائق." },
                 isAiVerifiedForVin = true
+            )
+        }
+
+        internal fun parseStructuredDtcExplainJson(
+            code: String,
+            rawJson: String,
+            modelUsed: String
+        ): ObdDtcAiExplainUiState.Success {
+            val json = JSONObject(rawJson)
+            val summary = json.getString("summaryAr").trim().take(1200)
+            val causes = json.getString("likelyCausesAr").trim().take(1200)
+            val steps = json.getString("actionStepsAr").trim().take(1200)
+            val safety = json.getString("safeToDriveAr").trim().take(500)
+            require(summary.isNotEmpty() && causes.isNotEmpty()) {
+                "Empty required fields in Gemini DTC explanation payload"
+            }
+            return ObdDtcAiExplainUiState.Success(
+                code = code,
+                summaryAr = summary,
+                likelyCausesAr = causes,
+                actionStepsAr = steps.ifBlank { "افحص التوصيلات والفيوزات أولاً ثم تأكد لدى فني مختص." },
+                safeToDriveAr = safety.ifBlank { "قم بالقيادة بهدوء وافحص السيارة في أقرب فرصة." },
+                modelUsed = modelUsed
             )
         }
 

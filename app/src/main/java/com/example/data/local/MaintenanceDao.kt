@@ -104,6 +104,49 @@ class MaintenanceDao(
         refreshHistory()
     }
 
+    suspend fun getAllHistoryOnce(): List<ServiceHistoryEntity> = withContext(Dispatchers.IO) {
+        queryAllHistory(limit = 200)
+    }
+
+    suspend fun replaceAllForRestore(
+        items: List<MaintenanceItemEntity>,
+        history: List<ServiceHistoryEntity>
+    ) {
+        withContext(Dispatchers.IO) {
+            synchronized(writeLock) {
+                val db = dbHelper.writableDatabase
+                db.beginTransaction()
+                try {
+                    db.delete("maintenance_items", null, null)
+                    db.delete("service_history", null, null)
+                    for (item in items) {
+                        db.insertWithOnConflict(
+                            "maintenance_items",
+                            null,
+                            item.toContentValues(),
+                            SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                    for (entry in history) {
+                        val values = ContentValues().apply {
+                            put("itemId", entry.itemId)
+                            put("itemTitleAr", entry.itemTitleAr)
+                            put("odometerKm", entry.odometerKm)
+                            put("serviceDateMillis", entry.serviceDateMillis)
+                            put("notes", entry.notes)
+                        }
+                        db.insert("service_history", null, values)
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
+        }
+        refreshItems()
+        refreshHistory()
+    }
+
     private suspend fun refreshItems() {
         val loaded = withContext(Dispatchers.IO) { queryAllItems() }
         itemsFlow.value = loaded
@@ -148,12 +191,14 @@ class MaintenanceDao(
         result
     }
 
-    private fun queryRecentHistory(): List<ServiceHistoryEntity> = synchronized(writeLock) {
+    private fun queryRecentHistory(): List<ServiceHistoryEntity> = queryAllHistory(limit = 30)
+
+    private fun queryAllHistory(limit: Int): List<ServiceHistoryEntity> = synchronized(writeLock) {
         val db = dbHelper.readableDatabase
         val result = ArrayList<ServiceHistoryEntity>()
         db.rawQuery(
             "SELECT id, itemId, itemTitleAr, odometerKm, serviceDateMillis, notes " +
-                "FROM service_history ORDER BY serviceDateMillis DESC LIMIT 30",
+                "FROM service_history ORDER BY serviceDateMillis DESC LIMIT ${limit.coerceIn(1, 500)}",
             null
         ).use { cursor ->
             val idIdx = cursor.getColumnIndexOrThrow("id")

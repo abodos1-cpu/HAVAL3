@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.InputStream
@@ -652,7 +654,9 @@ class Obd2Manager(
     private var connectionJob: Job? = null
     private var autoMonitorJob: Job? = null
     private var bleScanJob: Job? = null
+    @Volatile
     private var activeTransport: ObdTransport? = null
+    private val transportMutex = Mutex()
 
     private var preferredAddress: String = ""
     private var preferredType: ObdAdapterType = ObdAdapterType.AUTO_SMART
@@ -1001,7 +1005,9 @@ class Obd2Manager(
                 var gotAnyFrame = false
 
                 // 1. Engine Coolant Temperature (PID 0105)
-                openedTransport.sendCommand("0105")?.let { raw ->
+                transportMutex.withLock {
+                    openedTransport.sendCommand("0105")
+                }?.let { raw ->
                     parseEngineCoolantTempC(parseElmHexBytes(raw))?.let { temp ->
                         gotAnyFrame = true
                         _snapshot.update { it.copy(engineTempC = temp, lastDataMillis = System.currentTimeMillis()) }
@@ -1009,7 +1015,9 @@ class Obd2Manager(
                 }
 
                 // 2. Engine RPM (PID 010C)
-                openedTransport.sendCommand("010C")?.let { raw ->
+                transportMutex.withLock {
+                    openedTransport.sendCommand("010C")
+                }?.let { raw ->
                     parseEngineRpm(parseElmHexBytes(raw))?.let { rpm ->
                         gotAnyFrame = true
                         _snapshot.update { it.copy(rpm = rpm, lastDataMillis = System.currentTimeMillis()) }
@@ -1017,7 +1025,9 @@ class Obd2Manager(
                 }
 
                 // 3. Vehicle Speed (PID 010D)
-                openedTransport.sendCommand("010D")?.let { raw ->
+                transportMutex.withLock {
+                    openedTransport.sendCommand("010D")
+                }?.let { raw ->
                     parseVehicleSpeedKmh(parseElmHexBytes(raw))?.let { spd ->
                         gotAnyFrame = true
                         _snapshot.update { it.copy(speedKmh = spd, lastDataMillis = System.currentTimeMillis()) }
@@ -1026,12 +1036,16 @@ class Obd2Manager(
 
                 // 4. Battery Voltage (ATRV) & Fuel Level (012F)
                 if (cycle % 4 == 0) {
-                    openedTransport.sendCommand("ATRV")?.let { raw ->
+                    transportMutex.withLock {
+                        openedTransport.sendCommand("ATRV")
+                    }?.let { raw ->
                         parseAtRvVoltage(raw)?.let { volts ->
                             _snapshot.update { it.copy(batteryVolts = volts) }
                         }
                     }
-                    openedTransport.sendCommand("012F")?.let { raw ->
+                    transportMutex.withLock {
+                        openedTransport.sendCommand("012F")
+                    }?.let { raw ->
                         parseFuelLevelPercent(parseElmHexBytes(raw))?.let { fuel ->
                             _snapshot.update { it.copy(fuelPercent = fuel) }
                         }
@@ -1040,7 +1054,9 @@ class Obd2Manager(
 
                 // 5. HAVAL H9 (GWM / ZF 8HP TCU + BCM TPMS) extended CAN queries every ~4s
                 if (cycle % 6 == 1) {
-                    pollHavalExtendedModules(openedTransport)
+                    transportMutex.withLock {
+                        pollHavalExtendedModules(openedTransport)
+                    }
                 }
 
                 if (gotAnyFrame) {
@@ -1125,6 +1141,75 @@ class Obd2Manager(
 
         // Always restore standard broadcast ECU header
         transport.sendCommand("ATSH 7DF", 600L)
+    }
+
+    /**
+     * Reads stored (Mode 03) and pending (Mode 07) OBD-II Diagnostic Trouble Codes over the active transport.
+     */
+    suspend fun scanDiagnosticTroubleCodes(): Result<Pair<List<ObdDtcEntry>, List<ObdDtcEntry>>> =
+        withContext(Dispatchers.IO) {
+            val transport = activeTransport
+            if (transport == null || !_snapshot.value.isConnected) {
+                return@withContext Result.failure(
+                    IllegalStateException("قطعة OBD2 غير متصلة حالياً — قم بالاتصال بالسيارة أو استخدم البحث اليدوي بالكود.")
+                )
+            }
+            try {
+                val (rawStored, rawPending) = transportMutex.withLock {
+                    transport.sendCommand("ATSH 7DF", 600L)
+                    val mode03 = transport.sendCommand("03", 3200L).orEmpty()
+                    val mode07 = transport.sendCommand("07", 2800L).orEmpty()
+                    mode03 to mode07
+                }
+                val upper03 = rawStored.uppercase(Locale.US)
+                if (upper03.contains("UNABLE TO CONNECT") || upper03.contains("CAN ERROR") || upper03.contains("BUS INIT")) {
+                    return@withContext Result.failure(
+                        IllegalStateException("تعذر قراءة كمبيوتر السيارة — تأكد أن السويتش في وضع التشغيل (ON).")
+                    )
+                }
+                val storedCodes = ObdDtcCatalog.parseElm327DtcResponse(rawStored, isPending = false)
+                    .map { ObdDtcCatalog.lookup(it, isPending = false) }
+                val storedSet = storedCodes.map { it.code }.toSet()
+                val pendingCodes = ObdDtcCatalog.parseElm327DtcResponse(rawPending, isPending = true)
+                    .filterNot { it in storedSet }
+                    .map { ObdDtcCatalog.lookup(it, isPending = true) }
+                Result.success(storedCodes to pendingCodes)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Result.failure(
+                    IllegalStateException("حدث خطأ أثناء قراءة أكواد الأعطال من قطعة OBD2. حاول مجدداً.")
+                )
+            }
+        }
+
+    /**
+     * Sends OBD-II Mode 04 to clear stored DTCs and turn off the MIL (Check Engine Light).
+     */
+    suspend fun clearDiagnosticTroubleCodes(): Result<Unit> = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected) {
+            return@withContext Result.failure(
+                IllegalStateException("قطعة OBD2 غير متصلة حالياً — تعذر مسح الأعطال.")
+            )
+        }
+        try {
+            val rawResponse = transportMutex.withLock {
+                transport.sendCommand("ATSH 7DF", 600L)
+                transport.sendCommand("04", 3500L).orEmpty()
+            }
+            val clean = rawResponse.uppercase(Locale.US)
+            if (clean.contains("UNABLE TO CONNECT") || clean.contains("ERROR") || clean.contains("?")) {
+                return@withContext Result.failure(
+                    IllegalStateException("رفض كمبيوتر السيارة أمر المسح — تأكد من توقف السيارة والسويتش على ON.")
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Result.failure(IllegalStateException("تعذر تنفيذ أمر مسح الأعطال عبر OBD2."))
+        }
     }
 
     fun disconnect(userInitiated: Boolean = true) {

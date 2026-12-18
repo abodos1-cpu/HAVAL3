@@ -4,7 +4,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Brightness4
+import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -130,6 +133,12 @@ enum class SettingsSubTab(
         titleAr = "الكل معاً",
         icon = Icons.Rounded.GridView
     ),
+    AUTO_DAY_NIGHT(
+        id = "auto_day_night",
+        section = CustomizationSection.THEMES,
+        titleAr = "ليلي/نهاري تلقائي",
+        icon = Icons.Rounded.Brightness6
+    ),
 
     // 3. الألوان والخطوط (5 inner tabs)
     UNIFIED_COLORS(
@@ -208,13 +217,25 @@ enum class SettingsSubTab(
         titleAr = "حرارة وأمان السيارة",
         icon = Icons.Rounded.Warning
     ),
+    TRAVEL_DOCUMENTS(
+        id = "travel_documents",
+        section = CustomizationSection.GAUGES_SAFETY,
+        titleAr = "الوثائق والسفر",
+        icon = Icons.Rounded.Badge
+    ),
 
-    // 6. النظام والتحديثات (2 inner tabs)
+    // 6. النظام والتحديثات (3 inner tabs)
     HOME_LAUNCHER(
         id = "home_launcher",
         section = CustomizationSection.SYSTEM_UPDATES,
         titleAr = "الشاشة الرئيسية",
         icon = Icons.Rounded.Home
+    ),
+    BACKUP_RESTORE(
+        id = "backup_restore",
+        section = CustomizationSection.SYSTEM_UPDATES,
+        titleAr = "النسخ الاحتياطي",
+        icon = Icons.Rounded.Backup
     ),
     APP_UPDATES(
         id = "app_updates",
@@ -273,6 +294,12 @@ enum class SettingsCardKey(
         subTab = SettingsSubTab.WALLPAPERS,
         titleAr = "صور الخلفية المستقلة",
         searchKeywords = "خلفية خلفيات صور الخلفية صحراء ليل مطر طبيعة مدن معالم الرياض برج المملكة الفيصلية طريق الملك فهد العلا صخرة الفيل دبي برج خليفة اسطنبول البوسفور باريس ايفل wallpaper background scene riyadh dubai istanbul paris alula"
+    ),
+    AUTO_DAY_NIGHT(
+        section = CustomizationSection.THEMES,
+        subTab = SettingsSubTab.AUTO_DAY_NIGHT,
+        titleAr = "الوضع الليلي والنهاري التلقائي حسب الشمس",
+        searchKeywords = "ليلي نهاري تلقائي الشروق الغروب المغرب راحة العين سطوع ليلي اوتو day night auto sunrise sunset"
     ),
     UNIFIED_THEME_COLORS(
         section = CustomizationSection.COLORS_FONTS,
@@ -346,11 +373,23 @@ enum class SettingsCardKey(
         titleAr = "حدود تحذير الحرارة والكفرات",
         searchKeywords = "حرارة المكينة حرارة المحرك حرارة القير ضغط الكفرات الاطارات تحذير امان انذار temp gearbox engine tire"
     ),
+    TRAVEL_DOCUMENTS(
+        section = CustomizationSection.GAUGES_SAFETY,
+        subTab = SettingsSubTab.TRAVEL_DOCUMENTS,
+        titleAr = "الوثائق الرسمية وتذكير الاستراحة على السفر",
+        searchKeywords = "الاستمارة استمارة التامين تامين الفحص الدوري فحص دوري تجديد وثائق السفر استراحة قهوة راحة القيادة istimara insurance fahas rest travel"
+    ),
     HOME_LAUNCHER(
         section = CustomizationSection.SYSTEM_UPDATES,
         subTab = SettingsSubTab.HOME_LAUNCHER,
         titleAr = "تعيين التطبيق كواجهة رئيسية (Launcher)",
         searchKeywords = "واجهة رئيسية لانشر افتراضي تشغيل تلقائي شاشة السيارة home launcher default"
+    ),
+    BACKUP_RESTORE(
+        section = CustomizationSection.SYSTEM_UPDATES,
+        subTab = SettingsSubTab.BACKUP_RESTORE,
+        titleAr = "النسخ الاحتياطي والاستعادة السريعة (JSON)",
+        searchKeywords = "نسخ احتياطي نسخة احتياطية تصدير استيراد استعادة حفظ الاعدادات ملف json backup restore export import"
     ),
     APP_UPDATES(
         section = CustomizationSection.SYSTEM_UPDATES,
@@ -363,13 +402,13 @@ enum class SettingsCardKey(
 object SettingsSearchHelper {
 
     val QUICK_SEARCH_SUGGESTIONS: List<String> = listOf(
+        "ليلي تلقائي",
+        "الاستمارة",
+        "نسخ احتياطي",
         "رقم الشاصي",
         "الأذكار",
         "الثيمات",
         "صور الخلفية",
-        "الخطوط",
-        "الشفافية",
-        "عداد السرعة",
         "OBD",
         "التحديثات"
     )

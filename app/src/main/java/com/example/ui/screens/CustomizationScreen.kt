@@ -116,6 +116,8 @@ import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.resolveHudGlassColor
+import com.example.data.advisor.VehicleDocumentType
+import com.example.data.backup.BackupRestoreUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.data.update.ApkDownloadResult
@@ -123,6 +125,8 @@ import com.example.data.update.ApkInstallUiState
 import com.example.data.update.UpdateCheckState
 import com.example.ui.CockpitDestination
 import com.example.ui.components.AppUpdateCard
+import com.example.ui.components.AutoDayNightSettingsCard
+import com.example.ui.components.BackupRestoreSettingsCard
 import com.example.ui.components.CockpitLayoutEditorContent
 import com.example.ui.components.Interactive3DHavalCarView
 import com.example.ui.components.LauncherUtils
@@ -130,6 +134,7 @@ import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsControlsBody
 import com.example.ui.components.ScreenMetricsInfo
+import com.example.ui.components.TravelRestAndDocumentsSettingsCard
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
 import com.example.ui.theme.CockpitCard
@@ -252,6 +257,20 @@ fun CustomizationScreen(
     onSaveHomeLocation: () -> Boolean = { false },
     onClearHomeLocation: () -> Unit = {},
     onRequestLocationPermission: () -> Unit = {},
+    isNightTimeNow: Boolean = false,
+    sunriseTextAr: String = "",
+    maghribTextAr: String = "",
+    onToggleAutoDayNight: (Boolean) -> Unit = {},
+    onAutoNightEyeComfortChange: (Float) -> Unit = {},
+    onToggleAutoDayNightSwitchBg: (Boolean) -> Unit = {},
+    onSelectAutoDayScene: (CockpitBackgroundScene) -> Unit = {},
+    onSelectAutoNightScene: (CockpitBackgroundScene) -> Unit = {},
+    onToggleTravelRest: (Boolean) -> Unit = {},
+    onSelectTravelRestInterval: (Int) -> Unit = {},
+    onSaveVehicleDocument: (VehicleDocumentType, String) -> Unit = { _, _ -> },
+    backupRestoreState: BackupRestoreUiState = BackupRestoreUiState.Idle,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -884,6 +903,18 @@ fun CustomizationScreen(
         }
         } // end HOME_LAUNCHER
 
+        // TAB 6: Fast JSON Backup & Restore
+        if (showCard(SettingsCardKey.BACKUP_RESTORE)) {
+        item(key = "backup_restore_card") {
+            BackupRestoreSettingsCard(
+                backupState = backupRestoreState,
+                cardGlassColor = cardGlassColor,
+                onExportBackup = onExportBackup,
+                onImportBackup = onImportBackup
+            )
+        }
+        } // end BACKUP_RESTORE
+
         // TAB 6: In-App Auto-Updater (one-tap download & install)
         if (showCard(SettingsCardKey.APP_UPDATES)) {
         item(key = "app_update_card") {
@@ -1272,6 +1303,24 @@ fun CustomizationScreen(
                 }
             }
         }
+
+        // TAB 2: Auto Day/Night Mode by Sunrise & Maghrib
+        if (showCard(SettingsCardKey.AUTO_DAY_NIGHT)) {
+        item(key = "auto_day_night_card") {
+            AutoDayNightSettingsCard(
+                settings = settings,
+                isNightTimeNow = isNightTimeNow,
+                sunriseTextAr = sunriseTextAr,
+                maghribTextAr = maghribTextAr,
+                cardGlassColor = cardGlassColor,
+                onToggleEnabled = onToggleAutoDayNight,
+                onNightEyeComfortChange = onAutoNightEyeComfortChange,
+                onToggleSwitchBackground = onToggleAutoDayNightSwitchBg,
+                onSelectDayScene = onSelectAutoDayScene,
+                onSelectNightScene = onSelectAutoNightScene
+            )
+        }
+        } // end AUTO_DAY_NIGHT
 
         // TAB 3: Typography, Boldness & Font Color Customization
         if (showCard(SettingsCardKey.TYPOGRAPHY)) {
@@ -2276,6 +2325,19 @@ fun CustomizationScreen(
         }
         }
         } // end ALERTS_UNITS
+
+        // TAB 5: Official Vehicle Documents & Travel Rest Reminder
+        if (showCard(SettingsCardKey.TRAVEL_DOCUMENTS)) {
+        item(key = "travel_documents_card") {
+            TravelRestAndDocumentsSettingsCard(
+                settings = settings,
+                cardGlassColor = cardGlassColor,
+                onToggleTravelRest = onToggleTravelRest,
+                onSelectTravelRestInterval = onSelectTravelRestInterval,
+                onSaveVehicleDocument = onSaveVehicleDocument
+            )
+        }
+        } // end TRAVEL_DOCUMENTS
 
         // TAB 5: Engine / Gearbox Temp & Tire Pressure Safety Alerts
         if (showCard(SettingsCardKey.SAFETY_THRESHOLDS)) {

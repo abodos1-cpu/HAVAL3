@@ -18,11 +18,16 @@ import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
+import com.example.data.advisor.TravelRestTracker
+import com.example.data.advisor.VehicleDocumentType
+import com.example.data.advisor.VehicleDocumentsEvaluator
 import com.example.data.advisor.VehicleVinDecoder
 import com.example.data.ai.AiAdviceUiState
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
 import com.example.data.ai.VehicleSpecsUiState
+import com.example.data.backup.BackupRestoreUiState
+import com.example.data.backup.CockpitBackupManager
 import com.example.ui.components.VinDecodeUiState
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
@@ -53,6 +58,10 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdDeviceCandidate
+import com.example.data.telemetry.ObdDtcAiExplainUiState
+import com.example.data.telemetry.ObdDtcCatalog
+import com.example.data.telemetry.ObdDtcClearUiState
+import com.example.data.telemetry.ObdDtcScanUiState
 import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.data.telemetry.ScreenPowerStateReceiver
 import com.example.data.telemetry.SystemConnectivityMonitor
@@ -286,6 +295,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val vehicleSpecsStateFlow = MutableStateFlow<VehicleSpecsUiState>(VehicleSpecsUiState.Idle)
     val vehicleSpecsState: StateFlow<VehicleSpecsUiState> = vehicleSpecsStateFlow.asStateFlow()
 
+    // Separate flows for OBD2 DTC scanner, AI explanation, and Backup/Restore so Home/Dock never recompose
+    private val obdDtcScanStateFlow = MutableStateFlow<ObdDtcScanUiState>(ObdDtcScanUiState.Idle)
+    val obdDtcScanState: StateFlow<ObdDtcScanUiState> = obdDtcScanStateFlow.asStateFlow()
+    private val obdDtcClearStateFlow = MutableStateFlow<ObdDtcClearUiState>(ObdDtcClearUiState.Idle)
+    val obdDtcClearState: StateFlow<ObdDtcClearUiState> = obdDtcClearStateFlow.asStateFlow()
+    private val obdDtcAiExplainStateFlow = MutableStateFlow<ObdDtcAiExplainUiState>(ObdDtcAiExplainUiState.Idle)
+    val obdDtcAiExplainState: StateFlow<ObdDtcAiExplainUiState> = obdDtcAiExplainStateFlow.asStateFlow()
+    private val backupRestoreStateFlow = MutableStateFlow<BackupRestoreUiState>(BackupRestoreUiState.Idle)
+    val backupRestoreState: StateFlow<BackupRestoreUiState> = backupRestoreStateFlow.asStateFlow()
+
+    private val travelRestTracker = TravelRestTracker()
+
     private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
 
     private val toneLock = Any()
@@ -303,6 +324,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var vinDecodeJob: Job? = null
     private var vehicleSpecsJob: Job? = null
     private var vinReminderDelayJob: Job? = null
+    private var obdDtcJob: Job? = null
+    private var obdDtcAiJob: Job? = null
+    private var travelRestMonitorJob: Job? = null
     private var foregroundActivityRef: WeakReference<Activity>? = null
 
     private val smartBannerSeq = AtomicLong(0L)
@@ -585,6 +609,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             checkForAppUpdates(silentIfError = true)
         }
         runStartupAthkarAndSmartCoachSequence()
+        startTravelRestMonitor()
     }
 
     private data class ObdConfigKey(
@@ -1991,6 +2016,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 latest.vehicleVin.isBlank() && showDailyVinReminderBannerIfNeeded(latest) -> {
                     // Once-daily VIN reminder banner shown; skip normal tip right on top of it
                 }
+                showDailyVehicleDocumentsAlertIfNeeded(latest) -> {
+                    // Once-daily official vehicle documents alert shown
+                }
                 latest.smartTipsEnabled && activeSmartBannerFlow.value == null && !isVinDialogOpenFlow.value -> {
                     showNextSmartBannerNow(preferAiIfOnline = false)
                 }
@@ -2440,6 +2468,294 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.clearHomeLocation() }
     }
 
+    // =========================================================================
+    // Feature 1: OBD2 DTC Fault Code Scanner & Arabic AI Analyzer
+    // =========================================================================
+
+    fun scanObdDtcCodes() {
+        obdDtcJob?.cancel()
+        obdDtcClearStateFlow.value = ObdDtcClearUiState.Idle
+        obdDtcScanStateFlow.value = ObdDtcScanUiState.Scanning
+        obdDtcJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = obd2Manager.scanDiagnosticTroubleCodes()
+            obdDtcScanStateFlow.value = result.fold(
+                onSuccess = { (stored, pending) ->
+                    ObdDtcScanUiState.Success(
+                        storedCodes = stored,
+                        pendingCodes = pending,
+                        scannedAtMillis = System.currentTimeMillis()
+                    )
+                },
+                onFailure = { err ->
+                    ObdDtcScanUiState.Error(err.message ?: "تعذر فحص أكواد الأعطال عبر OBD2.")
+                }
+            )
+        }
+    }
+
+    fun clearObdDtcCodes() {
+        obdDtcJob?.cancel()
+        obdDtcClearStateFlow.value = ObdDtcClearUiState.Clearing
+        obdDtcJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = obd2Manager.clearDiagnosticTroubleCodes()
+            result.fold(
+                onSuccess = {
+                    obdDtcClearStateFlow.value = ObdDtcClearUiState.Success(
+                        "تم إرسال أمر مسح الأعطال وإطفاء لمبة المكينة (Mode 04) بنجاح."
+                    )
+                    obdDtcScanStateFlow.value = ObdDtcScanUiState.Success(
+                        storedCodes = emptyList(),
+                        pendingCodes = emptyList(),
+                        scannedAtMillis = System.currentTimeMillis()
+                    )
+                },
+                onFailure = { err ->
+                    obdDtcClearStateFlow.value = ObdDtcClearUiState.Error(
+                        err.message ?: "تعذر مسح أكواد الأعطال."
+                    )
+                }
+            )
+        }
+    }
+
+    fun resetObdDtcClearState() {
+        obdDtcClearStateFlow.value = ObdDtcClearUiState.Idle
+    }
+
+    fun explainDtcCodeWithAi(rawCode: String, isPending: Boolean = false) {
+        val code = ObdDtcCatalog.normalizeDtcCode(rawCode)
+        if (!ObdDtcCatalog.isValidDtcCode(code)) {
+            obdDtcAiExplainStateFlow.value = ObdDtcAiExplainUiState.Error(
+                "أدخل كود عطل صحيحاً من 5 خانات مثل P0420 أو P0300."
+            )
+            return
+        }
+        if (!connectivityMonitor.state.value.isInternetConnected) {
+            obdDtcAiExplainStateFlow.value = ObdDtcAiExplainUiState.Error(
+                "لا يوجد اتصال بالإنترنت — يظهر لك الشرح المحلي الفوري للكود $code بدون إنترنت."
+            )
+            return
+        }
+        obdDtcAiJob?.cancel()
+        obdDtcAiExplainStateFlow.value = ObdDtcAiExplainUiState.Loading
+        obdDtcAiJob = viewModelScope.launch(Dispatchers.IO) {
+            val offlineEntry = ObdDtcCatalog.lookup(code, isPending = isPending)
+            val ctx = buildVehicleAdvicePromptContext("تشخيص كود عطل OBD2: $code")
+            obdDtcAiExplainStateFlow.value = smartAdvisorService.explainDtcCodeInArabic(code, offlineEntry, ctx)
+        }
+    }
+
+    fun clearDtcAiExplanation() {
+        obdDtcAiJob?.cancel()
+        obdDtcAiExplainStateFlow.value = ObdDtcAiExplainUiState.Idle
+    }
+
+    // =========================================================================
+    // Feature 2: Off-Road Mode Calibration & Offline Camp/Car Waypoint
+    // =========================================================================
+
+    fun calibrateOffRoadTiltNow() {
+        val tel = telemetryManager.state.value
+        viewModelScope.launch {
+            prefsRepo.setOffRoadCalibration(tel.pitchDeg, tel.rollDeg)
+        }
+    }
+
+    fun resetOffRoadCalibration() {
+        viewModelScope.launch {
+            prefsRepo.setOffRoadCalibration(0f, 0f)
+        }
+    }
+
+    fun saveCurrentLocationAsCamp(labelAr: String = "موقع المخيم / السيارة"): Boolean {
+        val tel = telemetryManager.state.value
+        val lat = tel.latitude
+        val lon = tel.longitude
+        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) {
+            return false
+        }
+        viewModelScope.launch {
+            prefsRepo.setCampWaypoint(lat, lon, labelAr)
+        }
+        return true
+    }
+
+    fun clearSavedCampLocation() {
+        viewModelScope.launch { prefsRepo.clearCampWaypoint() }
+    }
+
+    // =========================================================================
+    // Feature 3: Auto Day/Night Mode by Sunrise & Maghrib
+    // =========================================================================
+
+    fun setAutoDayNightEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoDayNightEnabled(enabled) }
+    }
+
+    fun setAutoNightEyeComfortLevel(level: Float) {
+        viewModelScope.launch { prefsRepo.setAutoNightEyeComfortLevel(level) }
+    }
+
+    fun setAutoDayNightSwitchBackground(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setAutoDayNightSwitchBackground(enabled) }
+    }
+
+    fun setAutoDayBackgroundScene(scene: CockpitBackgroundScene) {
+        viewModelScope.launch { prefsRepo.setAutoDayBackgroundScene(scene) }
+    }
+
+    fun setAutoNightBackgroundScene(scene: CockpitBackgroundScene) {
+        viewModelScope.launch { prefsRepo.setAutoNightBackgroundScene(scene) }
+    }
+
+    // =========================================================================
+    // Feature 5: Official Vehicle Documents & Highway Travel Rest Reminder
+    // =========================================================================
+
+    fun setVehicleDocumentExpiry(type: VehicleDocumentType, isoDate: String) {
+        viewModelScope.launch { prefsRepo.setVehicleDocumentExpiry(type, isoDate) }
+    }
+
+    fun setTravelRestReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setTravelRestReminderEnabled(enabled) }
+    }
+
+    fun setTravelRestIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { prefsRepo.setTravelRestIntervalMinutes(minutes) }
+    }
+
+    fun resetTravelRestTimer() {
+        travelRestTracker.reset()
+    }
+
+    private suspend fun showDailyVehicleDocumentsAlertIfNeeded(settings: CockpitSettings): Boolean {
+        val today = VehicleDocumentsEvaluator.todayEpochDay()
+        if (settings.lastDocumentAlertEpochDay == today) return false
+        val summaries = VehicleDocumentsEvaluator.evaluateAll(
+            istimaraIso = settings.istimaraExpiryIso,
+            insuranceIso = settings.insuranceExpiryIso,
+            fahasIso = settings.fahasExpiryIso,
+            todayEpochDay = today
+        )
+        val bannerText = VehicleDocumentsEvaluator.buildUrgentAlertBannerText(summaries) ?: return false
+        prefsRepo.markDocumentAlertShownToday(today)
+        showSmartBanner(
+            SmartCoachBannerState(
+                id = "vehicle_docs_alert_$today",
+                isAthkar = false,
+                titleAr = "تنبيه وثائق السيارة الرسمية",
+                shortTextAr = bannerText,
+                durationMs = 8_000L
+            )
+        )
+        return true
+    }
+
+    private fun startTravelRestMonitor() {
+        travelRestMonitorJob?.cancel()
+        travelRestMonitorJob = viewModelScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(30_000L)
+                val current = uiState.value
+                val s = current.settings
+                if (!s.travelRestReminderEnabled) {
+                    travelRestTracker.reset()
+                    continue
+                }
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                val shouldAlert = travelRestTracker.onTick(
+                    speedKmh = current.telemetry.speedKmh,
+                    deltaSeconds = 30L,
+                    enabled = s.travelRestReminderEnabled,
+                    intervalMinutes = s.travelRestIntervalMinutes
+                )
+                if (shouldAlert && activeSmartBannerFlow.value == null) {
+                    val mins = travelRestTracker.continuousDrivingMinutes()
+                    showSmartBanner(
+                        SmartCoachBannerState(
+                            id = "travel_rest_$nowElapsed",
+                            isAthkar = false,
+                            titleAr = "تذكير الاستراحة على السفر ☕",
+                            shortTextAr = "مضى أكثر من $mins دقيقة من القيادة المتواصلة — يُنصح بالتوقف 10 دقائق للراحة والقهوة وتجديد النشاط.",
+                            durationMs = 9_500L
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Feature 6: Fast JSON Backup & Restore (SAF Zero-Permission)
+    // =========================================================================
+
+    fun exportBackupToUri(uri: Uri) {
+        backupRestoreStateFlow.value = BackupRestoreUiState.Working
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val settings = prefsRepo.settingsFlow.first()
+                val items = maintenanceRepo.getAllItemsOnce()
+                val history = maintenanceRepo.getAllHistoryOnce()
+                val json = CockpitBackupManager.exportToJson(
+                    settings = settings,
+                    maintenanceItems = items,
+                    serviceHistory = history
+                )
+                val result = CockpitBackupManager.writeToUri(getApplication(), uri, json)
+                backupRestoreStateFlow.value = result.fold(
+                    onSuccess = {
+                        BackupRestoreUiState.Success(
+                            "تم حفظ النسخة الاحتياطية بنجاح (${items.size} بند صيانة و ${history.size} سجل)."
+                        )
+                    },
+                    onFailure = { err ->
+                        BackupRestoreUiState.Error(err.message ?: "تعذر حفظ ملف النسخة الاحتياطية.")
+                    }
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                backupRestoreStateFlow.value = BackupRestoreUiState.Error("حدث خطأ أثناء تصدير النسخة الاحتياطية.")
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        backupRestoreStateFlow.value = BackupRestoreUiState.Working
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val readResult = CockpitBackupManager.readBoundedFromUri(getApplication(), uri)
+                val rawJson = readResult.getOrElse { err ->
+                    backupRestoreStateFlow.value = BackupRestoreUiState.Error(
+                        err.message ?: "تعذر قراءة الملف المختار."
+                    )
+                    return@launch
+                }
+                val parsed = CockpitBackupManager.parseBackupJson(rawJson).getOrElse { err ->
+                    backupRestoreStateFlow.value = BackupRestoreUiState.Error(
+                        err.message ?: "ملف النسخة الاحتياطية غير صالح."
+                    )
+                    return@launch
+                }
+                prefsRepo.applyBackupSettings(parsed.settings)
+                if (parsed.maintenanceItems.isNotEmpty()) {
+                    maintenanceRepo.restoreFromBackup(parsed.maintenanceItems, parsed.serviceHistory)
+                }
+                backupRestoreStateFlow.value = BackupRestoreUiState.Success(
+                    "تمت استعادة الإعدادات و ${parsed.maintenanceItems.size} بند صيانة و ${parsed.serviceHistory.size} سجل بنجاح."
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                backupRestoreStateFlow.value = BackupRestoreUiState.Error("حدث خطأ أثناء استعادة النسخة الاحتياطية.")
+            }
+        }
+    }
+
+    fun clearBackupRestoreStatus() {
+        backupRestoreStateFlow.value = BackupRestoreUiState.Idle
+    }
+
     override fun onCleared() {
         super.onCleared()
         screenPowerReceiver.unregister()
@@ -2449,6 +2765,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         vinDecodeJob?.cancel()
         vehicleSpecsJob?.cancel()
         vinReminderDelayJob?.cancel()
+        obdDtcJob?.cancel()
+        obdDtcAiJob?.cancel()
+        travelRestMonitorJob?.cancel()
         alertToneJob?.cancel()
         continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()

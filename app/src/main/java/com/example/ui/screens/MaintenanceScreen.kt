@@ -64,10 +64,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.advisor.VehicleDocumentType
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.ServiceHistoryEntity
 import com.example.ui.MaintenanceCardModel
 import com.example.ui.MaintenanceStatusLevel
+import com.example.ui.components.VehicleDocumentsCard
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
@@ -109,6 +111,10 @@ fun MaintenanceDashboardScreen(
     onAddCustomReminder: (String, String, Int) -> Unit,
     onUpdateCustomReminder: (MaintenanceItemEntity, String, String, Int) -> Unit,
     onDeleteCustomReminder: (String) -> Unit,
+    istimaraExpiryIso: String = "",
+    insuranceExpiryIso: String = "",
+    fahasExpiryIso: String = "",
+    onSaveVehicleDocument: (VehicleDocumentType, String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -272,6 +278,15 @@ fun MaintenanceDashboardScreen(
                 }
             }
         }
+        }
+
+        item(key = "vehicle_documents_section") {
+            VehicleDocumentsCard(
+                istimaraExpiryIso = istimaraExpiryIso,
+                insuranceExpiryIso = insuranceExpiryIso,
+                fahasExpiryIso = fahasExpiryIso,
+                onSaveDocumentDate = onSaveVehicleDocument
+            )
         }
 
         // Maintenance Item Cards (Oil, Gearbox, Fuel Filter + Any Custom Reminders)

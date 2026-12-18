@@ -9,6 +9,16 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -16,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.ai.configureAppCheck
 import com.example.ui.CockpitViewModel
 import com.example.ui.HavalCockpitApp
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private val cockpitViewModel: CockpitViewModel by viewModels()
@@ -33,12 +44,30 @@ class MainActivity : ComponentActivity() {
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        // Apply immersive fullscreen before setContent so WindowManager allocates the window
-        // already fullscreen (paired with android:windowFullscreen=true in themes.xml).
-        applyImmersiveFullscreen(force = true)
-
+        // Complete the initial WindowManager SurfaceSyncGroup (#0) in <30ms with a pure obsidian
+        // frame before instantiating CockpitViewModel, loading TTF fonts, or composing the full HUD,
+        // then apply transient-swipe immersive fullscreen after the window transaction has settled.
         setContent {
-            HavalCockpitApp(viewModel = cockpitViewModel)
+            var isAppMounted by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                isAppMounted = true
+                withFrameNanos { }
+                withFrameNanos { }
+                delay(420L)
+                applyImmersiveFullscreen(force = false)
+            }
+
+            if (isAppMounted) {
+                HavalCockpitApp(viewModel = cockpitViewModel)
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(androidx.compose.ui.graphics.Color(0xFF06090F))
+                )
+            }
         }
     }
 
@@ -65,8 +94,9 @@ class MainActivity : ComponentActivity() {
         val decor = window?.decorView ?: return
         if (!force) {
             val rootInsets = ViewCompat.getRootWindowInsets(decor)
-            val barsVisible = rootInsets?.isVisible(WindowInsetsCompat.Type.statusBars()) == true ||
-                rootInsets?.isVisible(WindowInsetsCompat.Type.navigationBars()) == true
+            val barsVisible = rootInsets == null ||
+                rootInsets.isVisible(WindowInsetsCompat.Type.statusBars()) ||
+                rootInsets.isVisible(WindowInsetsCompat.Type.navigationBars())
             if (!barsVisible) return
         }
         val controller = WindowCompat.getInsetsController(window, decor)

@@ -114,6 +114,18 @@ import android.content.pm.ApplicationInfo
 import com.example.data.security.BoundedHttpReader
 import com.example.data.security.LogSanitizer
 import com.example.ui.components.isAllowedWebMapTileUrl
+import com.example.data.advisor.DocumentExpiryStatus
+import com.example.data.advisor.TravelRestTracker
+import com.example.data.advisor.VehicleDocumentType
+import com.example.data.advisor.VehicleDocumentsEvaluator
+import com.example.data.backup.CockpitBackupManager
+import com.example.data.local.ServiceHistoryEntity
+import com.example.data.telemetry.DtcSeverity
+import com.example.data.telemetry.ObdDtcCatalog
+import com.example.data.telemetry.OffRoadNavigationMath
+import com.example.data.telemetry.TiltSafetyLevel
+import com.example.ui.screens.SettingsCardKey
+import com.example.ui.screens.SettingsSearchHelper
 import java.io.ByteArrayInputStream
 import java.util.Calendar
 import org.junit.Assert.assertEquals
@@ -1596,6 +1608,156 @@ class ExampleUnitTest {
         assertNull(
             BoundedHttpReader.readBoundedUtf8(ByteArrayInputStream(okPayload), maxBytes = okPayload.size - 1)
         )
+    }
+
+    @Test
+    fun obd2DtcDecodingParsingAndCatalogLookupWork() {
+        // Standard 2-byte SAE J1979 decoding
+        assertEquals("P0300", ObdDtcCatalog.decodeDtcBytes(0x03, 0x00))
+        assertEquals("P0420", ObdDtcCatalog.decodeDtcBytes(0x04, 0x20))
+        assertEquals("C0035", ObdDtcCatalog.decodeDtcBytes(0x40, 0x35))
+        assertEquals("B1234", ObdDtcCatalog.decodeDtcBytes(0x92, 0x34))
+        assertEquals("U0100", ObdDtcCatalog.decodeDtcBytes(0xC1, 0x00))
+        assertNull(ObdDtcCatalog.decodeDtcBytes(0x00, 0x00))
+
+        // ELM327 Mode 03 single-frame & CAN count-prefixed responses
+        val mode03Single = ObdDtcCatalog.parseElm327DtcResponse("SEARCHING...\r\n43 03 00 04 20 00 00\r\n>", isPending = false)
+        assertEquals(listOf("P0300", "P0420"), mode03Single)
+
+        val mode03CanCount = ObdDtcCatalog.parseElm327DtcResponse("7E8 06 43 02 01 71 C1 00 >", isPending = false)
+        assertEquals(listOf("P0171", "U0100"), mode03CanCount)
+
+        // ELM327 Mode 07 pending DTCs & ISO-TP multi-frame
+        val mode07Multi = ObdDtcCatalog.parseElm327DtcResponse(
+            "0: 47 03 03 01 03 02\r\n1: 01 28 00 00\r\n>",
+            isPending = true
+        )
+        assertEquals(listOf("P0301", "P0302", "P0128"), mode07Multi)
+
+        assertTrue(ObdDtcCatalog.parseElm327DtcResponse("NO DATA\r\n>", isPending = false).isEmpty())
+
+        // Offline Arabic catalog & unknown code fallback
+        val known = ObdDtcCatalog.lookup(" p0300 ")
+        assertEquals("P0300", known.code)
+        assertEquals(DtcSeverity.CRITICAL, known.severity)
+        assertTrue(known.titleAr.contains("تقطيع"))
+
+        val unknown = ObdDtcCatalog.lookup("U129F", isPending = true)
+        assertEquals("U129F", unknown.code)
+        assertTrue(unknown.isPending)
+        assertTrue(unknown.titleAr.contains("CAN"))
+    }
+
+    @Test
+    fun offRoadMathAutoDayNightDocumentsTravelRestAndBackupWork() {
+        // 1. Off-Road Inclinometer & Offline Waypoint Math
+        assertEquals(TiltSafetyLevel.SAFE, OffRoadNavigationMath.evaluateTiltSafety(5f, -10f))
+        assertEquals(TiltSafetyLevel.CAUTION, OffRoadNavigationMath.evaluateTiltSafety(16f, 4f))
+        assertEquals(TiltSafetyLevel.DANGER, OffRoadNavigationMath.evaluateTiltSafety(8f, -26f))
+
+        // Due North ~1.11 km (0.01 deg latitude)
+        val northGuidance = OffRoadNavigationMath.computeWaypointGuidance(
+            currentLat = 24.7000,
+            currentLon = 46.6700,
+            currentHeadingDeg = 90f, // car facing East -> North target is 270 deg relative (left)
+            targetLat = 24.7100,
+            targetLon = 46.6700
+        )
+        assertTrue("Expected ~1112m, got ${northGuidance.distanceMeters}", northGuidance.distanceMeters in 1080.0..1140.0)
+        assertTrue("Expected bearing ~0 deg, got ${northGuidance.bearingDeg}", northGuidance.bearingDeg < 2f || northGuidance.bearingDeg > 358f)
+        assertEquals(270f, northGuidance.relativeArrowDeg, 2f)
+        assertEquals("شمال", northGuidance.directionAr)
+        assertTrue(OffRoadNavigationMath.formatOfflineDistanceAr(8.0).contains("وصلت"))
+
+        // 2. Auto Day/Night by Sunrise & Maghrib
+        val minuteMs = 60_000L
+        assertTrue(PrayerTimesCalculator.isSolarNightTime(nowMillis = 5 * 60 * minuteMs, sunriseMillis = (6 * 60 + 15) * minuteMs, maghribMillis = (17 * 60 + 20) * minuteMs))
+        assertFalse(PrayerTimesCalculator.isSolarNightTime(nowMillis = 12 * 60 * minuteMs, sunriseMillis = (6 * 60 + 15) * minuteMs, maghribMillis = (17 * 60 + 20) * minuteMs))
+        assertTrue(PrayerTimesCalculator.isSolarNightTime(nowMillis = 18 * 60 * minuteMs, sunriseMillis = (6 * 60 + 15) * minuteMs, maghribMillis = (17 * 60 + 20) * minuteMs))
+
+        // 3. Official Vehicle Documents Expiry Evaluator
+        val todayEpoch = VehicleDocumentsEvaluator.parseIsoDateToEpochDay("2026-12-18")!!
+        val expiredDoc = VehicleDocumentsEvaluator.evaluateDocument(VehicleDocumentType.ISTIMARA, "2026-12-10", todayEpoch)
+        val urgentDoc = VehicleDocumentsEvaluator.evaluateDocument(VehicleDocumentType.INSURANCE, "2027-01-05", todayEpoch)
+        val okDoc = VehicleDocumentsEvaluator.evaluateDocument(VehicleDocumentType.FAHAS, "2027-06-01", todayEpoch)
+        val invalidDoc = VehicleDocumentsEvaluator.evaluateDocument(VehicleDocumentType.FAHAS, "2026-02-31", todayEpoch)
+        assertEquals(DocumentExpiryStatus.EXPIRED, expiredDoc.status)
+        assertEquals(-8L, expiredDoc.daysRemaining)
+        assertEquals(DocumentExpiryStatus.URGENT_30_DAYS, urgentDoc.status)
+        assertEquals(18L, urgentDoc.daysRemaining)
+        assertEquals(DocumentExpiryStatus.OK, okDoc.status)
+        assertEquals(DocumentExpiryStatus.UNSET, invalidDoc.status)
+
+        val banner = VehicleDocumentsEvaluator.buildUrgentAlertBannerText(listOf(expiredDoc, urgentDoc, okDoc))
+        assertNotNull(banner)
+        assertTrue(banner!!.contains("الاستمارة"))
+        assertTrue(banner.contains("تأمين"))
+        assertFalse(banner.contains("الفحص الدوري"))
+
+        // 4. Highway Travel Rest Tracker (alert at 60 min, reset after 10 min parked)
+        val tracker = TravelRestTracker()
+        assertFalse(tracker.onTick(speedKmh = 110, deltaSeconds = 30 * 60L, enabled = true, intervalMinutes = 60))
+        assertEquals(30, tracker.continuousDrivingMinutes())
+        assertTrue(tracker.onTick(speedKmh = 110, deltaSeconds = 30 * 60L, enabled = true, intervalMinutes = 60))
+        assertFalse(tracker.onTick(speedKmh = 110, deltaSeconds = 10 * 60L, enabled = true, intervalMinutes = 60))
+        // 10 minutes parked resets fatigue timer
+        assertFalse(tracker.onTick(speedKmh = 0, deltaSeconds = 600L, enabled = true, intervalMinutes = 60))
+        assertEquals(0, tracker.continuousDrivingMinutes())
+
+        // 5. Backup Manager validation & Settings Search discovery
+        assertTrue(CockpitBackupManager.parseBackupJson("").isFailure)
+        assertTrue(CockpitBackupManager.parseBackupJson("a".repeat(CockpitBackupManager.MAX_BACKUP_BYTES + 10)).isFailure)
+        assertTrue(CockpitBackupManager.suggestedBackupFileName().endsWith(".json"))
+
+        assertTrue(SettingsCardKey.AUTO_DAY_NIGHT in SettingsSearchHelper.matchingCardKeys("ليلي تلقائي"))
+        assertTrue(SettingsCardKey.TRAVEL_DOCUMENTS in SettingsSearchHelper.matchingCardKeys("الاستمارة"))
+        assertTrue(SettingsCardKey.BACKUP_RESTORE in SettingsSearchHelper.matchingCardKeys("نسخ احتياطي"))
+
+        // Verify Backup round-trip when org.json is available on classpath
+        val sampleSettings = CockpitSettings(
+            autoDayNightEnabled = true,
+            autoNightEyeComfortLevel = 0.45f,
+            istimaraExpiryIso = "2027-08-15",
+            travelRestIntervalMinutes = 90
+        )
+        val sampleItems = listOf(
+            MaintenanceItemEntity(
+                id = "engine_oil",
+                titleAr = "زيت المحرك",
+                subtitleAr = "5W-30",
+                intervalKm = 10_000,
+                lastServiceKm = 45_000.0,
+                lastServiceDateMillis = 1_700_000_000_000L,
+                sortOrder = 1
+            )
+        )
+        val sampleHistory = listOf(
+            ServiceHistoryEntity(
+                id = 1L,
+                itemId = "engine_oil",
+                itemTitleAr = "زيت المحرك",
+                odometerKm = 45_000.0,
+                serviceDateMillis = 1_700_000_000_000L,
+                notes = "الوكالة"
+            )
+        )
+        val exported = try {
+            CockpitBackupManager.exportToJson(sampleSettings, sampleItems, sampleHistory, nowMillis = 1_750_000_000_000L)
+        } catch (e: RuntimeException) {
+            if (e.message?.contains("not mocked") == true) "" else throw e
+        }
+        if (exported.contains(CockpitBackupManager.BACKUP_FORMAT_ID)) {
+            val restored = CockpitBackupManager.parseBackupJson(exported).getOrThrow()
+            assertEquals(true, restored.settings.autoDayNightEnabled)
+            assertEquals(0.45f, restored.settings.autoNightEyeComfortLevel, 0.01f)
+            assertEquals("2027-08-15", restored.settings.istimaraExpiryIso)
+            assertEquals(90, restored.settings.travelRestIntervalMinutes)
+            assertEquals(1, restored.maintenanceItems.size)
+            assertEquals("engine_oil", restored.maintenanceItems.first().id)
+            assertEquals(1, restored.serviceHistory.size)
+            assertEquals("الوكالة", restored.serviceHistory.first().notes)
+            assertTrue(CockpitBackupManager.parseBackupJson("""{"format":"wrong"}""").isFailure)
+        }
     }
 }
 

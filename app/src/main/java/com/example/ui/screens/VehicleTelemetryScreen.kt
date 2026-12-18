@@ -21,6 +21,7 @@ import com.example.ui.components.Obd2ConnectionCard
 import com.example.ui.components.SpeedometerCard
 import com.example.ui.components.ThermalGaugesCard
 import com.example.ui.components.TpmsCard
+import com.example.ui.components.VehicleProToolsActionRow
 import com.example.ui.theme.LocalCockpitAccent
 
 @Composable
@@ -36,6 +37,8 @@ fun VehicleTelemetryScreen(
     onOpenObdDevicePicker: () -> Unit = {},
     onAutoConnectObdNow: () -> Unit = {},
     onDisconnectObd: () -> Unit = {},
+    onOpenDtcScanner: () -> Unit = {},
+    onOpenOffRoadMode: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -60,6 +63,15 @@ fun VehicleTelemetryScreen(
                 vehicleModelId = state.settings.selectedVehicleModelId,
                 vehicleColorId = state.settings.selectedVehicleColorId,
                 onOrientationChange = onSetCarOrientation
+            )
+        }
+
+        item(key = "vehicle_pro_tools") {
+            VehicleProToolsActionRow(
+                isObdConnected = state.obdSnapshot.isConnected,
+                hasSavedCamp = state.settings.campLatitude != null && state.settings.campLongitude != null,
+                onOpenDtcScanner = onOpenDtcScanner,
+                onOpenOffRoadMode = onOpenOffRoadMode
             )
         }
 

@@ -550,7 +550,26 @@ data class CockpitSettings(
     val vinDecodedSource: String = "",
     val vinOnboardingSeen: Boolean = false,
     val vinLastReminderEpochDay: Long = 0L,
-    val vinSpecsReportJson: String = ""
+    val vinSpecsReportJson: String = "",
+    // Off-road inclinometer calibration & offline camp waypoint
+    val offRoadPitchOffsetDeg: Float = 0f,
+    val offRoadRollOffsetDeg: Float = 0f,
+    val campLatitude: Double? = null,
+    val campLongitude: Double? = null,
+    val campLabelAr: String = "موقع المخيم / السيارة",
+    // Auto Day/Night mode driven by Sunrise & Maghrib
+    val autoDayNightEnabled: Boolean = false,
+    val autoNightEyeComfortLevel: Float = 0.36f,
+    val autoDayNightSwitchBackground: Boolean = false,
+    val autoDayBackgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.SANDS,
+    val autoNightBackgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.OBSIDIAN_SKY,
+    // Official vehicle documents & highway travel rest reminder
+    val istimaraExpiryIso: String = "",
+    val insuranceExpiryIso: String = "",
+    val fahasExpiryIso: String = "",
+    val lastDocumentAlertEpochDay: Long = 0L,
+    val travelRestReminderEnabled: Boolean = true,
+    val travelRestIntervalMinutes: Int = 120
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -696,6 +715,22 @@ class CockpitPreferencesRepository(private val context: Context) {
         val VIN_ONBOARDING_SEEN = booleanPreferencesKey("vin_onboarding_seen")
         val VIN_LAST_REMINDER_EPOCH_DAY = longPreferencesKey("vin_last_reminder_epoch_day")
         val VIN_SPECS_REPORT_JSON = stringPreferencesKey("vin_specs_report_json")
+        val OFFROAD_PITCH_OFFSET_DEG = floatPreferencesKey("offroad_pitch_offset_deg")
+        val OFFROAD_ROLL_OFFSET_DEG = floatPreferencesKey("offroad_roll_offset_deg")
+        val CAMP_LATITUDE = doublePreferencesKey("camp_latitude")
+        val CAMP_LONGITUDE = doublePreferencesKey("camp_longitude")
+        val CAMP_LABEL_AR = stringPreferencesKey("camp_label_ar")
+        val AUTO_DAY_NIGHT_ENABLED = booleanPreferencesKey("auto_day_night_enabled")
+        val AUTO_NIGHT_EYE_COMFORT = floatPreferencesKey("auto_night_eye_comfort")
+        val AUTO_DAY_NIGHT_SWITCH_BG = booleanPreferencesKey("auto_day_night_switch_bg")
+        val AUTO_DAY_BG_SCENE = stringPreferencesKey("auto_day_bg_scene")
+        val AUTO_NIGHT_BG_SCENE = stringPreferencesKey("auto_night_bg_scene")
+        val ISTIMARA_EXPIRY_ISO = stringPreferencesKey("istimara_expiry_iso")
+        val INSURANCE_EXPIRY_ISO = stringPreferencesKey("insurance_expiry_iso")
+        val FAHAS_EXPIRY_ISO = stringPreferencesKey("fahas_expiry_iso")
+        val LAST_DOC_ALERT_EPOCH_DAY = longPreferencesKey("last_doc_alert_epoch_day")
+        val TRAVEL_REST_ENABLED = booleanPreferencesKey("travel_rest_enabled")
+        val TRAVEL_REST_INTERVAL_MIN = intPreferencesKey("travel_rest_interval_min")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -941,7 +976,33 @@ class CockpitPreferencesRepository(private val context: Context) {
             vinDecodedSource = prefs[Keys.VIN_DECODED_SOURCE].orEmpty().trim().take(64),
             vinOnboardingSeen = prefs[Keys.VIN_ONBOARDING_SEEN] ?: false,
             vinLastReminderEpochDay = (prefs[Keys.VIN_LAST_REMINDER_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
-            vinSpecsReportJson = prefs[Keys.VIN_SPECS_REPORT_JSON].orEmpty()
+            vinSpecsReportJson = prefs[Keys.VIN_SPECS_REPORT_JSON].orEmpty(),
+            offRoadPitchOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] ?: 0f, 0f).coerceIn(-35f, 35f),
+            offRoadRollOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] ?: 0f, 0f).coerceIn(-35f, 35f),
+            campLatitude = prefs[Keys.CAMP_LATITUDE]?.takeIf {
+                it.isFinite() && it in -90.0..90.0 &&
+                    prefs[Keys.CAMP_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
+            },
+            campLongitude = prefs[Keys.CAMP_LONGITUDE]?.takeIf {
+                it.isFinite() && it in -180.0..180.0 &&
+                    prefs[Keys.CAMP_LATITUDE]?.let { lat -> lat.isFinite() && lat in -90.0..90.0 } == true
+            },
+            campLabelAr = prefs[Keys.CAMP_LABEL_AR]?.trim()?.take(40)?.takeIf { it.isNotBlank() } ?: "موقع المخيم / السيارة",
+            autoDayNightEnabled = prefs[Keys.AUTO_DAY_NIGHT_ENABLED] ?: false,
+            autoNightEyeComfortLevel = finiteFloat(prefs[Keys.AUTO_NIGHT_EYE_COMFORT] ?: 0.36f, 0.36f).coerceIn(0.10f, 0.50f),
+            autoDayNightSwitchBackground = prefs[Keys.AUTO_DAY_NIGHT_SWITCH_BG] ?: false,
+            autoDayBackgroundScene = CockpitBackgroundScene.fromId(
+                prefs[Keys.AUTO_DAY_BG_SCENE] ?: CockpitBackgroundScene.SANDS.id
+            ),
+            autoNightBackgroundScene = CockpitBackgroundScene.fromId(
+                prefs[Keys.AUTO_NIGHT_BG_SCENE] ?: CockpitBackgroundScene.OBSIDIAN_SKY.id
+            ),
+            istimaraExpiryIso = prefs[Keys.ISTIMARA_EXPIRY_ISO].orEmpty().trim().take(10),
+            insuranceExpiryIso = prefs[Keys.INSURANCE_EXPIRY_ISO].orEmpty().trim().take(10),
+            fahasExpiryIso = prefs[Keys.FAHAS_EXPIRY_ISO].orEmpty().trim().take(10),
+            lastDocumentAlertEpochDay = (prefs[Keys.LAST_DOC_ALERT_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
+            travelRestReminderEnabled = prefs[Keys.TRAVEL_REST_ENABLED] ?: true,
+            travelRestIntervalMinutes = (prefs[Keys.TRAVEL_REST_INTERVAL_MIN] ?: 120).coerceIn(30, 240)
         )
     }
 
@@ -1904,5 +1965,173 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun saveVinSpecsReportJson(json: String) {
         updatePrefs { it[Keys.VIN_SPECS_REPORT_JSON] = json.take(4096) }
+    }
+
+    suspend fun setOffRoadCalibration(pitchOffsetDeg: Float, rollOffsetDeg: Float) {
+        updatePrefs {
+            it[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(pitchOffsetDeg, 0f).coerceIn(-35f, 35f)
+            it[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(rollOffsetDeg, 0f).coerceIn(-35f, 35f)
+        }
+    }
+
+    suspend fun setCampWaypoint(latitude: Double, longitude: Double, labelAr: String = "موقع المخيم / السيارة"): Boolean {
+        if (!latitude.isFinite() || !longitude.isFinite()) return false
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return false
+        val safeLabel = labelAr.trim().take(40).ifBlank { "موقع المخيم / السيارة" }
+        updatePrefs {
+            it[Keys.CAMP_LATITUDE] = latitude
+            it[Keys.CAMP_LONGITUDE] = longitude
+            it[Keys.CAMP_LABEL_AR] = safeLabel
+        }
+        return true
+    }
+
+    suspend fun clearCampWaypoint() {
+        updatePrefs {
+            it.remove(Keys.CAMP_LATITUDE)
+            it.remove(Keys.CAMP_LONGITUDE)
+            it.remove(Keys.CAMP_LABEL_AR)
+        }
+    }
+
+    suspend fun setAutoDayNightEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.AUTO_DAY_NIGHT_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoNightEyeComfortLevel(level: Float) {
+        updatePrefs { it[Keys.AUTO_NIGHT_EYE_COMFORT] = finiteFloat(level, 0.36f).coerceIn(0.10f, 0.50f) }
+    }
+
+    suspend fun setAutoDayNightSwitchBackground(enabled: Boolean) {
+        updatePrefs { it[Keys.AUTO_DAY_NIGHT_SWITCH_BG] = enabled }
+    }
+
+    suspend fun setAutoDayBackgroundScene(scene: CockpitBackgroundScene) {
+        updatePrefs { it[Keys.AUTO_DAY_BG_SCENE] = scene.id }
+    }
+
+    suspend fun setAutoNightBackgroundScene(scene: CockpitBackgroundScene) {
+        updatePrefs { it[Keys.AUTO_NIGHT_BG_SCENE] = scene.id }
+    }
+
+    suspend fun setVehicleDocumentExpiry(type: com.example.data.advisor.VehicleDocumentType, isoDate: String) {
+        val clean = isoDate.trim().take(10)
+        updatePrefs { prefs ->
+            val key = when (type) {
+                com.example.data.advisor.VehicleDocumentType.ISTIMARA -> Keys.ISTIMARA_EXPIRY_ISO
+                com.example.data.advisor.VehicleDocumentType.INSURANCE -> Keys.INSURANCE_EXPIRY_ISO
+                com.example.data.advisor.VehicleDocumentType.FAHAS -> Keys.FAHAS_EXPIRY_ISO
+            }
+            if (clean.isEmpty()) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = clean
+            }
+        }
+    }
+
+    suspend fun markDocumentAlertShownToday(epochDay: Long) {
+        updatePrefs { it[Keys.LAST_DOC_ALERT_EPOCH_DAY] = epochDay.coerceAtLeast(0L) }
+    }
+
+    suspend fun setTravelRestReminderEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.TRAVEL_REST_ENABLED] = enabled }
+    }
+
+    suspend fun setTravelRestIntervalMinutes(minutes: Int) {
+        updatePrefs { it[Keys.TRAVEL_REST_INTERVAL_MIN] = minutes.coerceIn(30, 240) }
+    }
+
+    suspend fun applyBackupSettings(restored: CockpitSettings) {
+        updatePrefs { prefs ->
+            prefs[Keys.ODOMETER_KM] = finiteDouble(restored.odometerKm, 42_500.0).coerceAtLeast(0.0)
+            prefs[Keys.TRIP_KM] = finiteDouble(restored.tripKm, 0.0).coerceAtLeast(0.0)
+            prefs[Keys.TRIP_B_KM] = finiteDouble(restored.tripBKm, 0.0).coerceAtLeast(0.0)
+            prefs[Keys.TRIP_ELAPSED_SECONDS] = restored.tripElapsedSeconds.coerceAtLeast(0L)
+            prefs[Keys.BACKGROUND_SCENE] = restored.backgroundScene.id
+            prefs[Keys.UI_STYLE_PRESET] = restored.uiStylePreset.id
+            prefs[Keys.ACCENT_THEME] = restored.accentTheme.id
+            prefs[Keys.SPEEDOMETER_STYLE] = restored.speedometerStyle.id
+            prefs[Keys.SPEEDOMETER_SIZE] = restored.speedometerSize.id
+            prefs[Keys.SPEEDOMETER_BAR_COLOR] = restored.speedometerBarColorPreset.id
+            prefs[Keys.EYE_COMFORT_LEVEL] = finiteFloat(restored.eyeComfortLevel, 0.08f).coerceIn(0f, 0.5f)
+            prefs[Keys.SELECTED_CITY_ID] = restored.selectedCityId.trim().take(32).ifBlank { "riyadh" }
+            prefs[Keys.TIRE_PRESSURE_UNIT] = restored.tirePressureUnit.id
+            prefs[Keys.SPEED_LIMIT_KMH] = restored.speedLimitKmh.coerceIn(40, 200)
+            prefs[Keys.SCREEN_DIMENSION_MODE] = restored.screenDimensionMode.id
+            prefs[Keys.AUTO_UI_SCALE] = restored.autoUiScale
+            prefs[Keys.MANUAL_UI_SCALE] = finiteFloat(restored.manualUiScale, 1.0f).coerceIn(0.82f, 1.20f)
+            prefs[Keys.VEHICLE_NAME] = restored.vehicleName.trim().take(48).ifBlank { "هافال H9 بلاك إيديشن" }
+            prefs[Keys.HUD_BG_STYLE] = restored.hudBackgroundStyle.id
+            prefs[Keys.HUD_BG_ALPHA] = finiteFloat(restored.hudBackgroundAlpha, 0.28f).coerceIn(0.05f, 0.85f)
+            prefs[Keys.TAB_BG_ALPHA] = finiteFloat(restored.tabBackgroundAlpha, 0.34f).coerceIn(0.05f, 0.88f)
+            prefs[Keys.FONT_FAMILY_PRESET] = restored.fontFamilyPreset.id
+            prefs[Keys.FONT_SCALE_MULTIPLIER] = finiteFloat(restored.fontScaleMultiplier, 1.12f).coerceIn(0.92f, 1.36f)
+            prefs[Keys.BOLD_TEXT_ENABLED] = restored.boldTextEnabled
+            prefs[Keys.FONT_COLOR_PRESET] = restored.fontColorPreset.id
+            prefs[Keys.GPS_AUTO_SPEED_LIMIT] = restored.gpsAutoSpeedLimit
+            prefs[Keys.OVERSPEED_ALERT_ENABLED] = restored.overspeedAlertEnabled
+            prefs[Keys.SPEED_ALERT_SOUND_ENABLED] = restored.speedAlertSoundEnabled
+            prefs[Keys.ENGINE_TEMP_WARNING_C] = restored.engineTempWarningC.coerceIn(80, 130)
+            prefs[Keys.GEARBOX_TEMP_WARNING_C] = restored.gearboxTempWarningC.coerceIn(80, 130)
+            prefs[Keys.TIRE_PRESSURE_ALERT_PSI] = restored.tirePressureAlertPsi.coerceIn(18, 29)
+            prefs[Keys.SELECTED_VEHICLE_BRAND_ID] = VehicleBrand.fromId(restored.selectedVehicleBrandId).id
+            prefs[Keys.SELECTED_VEHICLE_MODEL_ID] = resolveVehicleModel(restored.selectedVehicleModelId).id
+            prefs[Keys.SELECTED_VEHICLE_VARIANT_AR] = restored.selectedVehicleVariantAr.trim().take(48).ifBlank { "بلاك إيديشن" }
+            prefs[Keys.SELECTED_VEHICLE_COLOR_ID] = VehicleColorOption.fromId(restored.selectedVehicleColorId).id
+            prefs[Keys.WEATHER_ICON_STYLE] = restored.weatherIconStyle.id
+            prefs[Keys.WEATHER_SCREEN_EFFECT_STYLE] = restored.weatherScreenEffectStyle.id
+            prefs[Keys.SMART_TIPS_ENABLED] = restored.smartTipsEnabled
+            prefs[Keys.SMART_TIPS_AI_AUTO_ENABLED] = restored.smartTipsAiAutoEnabled
+            prefs[Keys.SMART_TIPS_INTERVAL_MIN] = restored.smartTipsAutoIntervalMinutes.coerceIn(5, 120)
+            prefs[Keys.ATHKAR_STARTUP_ENABLED] = restored.athkarStartupEnabled
+            prefs[Keys.ATHKAR_SCREEN_AUDIO_ENABLED] = restored.athkarScreenToggleAudioEnabled
+            prefs[Keys.ATHKAR_SCREEN_BANNER_ENABLED] = restored.athkarScreenBannerEnabled
+            prefs[Keys.OBD_AUTO_CONNECT] = restored.obdAutoConnect
+            prefs[Keys.OBD_ADAPTER_TYPE] = restored.obdAdapterType.id
+            prefs[Keys.OBD_WIFI_HOST] = restored.obdWifiHost.trim().takeIf(::isValidObdWifiHost) ?: "192.168.0.10"
+            prefs[Keys.OBD_WIFI_PORT] = restored.obdWifiPort.coerceIn(1, 65535)
+            prefs[Keys.VEHICLE_VIN] = restored.vehicleVin.trim().take(17)
+            prefs[Keys.VIN_DECODED_MAKE] = restored.vinDecodedMake.trim().take(48)
+            prefs[Keys.VIN_DECODED_MODEL] = restored.vinDecodedModel.trim().take(48)
+            prefs[Keys.VIN_DECODED_YEAR] = restored.vinDecodedYear.trim().take(8)
+            prefs[Keys.VIN_DECODED_ENGINE] = restored.vinDecodedEngine.trim().take(64)
+            prefs[Keys.VIN_DECODED_COUNTRY] = restored.vinDecodedCountry.trim().take(40)
+            prefs[Keys.AUTO_DAY_NIGHT_ENABLED] = restored.autoDayNightEnabled
+            prefs[Keys.AUTO_NIGHT_EYE_COMFORT] = finiteFloat(restored.autoNightEyeComfortLevel, 0.36f).coerceIn(0.10f, 0.50f)
+            prefs[Keys.AUTO_DAY_NIGHT_SWITCH_BG] = restored.autoDayNightSwitchBackground
+            prefs[Keys.AUTO_DAY_BG_SCENE] = restored.autoDayBackgroundScene.id
+            prefs[Keys.AUTO_NIGHT_BG_SCENE] = restored.autoNightBackgroundScene.id
+            prefs[Keys.ISTIMARA_EXPIRY_ISO] = restored.istimaraExpiryIso.trim().take(10)
+            prefs[Keys.INSURANCE_EXPIRY_ISO] = restored.insuranceExpiryIso.trim().take(10)
+            prefs[Keys.FAHAS_EXPIRY_ISO] = restored.fahasExpiryIso.trim().take(10)
+            prefs[Keys.TRAVEL_REST_ENABLED] = restored.travelRestReminderEnabled
+            prefs[Keys.TRAVEL_REST_INTERVAL_MIN] = restored.travelRestIntervalMinutes.coerceIn(30, 240)
+            prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(restored.offRoadPitchOffsetDeg, 0f).coerceIn(-35f, 35f)
+            prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(restored.offRoadRollOffsetDeg, 0f).coerceIn(-35f, 35f)
+            val homeLat = restored.homeLatitude
+            val homeLon = restored.homeLongitude
+            if (homeLat != null && homeLon != null && homeLat in -90.0..90.0 && homeLon in -180.0..180.0) {
+                prefs[Keys.HOME_LATITUDE] = homeLat
+                prefs[Keys.HOME_LONGITUDE] = homeLon
+            } else {
+                prefs.remove(Keys.HOME_LATITUDE)
+                prefs.remove(Keys.HOME_LONGITUDE)
+            }
+            val campLat = restored.campLatitude
+            val campLon = restored.campLongitude
+            if (campLat != null && campLon != null && campLat in -90.0..90.0 && campLon in -180.0..180.0) {
+                prefs[Keys.CAMP_LATITUDE] = campLat
+                prefs[Keys.CAMP_LONGITUDE] = campLon
+                prefs[Keys.CAMP_LABEL_AR] = restored.campLabelAr.trim().take(40).ifBlank { "موقع المخيم / السيارة" }
+            } else {
+                prefs.remove(Keys.CAMP_LATITUDE)
+                prefs.remove(Keys.CAMP_LONGITUDE)
+            }
+            if (restored.visibleDockTabs.isNotEmpty()) {
+                prefs[Keys.PHONE_TAB_MIGRATED] = true
+                prefs[Keys.VISIBLE_DOCK_TABS] = normalizeDockKeys(restored.visibleDockTabs).joinToString(",")
+            }
+        }
     }
 }

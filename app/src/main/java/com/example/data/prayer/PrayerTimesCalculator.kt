@@ -50,7 +50,10 @@ data class PrayerTimesUiState(
     val qibla: QiblaInfo = QiblaInfo(),
     val isRamadanIshaRule: Boolean = false,
     val isFromGps: Boolean = false,
-    val methodNameAr: String = "أم القرى"
+    val methodNameAr: String = "أم القرى",
+    val isNightTimeNow: Boolean = false,
+    val sunriseFormattedAr: String = "",
+    val maghribFormattedAr: String = ""
 )
 
 object PrayerTimesCalculator {
@@ -65,6 +68,14 @@ object PrayerTimesCalculator {
         "dubai" -> TimeZone.getTimeZone("Asia/Dubai")
         "cairo" -> TimeZone.getTimeZone("Africa/Cairo")
         else -> TimeZone.getDefault()
+    }
+
+    /**
+     * Returns true when [nowMillis] is outside the solar daytime window [sunriseMillis, maghribMillis).
+     */
+    fun isSolarNightTime(nowMillis: Long, sunriseMillis: Long, maghribMillis: Long): Boolean {
+        if (sunriseMillis <= 0L || maghribMillis <= sunriseMillis) return false
+        return nowMillis < sunriseMillis || nowMillis >= maghribMillis
     }
 
     /**
@@ -248,6 +259,14 @@ object PrayerTimesCalculator {
             distanceKm = qiblaDistance
         )
 
+        val sunriseEntry = todaySchedule.firstOrNull { it.id == PrayerId.SUNRISE }
+        val maghribEntry = todaySchedule.firstOrNull { it.id == PrayerId.MAGHRIB }
+        val isNightNow = if (sunriseEntry != null && maghribEntry != null) {
+            isSolarNightTime(nowMillis, sunriseEntry.epochMillis, maghribEntry.epochMillis)
+        } else {
+            false
+        }
+
         return PrayerTimesUiState(
             locationNameAr = locationNameAr,
             entries = displayEntries,
@@ -256,7 +275,10 @@ object PrayerTimesCalculator {
             remainingTextAr = remainingTextAr,
             qibla = qiblaInfo,
             isRamadanIshaRule = isRamadanToday,
-            isFromGps = isFromGps
+            isFromGps = isFromGps,
+            isNightTimeNow = isNightNow,
+            sunriseFormattedAr = sunriseEntry?.let { "${it.formattedTime} ${it.periodAr}" }.orEmpty(),
+            maghribFormattedAr = maghribEntry?.let { "${it.formattedTime} ${it.periodAr}" }.orEmpty()
         )
     }
 

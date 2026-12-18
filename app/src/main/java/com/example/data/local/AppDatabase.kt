@@ -194,4 +194,16 @@ class MaintenanceRepository(private val dao: MaintenanceDao) {
     suspend fun deleteCustomReminder(id: String) {
         dao.deleteItemById(id)
     }
+
+    suspend fun getAllItemsOnce(): List<MaintenanceItemEntity> = dao.getAllItemsOnce()
+
+    suspend fun getAllHistoryOnce(): List<ServiceHistoryEntity> = dao.getAllHistoryOnce()
+
+    suspend fun restoreFromBackup(
+        items: List<MaintenanceItemEntity>,
+        history: List<ServiceHistoryEntity>
+    ) {
+        if (items.isEmpty()) return
+        dao.replaceAllForRestore(items, history)
+    }
 }

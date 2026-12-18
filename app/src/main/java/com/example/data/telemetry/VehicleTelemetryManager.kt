@@ -67,6 +67,10 @@ data class VehicleTelemetryState(
     val fuelPercent: Int = 74,
     val compassBearingDeg: Float = 0f,
     val hasLiveCompassSensor: Boolean = false,
+    val pitchDeg: Float = 0f,
+    val rollDeg: Float = 0f,
+    val hasInclinometerSensor: Boolean = false,
+    val altitudeMeters: Double? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val hasGpsLock: Boolean = false,
@@ -152,7 +156,11 @@ class VehicleTelemetryManager(
     private var hasMagnetic = false
     private var smoothedAzimuth = 0f
     private var hasSmoothedAzimuth = false
+    private var smoothedPitch = 0f
+    private var smoothedRoll = 0f
+    private var hasSmoothedTilt = false
     private var lastCompassUiEmitMillis = 0L
+    private var lastTiltUiEmitMillis = 0L
 
     private val fusedLocationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -163,17 +171,22 @@ class VehicleTelemetryManager(
     private val compassSensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (_state.value.isDemoSimulationActive) return
-            // While actively moving by GPS (<4s since last GPS bearing update), let GPS course lead compass heading
+            // While actively moving by GPS (<4s since last GPS bearing update), let GPS course lead compass heading,
+            // but ALWAYS continue computing live pitch/roll tilt for Off-Road inclinometer!
             val gpsLeading = (System.currentTimeMillis() - lastGpsMoveMillis) < 4000L && _state.value.speedKmh > 4
-            if (gpsLeading) return
 
             var rawAzimuthDeg: Float? = null
+            var rawPitchDeg: Float? = null
+            var rawRollDeg: Float? = null
+
             when (event.sensor.type) {
                 Sensor.TYPE_ROTATION_VECTOR -> {
                     SensorManager.getRotationMatrixFromVector(sensorRotMatrix, event.values)
                     SensorManager.getOrientation(sensorRotMatrix, sensorOrientation)
                     val deg = Math.toDegrees(sensorOrientation[0].toDouble()).toFloat()
                     rawAzimuthDeg = ((deg % 360f) + 360f) % 360f
+                    rawPitchDeg = OffRoadNavigationMath.clampTiltDeg(Math.toDegrees(sensorOrientation[1].toDouble()).toFloat())
+                    rawRollDeg = OffRoadNavigationMath.clampTiltDeg(Math.toDegrees(sensorOrientation[2].toDouble()).toFloat())
                 }
 
                 Sensor.TYPE_ACCELEROMETER -> {
@@ -183,6 +196,15 @@ class VehicleTelemetryManager(
                     gravity[2] = alpha * event.values[2] + (1f - alpha) * gravity[2]
                     hasGravity = true
                     rawAzimuthDeg = computeFallbackAzimuth()
+                    val gNorm = kotlin.math.sqrt(
+                        (gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]).toDouble()
+                    ).toFloat().coerceAtLeast(0.001f)
+                    rawPitchDeg = OffRoadNavigationMath.clampTiltDeg(
+                        Math.toDegrees(kotlin.math.asin((gravity[1] / gNorm).coerceIn(-1f, 1f).toDouble())).toFloat()
+                    )
+                    rawRollDeg = OffRoadNavigationMath.clampTiltDeg(
+                        Math.toDegrees(kotlin.math.asin((gravity[0] / gNorm).coerceIn(-1f, 1f).toDouble())).toFloat()
+                    )
                 }
 
                 Sensor.TYPE_MAGNETIC_FIELD -> {
@@ -195,9 +217,33 @@ class VehicleTelemetryManager(
                 }
             }
 
-            if (rawAzimuthDeg != null) {
+            val now = System.currentTimeMillis()
+            if (rawPitchDeg != null && rawRollDeg != null) {
+                if (!hasSmoothedTilt) {
+                    smoothedPitch = rawPitchDeg
+                    smoothedRoll = rawRollDeg
+                    hasSmoothedTilt = true
+                } else {
+                    smoothedPitch += (rawPitchDeg - smoothedPitch) * 0.25f
+                    smoothedRoll += (rawRollDeg - smoothedRoll) * 0.25f
+                }
+                val tiltElapsed = now - lastTiltUiEmitMillis
+                val tiltChanged = abs(smoothedPitch - _state.value.pitchDeg) >= 0.4f ||
+                    abs(smoothedRoll - _state.value.rollDeg) >= 0.4f
+                if (!_state.value.hasInclinometerSensor || (tiltChanged && tiltElapsed >= 160L)) {
+                    lastTiltUiEmitMillis = now
+                    _state.update {
+                        it.copy(
+                            pitchDeg = smoothedPitch,
+                            rollDeg = smoothedRoll,
+                            hasInclinometerSensor = true
+                        )
+                    }
+                }
+            }
+
+            if (!gpsLeading && rawAzimuthDeg != null) {
                 val filtered = smoothAngle(rawAzimuthDeg)
-                val now = System.currentTimeMillis()
                 val elapsed = now - lastCompassUiEmitMillis
                 val changedEnough = abs(angleDelta(filtered, _state.value.compassBearingDeg)) >= 2.0f
                 if (!_state.value.hasLiveCompassSensor || (changedEnough && elapsed >= 250L)) {
@@ -322,16 +368,24 @@ class VehicleTelemetryManager(
 
         lastLocation = location
 
+        val validAltitude = if (location.hasAltitude() && location.altitude.isFinite() && location.altitude in -500.0..9000.0) {
+            location.altitude
+        } else {
+            null
+        }
+
         _state.update { current ->
             val updatedBearing = if (movementBearing != null && !current.isDemoSimulationActive) {
                 smoothAngle(movementBearing)
             } else {
                 current.compassBearingDeg
             }
+            val updatedAlt = validAltitude ?: current.altitudeMeters
             if (current.isDemoSimulationActive) {
                 current.copy(
                     latitude = location.latitude,
                     longitude = location.longitude,
+                    altitudeMeters = updatedAlt,
                     hasGpsLock = true
                 )
             } else {
@@ -341,6 +395,7 @@ class VehicleTelemetryManager(
                     rpm = if (current.isObdConnected) current.rpm else computedRpm,
                     compassBearingDeg = updatedBearing,
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
+                    altitudeMeters = updatedAlt,
                     latitude = location.latitude,
                     longitude = location.longitude,
                     hasGpsLock = true
@@ -689,6 +744,9 @@ class VehicleTelemetryManager(
                         engineTempC = engineTemp,
                         gearboxTempC = gearboxTemp,
                         compassBearingDeg = bearing,
+                        pitchDeg = (9.5 * sin(phase * 0.7)).toFloat(),
+                        rollDeg = (12.0 * cos(phase * 0.55)).toFloat(),
+                        altitudeMeters = current.altitudeMeters ?: (612.0 + 18.0 * sin(phase * 0.3)),
                         latitude = if (current.hasGpsLock) current.latitude else simLat,
                         longitude = if (current.hasGpsLock) current.longitude else simLon
                     )
