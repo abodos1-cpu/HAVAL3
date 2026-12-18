@@ -64,6 +64,11 @@ import com.example.data.telemetry.ObdDtcCatalog
 import com.example.data.telemetry.ObdDtcClearUiState
 import com.example.data.telemetry.ObdDtcScanUiState
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.telemetry.OffRoadNavigationMath
+import com.example.data.telemetry.OffRoadTrailPoint
+import com.example.data.telemetry.OffRoadWaypoint
+import com.example.data.telemetry.OffRoadWaypointPreset
+import com.example.data.telemetry.SandExitReminderTracker
 import com.example.data.telemetry.ScreenPowerStateReceiver
 import com.example.data.telemetry.SystemConnectivityMonitor
 import com.example.data.telemetry.SystemConnectivityState
@@ -83,6 +88,7 @@ import com.example.data.update.UpdateCheckState
 import java.lang.ref.WeakReference
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
@@ -309,6 +315,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val periodicTipsState: StateFlow<PeriodicTipsUiState> = periodicTipsStateFlow.asStateFlow()
     private val refreshedPeriodicTipsFlow = MutableStateFlow<List<SmartAdviceItem>>(emptyList())
     val refreshedPeriodicTips: StateFlow<List<SmartAdviceItem>> = refreshedPeriodicTipsFlow.asStateFlow()
+
+    // Standalone Off-Road 4x4 flows (collected only when Off-Road full-screen mode is active)
+    private val isOffRoadModeActiveFlow = MutableStateFlow(false)
+    private val offRoadWaypointsFlow = MutableStateFlow<List<OffRoadWaypoint>>(emptyList())
+    val offRoadWaypoints: StateFlow<List<OffRoadWaypoint>> = offRoadWaypointsFlow.asStateFlow()
+    private val activeOffRoadWaypointIdFlow = MutableStateFlow<String?>(null)
+    val activeOffRoadWaypointId: StateFlow<String?> = activeOffRoadWaypointIdFlow.asStateFlow()
+    private val offRoadTrailPointsFlow = MutableStateFlow<List<OffRoadTrailPoint>>(emptyList())
+    val offRoadTrailPoints: StateFlow<List<OffRoadTrailPoint>> = offRoadTrailPointsFlow.asStateFlow()
+    private val offRoadPeakPitchDegFlow = MutableStateFlow(0f)
+    val offRoadPeakPitchDeg: StateFlow<Float> = offRoadPeakPitchDegFlow.asStateFlow()
+    private val offRoadPeakRollDegFlow = MutableStateFlow(0f)
+    val offRoadPeakRollDeg: StateFlow<Float> = offRoadPeakRollDegFlow.asStateFlow()
+    private val offRoadCheckedChecklistIdsFlow = MutableStateFlow<Set<String>>(emptySet())
+    val offRoadCheckedChecklistIds: StateFlow<Set<String>> = offRoadCheckedChecklistIdsFlow.asStateFlow()
+    private val showSandExitReminderBannerFlow = MutableStateFlow(false)
+    val showSandExitReminderBanner: StateFlow<Boolean> = showSandExitReminderBannerFlow.asStateFlow()
+    private val sandExitReminderTracker = SandExitReminderTracker()
+    private var lastOffRoadTiltBeepMillis: Long = 0L
+    private var lastOffRoadTrailPersistMillis: Long = 0L
 
     private val travelRestTracker = TravelRestTracker()
 
@@ -618,6 +644,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         runStartupAthkarAndSmartCoachSequence()
         startTravelRestMonitor()
         observePeriodicTipsCacheAndAutoRefresh()
+        observeOffRoadPersistenceAndTracking()
     }
 
     private data class ObdConfigKey(
@@ -756,16 +783,47 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private data class SafetyThresholdsConfig(
+        val engineTempWarningC: Int,
+        val gearboxTempWarningC: Int,
+        val tirePressureAlertPsi: Int,
+        val sandTireModeEnabled: Boolean
+    )
+
     private fun observeVehicleSafetyAlerts() {
         viewModelScope.launch(Dispatchers.Default) {
             val safetyThresholdsFlow = prefsRepo.settingsFlow
-                .map { s -> Triple(s.engineTempWarningC, s.gearboxTempWarningC, s.tirePressureAlertPsi) }
+                .map { s ->
+                    SafetyThresholdsConfig(
+                        engineTempWarningC = s.engineTempWarningC,
+                        gearboxTempWarningC = s.gearboxTempWarningC,
+                        tirePressureAlertPsi = s.tirePressureAlertPsi,
+                        sandTireModeEnabled = s.offRoadSandTireModeEnabled
+                    )
+                }
                 .distinctUntilChanged()
             combine(safetyThresholdsFlow, telemetryManager.state) { thresholds, telemetry ->
                 thresholds to telemetry
             }.collect { (thresholds, telemetry) ->
-                val (engineTempWarningC, gearboxTempWarningC, tirePressureAlertPsi) = thresholds
+                val engineTempWarningC = thresholds.engineTempWarningC
+                val gearboxTempWarningC = thresholds.gearboxTempWarningC
+                val tirePressureAlertPsi = if (thresholds.sandTireModeEnabled) 12 else thresholds.tirePressureAlertPsi
                 val now = System.currentTimeMillis()
+
+                // Sand-exit speed reminder: if still in sand deflation mode at >= 60 km/h for >= 45s
+                if (sandExitReminderTracker.onSample(thresholds.sandTireModeEnabled, telemetry.speedKmh, now)) {
+                    showSandExitReminderBannerFlow.value = true
+                    showSmartBanner(
+                        SmartCoachBannerState(
+                            id = "offroad_sand_exit_reminder",
+                            isAthkar = false,
+                            titleAr = "تذكير وضع التنسيم (نفخ الإطارات)",
+                            shortTextAr = "سرعتك تجاوزت 60 كم/س ووضع التنسيم ما زال مفعلاً — تذكّر إعادة نفخ الإطارات (34–36 PSI) وفصل الدبل الثقيل 4L.",
+                            durationMs = 9_000L
+                        )
+                    )
+                    playShortOffRoadWarningBeep()
+                }
 
                 // 1. Engine Coolant Temperature Warning (default >= 105°C, 5-second visual + audio alert)
                 val isEngineHot = telemetry.engineTempC >= engineTempWarningC
@@ -805,7 +863,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
                 wasGearboxOverheated = isGearboxHot
 
-                // 3. Tire Pressure Warning (<= 25 PSI critical, allowed 30+ PSI; continuous alarm until manual close)
+                // 3. Tire Pressure Warning (respects Sand Deflation Mode: 12 PSI floor when active)
                 val tires = listOf(
                     telemetry.frontLeftTire,
                     telemetry.frontRightTire,
@@ -823,7 +881,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         startContinuousTireAlarm()
                     }
                 } else {
-                    if (tires.all { it.pressurePsi >= 30 }) {
+                    if (tires.all { it.pressurePsi >= 30 } || thresholds.sandTireModeEnabled) {
                         dismissedTireAlertKey = null
                     }
                     stopContinuousTireAlarm()
@@ -2711,6 +2769,250 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearSavedCampLocation() {
         viewModelScope.launch { prefsRepo.clearCampWaypoint() }
+    }
+
+    private fun playShortOffRoadWarningBeep() {
+        try {
+            synchronized(toneLock) {
+                val gen = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 90).also {
+                    toneGenerator = it
+                }
+                gen.startTone(ToneGenerator.TONE_PROP_BEEP2, 320)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun observeOffRoadPersistenceAndTracking() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val initial = prefsRepo.settingsFlow.first()
+            val parsedWaypoints = OffRoadNavigationMath.deserializeWaypoints(initial.offRoadWaypointsJson)
+            val hydratedWaypoints = if (parsedWaypoints.isNotEmpty()) {
+                parsedWaypoints
+            } else if (initial.campLatitude != null && initial.campLongitude != null) {
+                listOf(
+                    OffRoadWaypoint(
+                        id = "camp_legacy",
+                        labelAr = initial.campLabelAr,
+                        presetId = OffRoadWaypointPreset.CAMP.id,
+                        latitude = initial.campLatitude,
+                        longitude = initial.campLongitude,
+                        savedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                emptyList()
+            }
+            offRoadWaypointsFlow.value = hydratedWaypoints
+            activeOffRoadWaypointIdFlow.value = hydratedWaypoints.firstOrNull()?.id
+            offRoadTrailPointsFlow.value = OffRoadNavigationMath.deserializeTrailPoints(initial.offRoadTrailJson)
+        }
+
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                telemetryManager.state,
+                prefsRepo.settingsFlow.map { s ->
+                    listOf(
+                        s.offRoadPitchOffsetDeg,
+                        s.offRoadRollOffsetDeg,
+                        s.offRoadTiltAudioAlarmEnabled,
+                        s.offRoadTrailRecordingEnabled
+                    )
+                }.distinctUntilChanged(),
+                isOffRoadModeActiveFlow
+            ) { telemetry, cfg, offRoadActive ->
+                Triple(telemetry, cfg, offRoadActive)
+            }.collect { (telemetry, cfg, offRoadActive) ->
+                val pitchOffset = cfg[0] as Float
+                val rollOffset = cfg[1] as Float
+                val tiltAlarmEnabled = cfg[2] as Boolean
+                val trailRecording = cfg[3] as Boolean
+                val now = System.currentTimeMillis()
+
+                val calPitch = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - pitchOffset))
+                val calRoll = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - rollOffset))
+                if (calPitch > offRoadPeakPitchDegFlow.value) {
+                    offRoadPeakPitchDegFlow.value = calPitch
+                }
+                if (calRoll > offRoadPeakRollDegFlow.value) {
+                    offRoadPeakRollDegFlow.value = calRoll
+                }
+
+                // Audio danger warning when active in Off-Road mode and tilt >= 25 deg
+                if (offRoadActive && tiltAlarmEnabled && maxOf(calPitch, calRoll) >= 25f) {
+                    if (now - lastOffRoadTiltBeepMillis >= 4_000L) {
+                        lastOffRoadTiltBeepMillis = now
+                        playShortOffRoadWarningBeep()
+                    }
+                }
+
+                // 100% Offline GPS Breadcrumb Trail recording (every >= 15 meters)
+                if (trailRecording) {
+                    val lat = telemetry.latitude
+                    val lon = telemetry.longitude
+                    if (lat != null && lon != null && OffRoadNavigationMath.shouldAppendTrailPoint(offRoadTrailPointsFlow.value, lat, lon)) {
+                        val updated = OffRoadNavigationMath.appendTrailPointBounded(
+                            points = offRoadTrailPointsFlow.value,
+                            point = OffRoadTrailPoint(
+                                latitude = lat,
+                                longitude = lon,
+                                altitudeMeters = telemetry.altitudeMeters,
+                                timestampMillis = now
+                            )
+                        )
+                        offRoadTrailPointsFlow.value = updated
+                        if (now - lastOffRoadTrailPersistMillis >= 6_000L || updated.size <= 2) {
+                            lastOffRoadTrailPersistMillis = now
+                            val json = OffRoadNavigationMath.serializeTrailPoints(updated)
+                            viewModelScope.launch(Dispatchers.IO) {
+                                prefsRepo.saveOffRoadTrailJson(json)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun setOffRoadModeActive(active: Boolean) {
+        isOffRoadModeActiveFlow.value = active
+    }
+
+    fun setOffRoadSandTireModeEnabled(enabled: Boolean) {
+        if (!enabled) {
+            sandExitReminderTracker.reset()
+            showSandExitReminderBannerFlow.value = false
+        }
+        viewModelScope.launch { prefsRepo.setOffRoadSandTireModeEnabled(enabled) }
+    }
+
+    fun setOffRoadNightVisionEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOffRoadNightVisionEnabled(enabled) }
+    }
+
+    fun setOffRoadTiltAudioAlarmEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setOffRoadTiltAudioAlarmEnabled(enabled) }
+    }
+
+    fun resetOffRoadPeakTilt() {
+        offRoadPeakPitchDegFlow.value = 0f
+        offRoadPeakRollDegFlow.value = 0f
+    }
+
+    fun saveOffRoadWaypointPreset(preset: OffRoadWaypointPreset): Boolean {
+        val tel = telemetryManager.state.value
+        val lat = tel.latitude
+        val lon = tel.longitude
+        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) {
+            return false
+        }
+        val now = System.currentTimeMillis()
+        val existingCount = offRoadWaypointsFlow.value.count { it.presetId == preset.id }
+        val label = if (existingCount == 0) preset.labelAr else "${preset.labelAr} #${existingCount + 1}"
+        val newWp = OffRoadWaypoint(
+            id = "${preset.id}_$now",
+            labelAr = label,
+            presetId = preset.id,
+            latitude = lat,
+            longitude = lon,
+            savedAtMillis = now
+        )
+        val updated = (listOf(newWp) + offRoadWaypointsFlow.value).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
+        offRoadWaypointsFlow.value = updated
+        activeOffRoadWaypointIdFlow.value = newWp.id
+        val json = OffRoadNavigationMath.serializeWaypoints(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadWaypointsJson(json)
+            prefsRepo.setCampWaypoint(lat, lon, label)
+        }
+        return true
+    }
+
+    fun selectActiveOffRoadWaypoint(id: String) {
+        if (offRoadWaypointsFlow.value.any { it.id == id }) {
+            activeOffRoadWaypointIdFlow.value = id
+        }
+    }
+
+    fun deleteOffRoadWaypoint(id: String) {
+        val updated = offRoadWaypointsFlow.value.filterNot { it.id == id }
+        offRoadWaypointsFlow.value = updated
+        if (activeOffRoadWaypointIdFlow.value == id) {
+            activeOffRoadWaypointIdFlow.value = updated.firstOrNull()?.id
+        }
+        val json = OffRoadNavigationMath.serializeWaypoints(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadWaypointsJson(json)
+            if (updated.isEmpty()) {
+                prefsRepo.clearCampWaypoint()
+            }
+        }
+    }
+
+    fun setOffRoadTrailRecordingEnabled(enabled: Boolean) {
+        if (enabled && offRoadTrailPointsFlow.value.isEmpty()) {
+            val tel = telemetryManager.state.value
+            val lat = tel.latitude
+            val lon = tel.longitude
+            if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
+                val seeded = listOf(
+                    OffRoadTrailPoint(
+                        latitude = lat,
+                        longitude = lon,
+                        altitudeMeters = tel.altitudeMeters,
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                )
+                offRoadTrailPointsFlow.value = seeded
+                val json = OffRoadNavigationMath.serializeTrailPoints(seeded)
+                viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadTrailJson(json) }
+            }
+        } else if (!enabled && offRoadTrailPointsFlow.value.isNotEmpty()) {
+            val json = OffRoadNavigationMath.serializeTrailPoints(offRoadTrailPointsFlow.value)
+            viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadTrailJson(json) }
+        }
+        viewModelScope.launch { prefsRepo.setOffRoadTrailRecordingEnabled(enabled) }
+    }
+
+    fun clearOffRoadTrail() {
+        offRoadTrailPointsFlow.value = emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.setOffRoadTrailRecordingEnabled(false)
+            prefsRepo.saveOffRoadTrailJson("")
+        }
+    }
+
+    fun targetOffRoadTrailStartAsWaypoint(): Boolean {
+        val start = offRoadTrailPointsFlow.value.firstOrNull() ?: return false
+        val startId = "trail_start_pin"
+        val startWp = OffRoadWaypoint(
+            id = startId,
+            labelAr = "بداية مسار العودة",
+            presetId = OffRoadWaypointPreset.ASPHALT_ENTRY.id,
+            latitude = start.latitude,
+            longitude = start.longitude,
+            savedAtMillis = start.timestampMillis
+        )
+        val filtered = offRoadWaypointsFlow.value.filterNot { it.id == startId }
+        val updated = (listOf(startWp) + filtered).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
+        offRoadWaypointsFlow.value = updated
+        activeOffRoadWaypointIdFlow.value = startId
+        val json = OffRoadNavigationMath.serializeWaypoints(updated)
+        viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadWaypointsJson(json) }
+        return true
+    }
+
+    fun toggleOffRoadChecklistItem(id: String) {
+        val cur = offRoadCheckedChecklistIdsFlow.value
+        offRoadCheckedChecklistIdsFlow.value = if (id in cur) cur - id else cur + id
+    }
+
+    fun resetOffRoadChecklist() {
+        offRoadCheckedChecklistIdsFlow.value = emptySet()
+    }
+
+    fun dismissSandExitReminderBanner() {
+        showSandExitReminderBannerFlow.value = false
     }
 
     // =========================================================================

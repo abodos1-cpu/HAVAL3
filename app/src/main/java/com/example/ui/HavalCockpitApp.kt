@@ -68,7 +68,7 @@ import com.example.ui.components.MediaScreen
 import com.example.ui.components.NavigationScreen
 import com.example.ui.components.Obd2DevicePickerDialog
 import com.example.ui.components.ObdDtcScannerDialog
-import com.example.ui.components.OffRoadModeDialog
+import com.example.ui.components.OffRoadCockpitScreen
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
@@ -108,12 +108,16 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
     var showObdDeviceDialog by remember { mutableStateOf(false) }
     var showObdDtcDialog by remember { mutableStateOf(false) }
-    var showOffRoadDialog by remember { mutableStateOf(false) }
+    var isOffRoadModeOpen by rememberSaveable { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
     var showNavAppPickerDialog by remember { mutableStateOf(false) }
     var isChromeReady by remember { mutableStateOf(false) }
     var isPostFirstFrame by remember { mutableStateOf(false) }
     var isAmbientEffectsReady by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isOffRoadModeOpen) {
+        viewModel.setOffRoadModeActive(isOffRoadModeOpen)
+    }
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -299,7 +303,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             showLayoutEditorDialog = false
             showObdDeviceDialog = false
             showObdDtcDialog = false
-            showOffRoadDialog = false
+            isOffRoadModeOpen = false
             showVehicleSelectorDialog = false
             showNavAppPickerDialog = false
             isEditLayoutMode = false
@@ -553,6 +557,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 currentDestination = CockpitDestination.CUSTOMIZE
                                             },
                                             onOpenSmartLibrary = { viewModel.openSmartLibrary() },
+                                            onOpenOffRoadMode = {
+                                                isEditLayoutMode = false
+                                                isOffRoadModeOpen = true
+                                            },
                                             availableStageHeightDp = (scaledMaxHeight - 132.dp).coerceAtLeast(220.dp),
                                             availableStageWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp - marginDp * 2).coerceAtLeast(280.dp),
                                             isPostFirstFrame = isPostFirstFrame,
@@ -643,7 +651,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 onAutoConnectObdNow = viewModel::autoConnectObdNow,
                                                 onDisconnectObd = viewModel::disconnectObd,
                                                 onOpenDtcScanner = { showObdDtcDialog = true },
-                                                onOpenOffRoadMode = { showOffRoadDialog = true },
+                                                onOpenOffRoadMode = { isOffRoadModeOpen = true },
                                                 modifier = Modifier.fillMaxSize()
                                             )
                                         }
@@ -912,10 +920,19 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 showObdDtcDialog = false
                                 viewModel.resetObdDtcClearState()
                             },
-                            showOffRoadDialog = showOffRoadDialog,
-                            onDismissOffRoad = { showOffRoadDialog = false },
                             onRequestLocationPermission = requestLocationPermissions
                         )
+
+                        if (isOffRoadModeOpen) {
+                            OffRoadFullScreenHost(
+                                state = state,
+                                viewModel = viewModel,
+                                onExitToNormalMode = { isOffRoadModeOpen = false },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(80f)
+                            )
+                        }
                     }
                 }
 
@@ -1095,8 +1112,6 @@ private fun CockpitProOverlaysHost(
     obdDtcClearState: com.example.data.telemetry.ObdDtcClearUiState,
     obdDtcAiExplainState: com.example.data.telemetry.ObdDtcAiExplainUiState,
     onDismissObdDtc: () -> Unit,
-    showOffRoadDialog: Boolean,
-    onDismissOffRoad: () -> Unit,
     onRequestLocationPermission: () -> Unit
 ) {
     if (state.isSmartLibraryDialogOpen) {
@@ -1162,20 +1177,65 @@ private fun CockpitProOverlaysHost(
             onDismiss = onDismissObdDtc
         )
     }
+}
 
-    if (showOffRoadDialog) {
-        OffRoadModeDialog(
-            telemetry = state.telemetry,
-            pitchOffsetDeg = state.settings.offRoadPitchOffsetDeg,
-            rollOffsetDeg = state.settings.offRoadRollOffsetDeg,
-            campLatitude = state.settings.campLatitude,
-            campLongitude = state.settings.campLongitude,
-            campLabelAr = state.settings.campLabelAr,
-            onCalibrateZero = viewModel::calibrateOffRoadTiltNow,
-            onResetCalibration = viewModel::resetOffRoadCalibration,
-            onSaveCampHere = viewModel::saveCurrentLocationAsCamp,
-            onClearCamp = viewModel::clearSavedCampLocation,
-            onDismiss = onDismissOffRoad
-        )
-    }
+@Composable
+private fun OffRoadFullScreenHost(
+    state: CockpitUiState,
+    viewModel: CockpitViewModel,
+    onExitToNormalMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val waypoints by viewModel.offRoadWaypoints.collectAsStateWithLifecycle()
+    val activeWaypointId by viewModel.activeOffRoadWaypointId.collectAsStateWithLifecycle()
+    val trailPoints by viewModel.offRoadTrailPoints.collectAsStateWithLifecycle()
+    val peakPitchDeg by viewModel.offRoadPeakPitchDeg.collectAsStateWithLifecycle()
+    val peakRollDeg by viewModel.offRoadPeakRollDeg.collectAsStateWithLifecycle()
+    val checkedChecklistIds by viewModel.offRoadCheckedChecklistIds.collectAsStateWithLifecycle()
+    val showSandExitReminder by viewModel.showSandExitReminderBanner.collectAsStateWithLifecycle()
+
+    OffRoadCockpitScreen(
+        telemetry = state.telemetry,
+        settings = state.settings,
+        prayerTimes = state.prayerTimes,
+        waypoints = waypoints,
+        activeWaypointId = activeWaypointId,
+        trailPoints = trailPoints,
+        peakPitchDeg = peakPitchDeg,
+        peakRollDeg = peakRollDeg,
+        checkedChecklistIds = checkedChecklistIds,
+        showSandExitReminderBanner = showSandExitReminder,
+        onExitToNormalMode = onExitToNormalMode,
+        onToggleNightVision = viewModel::setOffRoadNightVisionEnabled,
+        onToggleSandTireMode = viewModel::setOffRoadSandTireModeEnabled,
+        onToggleTiltAudioAlarm = viewModel::setOffRoadTiltAudioAlarmEnabled,
+        onCalibrateZero = {
+            viewModel.calibrateOffRoadTiltNow()
+            Toast.makeText(context, "تم تصفير الميزان على الوضع الحالي ✓", Toast.LENGTH_SHORT).show()
+        },
+        onResetPeakTilt = viewModel::resetOffRoadPeakTilt,
+        onSaveWaypointPreset = { preset ->
+            val ok = viewModel.saveOffRoadWaypointPreset(preset)
+            Toast.makeText(
+                context,
+                if (ok) "تم حفظ «${preset.labelAr}» بدون إنترنت ✓" else "بانتظار إشارة GPS لحفظ الموقع",
+                Toast.LENGTH_SHORT
+            ).show()
+        },
+        onSelectActiveWaypoint = viewModel::selectActiveOffRoadWaypoint,
+        onDeleteWaypoint = viewModel::deleteOffRoadWaypoint,
+        onToggleTrailRecording = viewModel::setOffRoadTrailRecordingEnabled,
+        onClearTrail = viewModel::clearOffRoadTrail,
+        onTargetTrailStart = {
+            val ok = viewModel.targetOffRoadTrailStartAsWaypoint()
+            if (ok) {
+                Toast.makeText(context, "تم توجيه سهم البوصلة لبداية المسار ✓", Toast.LENGTH_SHORT).show()
+            }
+        },
+        onToggleChecklistItem = viewModel::toggleOffRoadChecklistItem,
+        onResetChecklist = viewModel::resetOffRoadChecklist,
+        onDismissSandExitReminder = viewModel::dismissSandExitReminderBanner,
+        modifier = modifier
+    )
 }

@@ -69,6 +69,10 @@ import com.example.data.preferences.swapDockKeys
 import com.example.ui.components.shouldTriggerOverspeedAlert
 import com.example.data.preferences.swapOrderedKeys
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.OffRoadChecklistGroup
+import com.example.data.telemetry.OffRoadTrailPoint
+import com.example.data.telemetry.OffRoadWaypointPreset
+import com.example.data.telemetry.SandExitReminderTracker
 import com.example.data.telemetry.TireInfo
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.detectObdAdapterProfile
@@ -732,30 +736,30 @@ class ExampleUnitTest {
 
         // 3. Middle-widget ordering, Z-order, free 2D coordinates & widened scale clamping
         assertEquals(
-            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
+            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
             DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
         )
         val normalized = normalizeOrderedKeys(listOf("prayer_qibla", "invalid"), DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
         assertEquals(
-            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
+            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
             normalized
         )
 
         val moved = moveOrderedKey(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "prayer_qibla", -1)
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library"),
+            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
             moved
         )
 
         val swapped = swapOrderedKeys(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "speedometer", "vehicle_hero")
         assertEquals(
-            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k", "smart_library"),
+            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
             swapped
         )
 
         val broughtFront = bringKeyToEnd(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "weather_widget")
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "weather_widget"),
+            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "weather_widget"),
             broughtFront
         )
 
@@ -1896,5 +1900,90 @@ class ExampleUnitTest {
         assertTrue(prompt.contains("5 عناصر"))
         assertTrue(prompt.contains("السوشال ميديا"))
         assertTrue(prompt.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
+    }
+
+    @Test
+    fun offRoadProModeEngineAndSandSafetyWorkCorrectly() {
+        // 1. Home Screen 1-tap Off-Road quick-switch widget registered in defaults & layout positions
+        assertTrue("offroad_mode" in DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
+        val widePos = resolveDefaultMiddleWidgetPosition("offroad_mode", isWide = true)
+        val compactPos = resolveDefaultMiddleWidgetPosition("offroad_mode", isWide = false)
+        assertTrue(widePos.first in 0.05f..0.95f && widePos.second in 0.05f..0.95f)
+        assertTrue(compactPos.first in 0.05f..0.95f && compactPos.second in 0.05f..0.95f)
+
+        // 2. Slope Grade % math
+        assertEquals(0, OffRoadNavigationMath.computeSlopeGradePercent(0f))
+        assertEquals(100, OffRoadNavigationMath.computeSlopeGradePercent(45f))
+        assertTrue(OffRoadNavigationMath.computeSlopeGradePercent(15f) in 26..28)
+        assertTrue(OffRoadNavigationMath.computeSlopeGradePercent(-20f) in -38..-35)
+
+        // 3. ISA Barometer estimate from altitude (matches sea level ~1013 hPa & Riyadh ~600m ~943 hPa)
+        val seaLevelHpa = OffRoadNavigationMath.estimateStandardPressureHpa(0.0)!!
+        val riyadhHpa = OffRoadNavigationMath.estimateStandardPressureHpa(600.0)!!
+        assertEquals(1013.25f, seaLevelHpa, 0.5f)
+        assertTrue("Expected ~943 hPa at 600m, got $riyadhHpa", riyadhHpa in 938f..948f)
+
+        // 4. Emergency DMS Coordinates formatting
+        val dms = OffRoadNavigationMath.formatCoordinatesDms(24.7136, 46.6753)
+        assertTrue(dms.contains("24°42'"))
+        assertTrue(dms.contains("N"))
+        assertTrue(dms.contains("46°40'"))
+        assertTrue(dms.contains("E"))
+        assertTrue(OffRoadNavigationMath.formatCoordinatesDms(null, null).contains("GPS"))
+
+        // 5. Sunset / Darkness countdown (daytime, <= 45m warning, after sunset)
+        val maghrib = 1_760_000_000_000L
+        val daytime = OffRoadNavigationMath.computeSunsetCountdown(maghrib, "5:30 م", maghrib - 120 * 60_000L)
+        assertFalse(daytime.isApproachingDark)
+        assertFalse(daytime.isAfterSunset)
+        val soonDark = OffRoadNavigationMath.computeSunsetCountdown(maghrib, "5:30 م", maghrib - 30 * 60_000L)
+        assertTrue(soonDark.isApproachingDark)
+        assertFalse(soonDark.isAfterSunset)
+        val afterDark = OffRoadNavigationMath.computeSunsetCountdown(maghrib, "5:30 م", maghrib + 10 * 60_000L)
+        assertTrue(afterDark.isAfterSunset)
+
+        // 6. Offline Breadcrumb Trail step filtering, total distance, local East/North radar projection, and bounded thinning
+        val p0 = OffRoadTrailPoint(24.7000, 46.6700, 610.0, 1000L)
+        assertTrue(OffRoadNavigationMath.shouldAppendTrailPoint(emptyList(), p0.latitude, p0.longitude))
+        // Too close (< 15m) rejected
+        assertFalse(OffRoadNavigationMath.shouldAppendTrailPoint(listOf(p0), 24.70002, 46.6700))
+        // ~111m north accepted
+        val p1 = OffRoadTrailPoint(24.7010, 46.6700, 612.0, 5000L)
+        assertTrue(OffRoadNavigationMath.shouldAppendTrailPoint(listOf(p0), p1.latitude, p1.longitude))
+        val distTotal = OffRoadNavigationMath.computeTrailTotalDistanceMeters(listOf(p0, p1))
+        assertTrue("Expected ~111m, got $distTotal", distTotal in 105.0..118.0)
+
+        val (eastM, northM) = OffRoadNavigationMath.localEastNorthMeters(p0.latitude, p0.longitude, p1.latitude, p1.longitude)
+        assertEquals(0.0, eastM, 2.0)
+        assertTrue("Expected ~111m north, got $northM", northM in 105.0..118.0)
+
+        // Bounded thinning keeps start point intact and stays <= maxPoints
+        var trail = listOf(p0)
+        for (i in 1..25) {
+            trail = OffRoadNavigationMath.appendTrailPointBounded(
+                points = trail,
+                point = OffRoadTrailPoint(24.7000 + i * 0.001, 46.6700, 610.0, 1000L + i * 1000L),
+                maxPoints = 10
+            )
+        }
+        assertTrue(trail.size <= 10)
+        assertEquals(p0.latitude, trail.first().latitude, 1e-6)
+
+        // 7. Sand-Exit Speed Reminder Tracker (>= 60 km/h sustained >= 45s while sand mode enabled)
+        val sandTracker = SandExitReminderTracker(speedThresholdKmh = 60, sustainedDurationMs = 45_000L, reminderCooldownMs = 300_000L)
+        val t0 = 1_000_000L
+        assertFalse(sandTracker.onSample(sandTireModeEnabled = false, speedKmh = 80, nowMillis = t0))
+        assertFalse(sandTracker.onSample(sandTireModeEnabled = true, speedKmh = 65, nowMillis = t0))
+        assertFalse(sandTracker.onSample(sandTireModeEnabled = true, speedKmh = 70, nowMillis = t0 + 30_000L))
+        assertTrue(sandTracker.onSample(sandTireModeEnabled = true, speedKmh = 72, nowMillis = t0 + 45_000L))
+        // Cooldown prevents spamming right after trigger
+        assertFalse(sandTracker.onSample(sandTireModeEnabled = true, speedKmh = 75, nowMillis = t0 + 60_000L))
+        // Drops below 60 -> resets sustained timer
+        assertFalse(sandTracker.onSample(sandTireModeEnabled = true, speedKmh = 30, nowMillis = t0 + 70_000L))
+
+        // 8. Pre-dune & Exit-dune Checklist + Waypoint presets
+        assertTrue(OffRoadNavigationMath.checklistItems.any { it.group == OffRoadChecklistGroup.PRE_DUNE })
+        assertTrue(OffRoadNavigationMath.checklistItems.any { it.group == OffRoadChecklistGroup.EXIT_DUNE })
+        assertEquals(OffRoadWaypointPreset.ASPHALT_ENTRY, OffRoadWaypointPreset.fromId("asphalt"))
     }
 }

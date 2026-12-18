@@ -283,7 +283,8 @@ val DEFAULT_HOME_MIDDLE_WIDGETS_ORDER = listOf(
     "speedometer",
     "vehicle_badge",
     "themes_4k",
-    "smart_library"
+    "smart_library",
+    "offroad_mode"
 )
 
 val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
@@ -319,6 +320,7 @@ fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair
             "vehicle_badge" -> 0.11f to 0.08f
             "themes_4k" -> 0.10f to 0.25f
             "smart_library" -> 0.10f to 0.37f
+            "offroad_mode" -> 0.10f to 0.49f
             "weather_widget" -> 0.46f to 0.16f
             "vehicle_hero" -> 0.45f to 0.60f
             "speedometer" -> 0.83f to 0.50f
@@ -330,6 +332,7 @@ fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair
             "vehicle_badge" -> 0.21f to 0.06f
             "themes_4k" -> 0.19f to 0.16f
             "smart_library" -> 0.19f to 0.25f
+            "offroad_mode" -> 0.19f to 0.34f
             "weather_widget" -> 0.68f to 0.11f
             "vehicle_hero" -> 0.50f to 0.46f
             "prayer_qibla" -> 0.25f to 0.81f
@@ -475,6 +478,7 @@ data class CockpitSettings(
     val showHomeVehicleBadge: Boolean = true,
     val showHomeThemesShortcut: Boolean = true,
     val showHomeSmartLibrary: Boolean = true,
+    val showHomeOffRoadShortcut: Boolean = true,
     val showHomeTripMeter: Boolean = true,
     val homeCarScale: Float = 1.04f,
     val homePrayerScale: Float = 0.88f,
@@ -482,6 +486,7 @@ data class CockpitSettings(
     val homeVehicleBadgeScale: Float = 1.0f,
     val homeThemesShortcutScale: Float = 1.0f,
     val homeSmartLibraryScale: Float = 0.90f,
+    val homeOffRoadShortcutScale: Float = 0.90f,
     val showTileEngineTemp: Boolean = true,
     val showTileGearboxTemp: Boolean = true,
     val showTileTirePressure: Boolean = true,
@@ -551,12 +556,18 @@ data class CockpitSettings(
     val vinOnboardingSeen: Boolean = false,
     val vinLastReminderEpochDay: Long = 0L,
     val vinSpecsReportJson: String = "",
-    // Off-road inclinometer calibration & offline camp waypoint
+    // Off-road inclinometer calibration, multi-waypoints, sand tire mode, night vision & offline trail
     val offRoadPitchOffsetDeg: Float = 0f,
     val offRoadRollOffsetDeg: Float = 0f,
     val campLatitude: Double? = null,
     val campLongitude: Double? = null,
     val campLabelAr: String = "موقع المخيم / السيارة",
+    val offRoadSandTireModeEnabled: Boolean = false,
+    val offRoadNightVisionEnabled: Boolean = false,
+    val offRoadTiltAudioAlarmEnabled: Boolean = true,
+    val offRoadWaypointsJson: String = "",
+    val offRoadTrailJson: String = "",
+    val offRoadTrailRecordingEnabled: Boolean = false,
     // Auto Day/Night mode driven by Sunrise & Maghrib
     val autoDayNightEnabled: Boolean = false,
     val autoNightEyeComfortLevel: Float = 0.36f,
@@ -630,6 +641,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val SHOW_HOME_VEHICLE_BADGE = booleanPreferencesKey("show_home_vehicle_badge")
         val SHOW_HOME_THEMES_SHORTCUT = booleanPreferencesKey("show_home_themes_shortcut")
         val SHOW_HOME_SMART_LIBRARY = booleanPreferencesKey("show_home_smart_library")
+        val SHOW_HOME_OFFROAD_SHORTCUT = booleanPreferencesKey("show_home_offroad_shortcut")
         val SHOW_HOME_TRIP_METER = booleanPreferencesKey("show_home_trip_meter")
         val HOME_CAR_SCALE = floatPreferencesKey("home_car_scale")
         val HOME_PRAYER_SCALE = floatPreferencesKey("home_prayer_scale")
@@ -637,6 +649,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val HOME_VEHICLE_BADGE_SCALE = floatPreferencesKey("home_vehicle_badge_scale")
         val HOME_THEMES_SHORTCUT_SCALE = floatPreferencesKey("home_themes_shortcut_scale")
         val HOME_SMART_LIBRARY_SCALE = floatPreferencesKey("home_smart_library_scale")
+        val HOME_OFFROAD_SHORTCUT_SCALE = floatPreferencesKey("home_offroad_shortcut_scale")
         val POS_CAR_X = floatPreferencesKey("pos_car_x")
         val POS_CAR_Y = floatPreferencesKey("pos_car_y")
         val POS_SPEED_X = floatPreferencesKey("pos_speed_x")
@@ -651,6 +664,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val POS_THEMES_4K_Y = floatPreferencesKey("pos_themes_4k_y")
         val POS_SMART_LIBRARY_X = floatPreferencesKey("pos_smart_library_x")
         val POS_SMART_LIBRARY_Y = floatPreferencesKey("pos_smart_library_y")
+        val POS_OFFROAD_MODE_X = floatPreferencesKey("pos_offroad_mode_x")
+        val POS_OFFROAD_MODE_Y = floatPreferencesKey("pos_offroad_mode_y")
         val SHOW_TILE_ENGINE_TEMP = booleanPreferencesKey("show_tile_engine_temp")
         val SHOW_TILE_GEARBOX_TEMP = booleanPreferencesKey("show_tile_gearbox_temp")
         val SHOW_TILE_TIRE_PRESSURE = booleanPreferencesKey("show_tile_tire_pressure")
@@ -725,6 +740,12 @@ class CockpitPreferencesRepository(private val context: Context) {
         val CAMP_LATITUDE = doublePreferencesKey("camp_latitude")
         val CAMP_LONGITUDE = doublePreferencesKey("camp_longitude")
         val CAMP_LABEL_AR = stringPreferencesKey("camp_label_ar")
+        val OFFROAD_SAND_TIRE_MODE = booleanPreferencesKey("offroad_sand_tire_mode")
+        val OFFROAD_NIGHT_VISION = booleanPreferencesKey("offroad_night_vision")
+        val OFFROAD_TILT_AUDIO_ALARM = booleanPreferencesKey("offroad_tilt_audio_alarm")
+        val OFFROAD_WAYPOINTS_JSON = stringPreferencesKey("offroad_waypoints_json")
+        val OFFROAD_TRAIL_JSON = stringPreferencesKey("offroad_trail_json")
+        val OFFROAD_TRAIL_RECORDING = booleanPreferencesKey("offroad_trail_recording")
         val AUTO_DAY_NIGHT_ENABLED = booleanPreferencesKey("auto_day_night_enabled")
         val AUTO_NIGHT_EYE_COMFORT = floatPreferencesKey("auto_night_eye_comfort")
         val AUTO_DAY_NIGHT_SWITCH_BG = booleanPreferencesKey("auto_day_night_switch_bg")
@@ -831,6 +852,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             if (slX != null && slY != null) {
                 put("smart_library", clampFreeWidgetOffsetFrac(slX) to clampFreeWidgetOffsetFrac(slY))
             }
+            val orX = prefs[Keys.POS_OFFROAD_MODE_X]
+            val orY = prefs[Keys.POS_OFFROAD_MODE_Y]
+            if (orX != null && orY != null) {
+                put("offroad_mode", clampFreeWidgetOffsetFrac(orX) to clampFreeWidgetOffsetFrac(orY))
+            }
         }
 
         CockpitSettings(
@@ -890,6 +916,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             showHomeVehicleBadge = prefs[Keys.SHOW_HOME_VEHICLE_BADGE] ?: true,
             showHomeThemesShortcut = prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] ?: true,
             showHomeSmartLibrary = prefs[Keys.SHOW_HOME_SMART_LIBRARY] ?: true,
+            showHomeOffRoadShortcut = prefs[Keys.SHOW_HOME_OFFROAD_SHORTCUT] ?: true,
             showHomeTripMeter = prefs[Keys.SHOW_HOME_TRIP_METER] ?: true,
             homeCarScale = clampMiddleWidgetScale(prefs[Keys.HOME_CAR_SCALE] ?: 1.04f, "vehicle_hero"),
             homePrayerScale = clampMiddleWidgetScale(prefs[Keys.HOME_PRAYER_SCALE] ?: 0.88f, "prayer_qibla"),
@@ -897,6 +924,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             homeVehicleBadgeScale = clampMiddleWidgetScale(prefs[Keys.HOME_VEHICLE_BADGE_SCALE] ?: 1.0f, "vehicle_badge"),
             homeThemesShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] ?: 1.0f, "themes_4k"),
             homeSmartLibraryScale = clampMiddleWidgetScale(prefs[Keys.HOME_SMART_LIBRARY_SCALE] ?: 0.90f, "smart_library"),
+            homeOffRoadShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] ?: 0.90f, "offroad_mode"),
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
             showTileGearboxTemp = prefs[Keys.SHOW_TILE_GEARBOX_TEMP] ?: true,
             showTileTirePressure = prefs[Keys.SHOW_TILE_TIRE_PRESSURE] ?: true,
@@ -997,6 +1025,12 @@ class CockpitPreferencesRepository(private val context: Context) {
                     prefs[Keys.CAMP_LATITUDE]?.let { lat -> lat.isFinite() && lat in -90.0..90.0 } == true
             },
             campLabelAr = prefs[Keys.CAMP_LABEL_AR]?.trim()?.take(40)?.takeIf { it.isNotBlank() } ?: "موقع المخيم / السيارة",
+            offRoadSandTireModeEnabled = prefs[Keys.OFFROAD_SAND_TIRE_MODE] ?: false,
+            offRoadNightVisionEnabled = prefs[Keys.OFFROAD_NIGHT_VISION] ?: false,
+            offRoadTiltAudioAlarmEnabled = prefs[Keys.OFFROAD_TILT_AUDIO_ALARM] ?: true,
+            offRoadWaypointsJson = prefs[Keys.OFFROAD_WAYPOINTS_JSON].orEmpty().take(32_768),
+            offRoadTrailJson = prefs[Keys.OFFROAD_TRAIL_JSON].orEmpty().take(96_000),
+            offRoadTrailRecordingEnabled = prefs[Keys.OFFROAD_TRAIL_RECORDING] ?: false,
             autoDayNightEnabled = prefs[Keys.AUTO_DAY_NIGHT_ENABLED] ?: false,
             autoNightEyeComfortLevel = finiteFloat(prefs[Keys.AUTO_NIGHT_EYE_COMFORT] ?: 0.36f, 0.36f).coerceIn(0.10f, 0.50f),
             autoDayNightSwitchBackground = prefs[Keys.AUTO_DAY_NIGHT_SWITCH_BG] ?: false,
@@ -1271,6 +1305,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             "vehicle_badge" -> updatePrefs { it[Keys.HOME_VEHICLE_BADGE_SCALE] = clampMiddleWidgetScale(scale, "vehicle_badge") }
             "themes_4k" -> updatePrefs { it[Keys.HOME_THEMES_SHORTCUT_SCALE] = clampMiddleWidgetScale(scale, "themes_4k") }
             "smart_library" -> updatePrefs { it[Keys.HOME_SMART_LIBRARY_SCALE] = clampMiddleWidgetScale(scale, "smart_library") }
+            "offroad_mode" -> updatePrefs { it[Keys.HOME_OFFROAD_SHORTCUT_SCALE] = clampMiddleWidgetScale(scale, "offroad_mode") }
         }
     }
 
@@ -1307,6 +1342,10 @@ class CockpitPreferencesRepository(private val context: Context) {
                     prefs[Keys.POS_SMART_LIBRARY_X] = sx
                     prefs[Keys.POS_SMART_LIBRARY_Y] = sy
                 }
+                "offroad_mode" -> {
+                    prefs[Keys.POS_OFFROAD_MODE_X] = sx
+                    prefs[Keys.POS_OFFROAD_MODE_Y] = sy
+                }
             }
             val current = prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER]?.split(",") ?: DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
             prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER] = bringKeyToEnd(current, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, widgetKey).joinToString(",")
@@ -1330,6 +1369,7 @@ class CockpitPreferencesRepository(private val context: Context) {
                 "vehicle_badge" -> prefs[Keys.SHOW_HOME_VEHICLE_BADGE] = visible
                 "themes_4k" -> prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] = visible
                 "smart_library" -> prefs[Keys.SHOW_HOME_SMART_LIBRARY] = visible
+                "offroad_mode" -> prefs[Keys.SHOW_HOME_OFFROAD_SHORTCUT] = visible
                 "trip_meter" -> prefs[Keys.SHOW_HOME_TRIP_METER] = visible
                 "tile_engine_temp" -> prefs[Keys.SHOW_TILE_ENGINE_TEMP] = visible
                 "tile_gearbox_temp" -> prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = visible
@@ -1374,6 +1414,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.POS_THEMES_4K_Y)
             prefs.remove(Keys.POS_SMART_LIBRARY_X)
             prefs.remove(Keys.POS_SMART_LIBRARY_Y)
+            prefs.remove(Keys.POS_OFFROAD_MODE_X)
+            prefs.remove(Keys.POS_OFFROAD_MODE_Y)
             prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
             prefs[Keys.SHOW_HOME_PRAYER_WIDGET] = true
@@ -1381,6 +1423,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_HOME_VEHICLE_BADGE] = true
             prefs[Keys.SHOW_HOME_THEMES_SHORTCUT] = true
             prefs[Keys.SHOW_HOME_SMART_LIBRARY] = true
+            prefs[Keys.SHOW_HOME_OFFROAD_SHORTCUT] = true
             prefs[Keys.SHOW_HOME_TRIP_METER] = true
             prefs[Keys.HOME_CAR_SCALE] = 1.04f
             prefs[Keys.HOME_PRAYER_SCALE] = 0.88f
@@ -1388,6 +1431,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.HOME_VEHICLE_BADGE_SCALE] = 1.0f
             prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] = 1.0f
             prefs[Keys.HOME_SMART_LIBRARY_SCALE] = 0.90f
+            prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] = 0.90f
             prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] = 1.18f
             prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
             prefs[Keys.SHOW_TILE_GEARBOX_TEMP] = true
@@ -2005,6 +2049,30 @@ class CockpitPreferencesRepository(private val context: Context) {
             it.remove(Keys.CAMP_LONGITUDE)
             it.remove(Keys.CAMP_LABEL_AR)
         }
+    }
+
+    suspend fun setOffRoadSandTireModeEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OFFROAD_SAND_TIRE_MODE] = enabled }
+    }
+
+    suspend fun setOffRoadNightVisionEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OFFROAD_NIGHT_VISION] = enabled }
+    }
+
+    suspend fun setOffRoadTiltAudioAlarmEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OFFROAD_TILT_AUDIO_ALARM] = enabled }
+    }
+
+    suspend fun saveOffRoadWaypointsJson(json: String) {
+        updatePrefs { it[Keys.OFFROAD_WAYPOINTS_JSON] = json.take(32_768) }
+    }
+
+    suspend fun saveOffRoadTrailJson(json: String) {
+        updatePrefs { it[Keys.OFFROAD_TRAIL_JSON] = json.take(96_000) }
+    }
+
+    suspend fun setOffRoadTrailRecordingEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OFFROAD_TRAIL_RECORDING] = enabled }
     }
 
     suspend fun setAutoDayNightEnabled(enabled: Boolean) {

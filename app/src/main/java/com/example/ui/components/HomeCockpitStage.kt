@@ -68,6 +68,7 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -228,6 +229,7 @@ fun HomeCockpitStage(
     onNavigate: (CockpitDestination) -> Unit,
     onOpenThemes: () -> Unit = { onNavigate(CockpitDestination.CUSTOMIZE) },
     onOpenSmartLibrary: () -> Unit = {},
+    onOpenOffRoadMode: () -> Unit = {},
     availableStageHeightDp: Dp = 420.dp,
     availableStageWidthDp: Dp = 900.dp,
     isPostFirstFrame: Boolean = true,
@@ -275,7 +277,8 @@ fun HomeCockpitStage(
         settings.showHomeWeatherWidget,
         settings.showHomeVehicleBadge,
         settings.showHomeThemesShortcut,
-        settings.showHomeSmartLibrary
+        settings.showHomeSmartLibrary,
+        settings.showHomeOffRoadShortcut
     ) {
         normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
             .filter { key ->
@@ -287,6 +290,7 @@ fun HomeCockpitStage(
                     "vehicle_badge" -> settings.showHomeVehicleBadge
                     "themes_4k" -> settings.showHomeThemesShortcut
                     "smart_library" -> settings.showHomeSmartLibrary
+                    "offroad_mode" -> settings.showHomeOffRoadShortcut
                     else -> false
                 }
             }
@@ -307,6 +311,7 @@ fun HomeCockpitStage(
         "vehicle_badge" -> settings.homeVehicleBadgeScale
         "themes_4k" -> settings.homeThemesShortcutScale
         "smart_library" -> settings.homeSmartLibraryScale
+        "offroad_mode" -> settings.homeOffRoadShortcutScale
         else -> 1.0f
     }
 
@@ -389,7 +394,7 @@ fun HomeCockpitStage(
                                         slotKey = key,
                                         zOrderIndex = idx,
                                         isEditMode = isEditLayoutMode,
-                                        allowDirectDragAnytime = (key == "smart_library"),
+                                        allowDirectDragAnytime = (key == "smart_library" || key == "offroad_mode"),
                                         isSelected = isEditLayoutMode && activeMiddleEditKey == key,
                                         accentColor = if (key == "vehicle_hero") accent.primary else middleAccent,
                                         canvasWidth = canvasW,
@@ -561,6 +566,23 @@ fun HomeCockpitStage(
                                                 availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
+
+                                            "offroad_mode" -> OffRoadShortcutMiddleWidget(
+                                                glassColor = glassColor,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                middleBarScale = middleScale,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onOpenOffRoadMode = onOpenOffRoadMode,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
                                     }
                                 }
@@ -711,6 +733,12 @@ private fun resolveBaseSizeForMiddleWidget(
         122.dp to 36.dp
     } else {
         112.dp to 34.dp
+    }
+
+    "offroad_mode" -> if (isWideCanvas) {
+        126.dp to 38.dp
+    } else {
+        116.dp to 36.dp
     }
 
     else -> 180.dp to 120.dp
@@ -1317,6 +1345,7 @@ private fun HomeEditModeBar(
         if (!s.showHomeVehicleBadge) add("vehicle_badge" to "اسم السيارة")
         if (!s.showHomeThemesShortcut) add("themes_4k" to "الثيمات 4K")
         if (!s.showHomeSmartLibrary) add("smart_library" to "المكتبة الذكية")
+        if (!s.showHomeOffRoadShortcut) add("offroad_mode" to "وضع البر 4x4")
         if (!s.showHomeVehicleHero) add("vehicle_hero" to "السيارة")
         if (!s.showHomeSpeedometer) add("speedometer" to "عداد السرعة")
         if (!s.showHomePrayerWidget) add("prayer_qibla" to "مواقيت الصلاة")
@@ -1332,6 +1361,7 @@ private fun HomeEditModeBar(
         "vehicle_badge" to Pair("اسم السيارة", Icons.Rounded.Edit),
         "themes_4k" to Pair("الثيمات 4K", Icons.Rounded.Wallpaper),
         "smart_library" to Pair("المكتبة الذكية", Icons.AutoMirrored.Rounded.MenuBook),
+        "offroad_mode" to Pair("وضع البر 4x4", Icons.Rounded.Terrain),
         "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
         "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
         "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
@@ -1344,6 +1374,7 @@ private fun HomeEditModeBar(
         "vehicle_badge" -> s.homeVehicleBadgeScale
         "themes_4k" -> s.homeThemesShortcutScale
         "smart_library" -> s.homeSmartLibraryScale
+        "offroad_mode" -> s.homeOffRoadShortcutScale
         "vehicle_hero" -> s.homeCarScale
         "speedometer" -> s.speedometerCustomScale
         "prayer_qibla" -> s.homePrayerScale
@@ -1953,6 +1984,97 @@ private fun SmartLibraryMiddleWidget(
                     Text(
                         text = "المكتبة الذكية",
                         style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize),
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun OffRoadShortcutMiddleWidget(
+    glassColor: Color,
+    hudBackgroundAlpha: Float,
+    middleBarScale: Float,
+    scale: Float = 0.90f,
+    isEditMode: Boolean = false,
+    onLongPressEdit: (() -> Unit)? = null,
+    onOpenOffRoadMode: () -> Unit,
+    availableWidth: Dp = 126.dp,
+    availableHeight: Dp = 38.dp,
+    modifier: Modifier = Modifier
+) {
+    val offRoadGold = Color(0xFFF59E0B)
+    val uiStyle = LocalCockpitUiStyle.current
+    val cardShape = uiStyle.cardShape(compact = true)
+    val sScale = clampMiddleWidgetScale(scale, "offroad_mode")
+    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(cardShape)
+                .then(
+                    if (!isEditMode) {
+                        Modifier.combinedClickable(
+                            onClick = onOpenOffRoadMode,
+                            onLongClick = onLongPressEdit
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .testTag("home_offroad_mode_button")
+        ) {
+            val fitScale = minOf(availableWidth.value / 126f, availableHeight.value / 38f).coerceIn(0.36f, 2.85f)
+            val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
+            val hPad = (8f * eff).dp.coerceIn(4.dp, 22.dp)
+            val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
+            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
+            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
+            val fontSize = (11f * eff).coerceIn(6.5f, 28f).sp
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.18f).coerceIn(0.32f, 0.90f)),
+                shape = cardShape,
+                border = BorderStroke(
+                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
+                    color = offRoadGold.copy(alpha = 0.72f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = offRoadGold,
+                            isActive = false
+                        )
+                        .padding(horizontal = hPad, vertical = vPad),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    ThemeDecoratedIcon(
+                        imageVector = Icons.Rounded.Terrain,
+                        contentDescription = "التبديل السريع إلى وضع البر والكشتات 4x4",
+                        tint = offRoadGold,
+                        badgeMode = uiStyle.iconBadgeMode,
+                        iconSize = iconSize,
+                        containerSize = badgeSize
+                    )
+                    Spacer(modifier = Modifier.width((4f * eff).dp.coerceIn(2.dp, 10.dp)))
+                    Text(
+                        text = "وضع البر 4x4",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
                         color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

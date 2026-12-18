@@ -71,6 +71,8 @@ data class VehicleTelemetryState(
     val rollDeg: Float = 0f,
     val hasInclinometerSensor: Boolean = false,
     val altitudeMeters: Double? = null,
+    val barometricPressureHpa: Float? = null,
+    val hasBarometerSensor: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
     val hasGpsLock: Boolean = false,
@@ -161,6 +163,7 @@ class VehicleTelemetryManager(
     private var hasSmoothedTilt = false
     private var lastCompassUiEmitMillis = 0L
     private var lastTiltUiEmitMillis = 0L
+    private var lastBarometerUiEmitMillis = 0L
 
     private val fusedLocationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -214,6 +217,25 @@ class VehicleTelemetryManager(
                     geomagnetic[2] = alpha * event.values[2] + (1f - alpha) * geomagnetic[2]
                     hasMagnetic = true
                     rawAzimuthDeg = computeFallbackAzimuth()
+                }
+
+                Sensor.TYPE_PRESSURE -> {
+                    val rawHpa = event.values.firstOrNull() ?: return
+                    if (rawHpa.isFinite() && rawHpa in 300f..1100f) {
+                        val nowBaro = System.currentTimeMillis()
+                        val prevHpa = _state.value.barometricPressureHpa
+                        val deltaHpa = if (prevHpa != null) abs(rawHpa - prevHpa) else Float.MAX_VALUE
+                        if (!_state.value.hasBarometerSensor || (deltaHpa >= 0.3f && nowBaro - lastBarometerUiEmitMillis >= 1000L)) {
+                            lastBarometerUiEmitMillis = nowBaro
+                            _state.update {
+                                it.copy(
+                                    barometricPressureHpa = rawHpa,
+                                    hasBarometerSensor = true
+                                )
+                            }
+                        }
+                    }
+                    return
                 }
             }
 
@@ -628,6 +650,10 @@ class VehicleTelemetryManager(
                     sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
                     sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
                 }
+            }
+            val pressureSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
+            if (pressureSensor != null) {
+                sm.registerListener(compassSensorListener, pressureSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
             }
         } catch (_: Exception) {
         }
