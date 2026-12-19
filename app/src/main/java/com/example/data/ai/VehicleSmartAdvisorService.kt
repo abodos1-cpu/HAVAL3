@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -35,8 +36,11 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
 private const val TAG = "VehicleSmartAdvisorAI"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 20_000L
+private const val FALLBACK_TIMEOUT_MS = 18_000L
+private const val TERTIARY_TIMEOUT_MS = 18_000L
+private const val FIRST_RETRY_BACKOFF_MS = 1_200L
+private const val SECOND_RETRY_BACKOFF_MS = 2_000L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -276,9 +280,42 @@ class VehicleSmartAdvisorService {
         )
     }
 
+    private val tertiaryModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val tertiarySpecsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val tertiaryDtcModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val tertiaryPeriodicTipsModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
     private suspend fun runWithFallbackModels(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        tertiary: GenerativeModel? = null,
         prompt: String,
         onStreamText: (String) -> Unit
     ): Pair<String, String> {
@@ -313,6 +350,7 @@ class VehicleSmartAdvisorService {
             }
         }
 
+        // Attempt 1: Primary (gemini-4-hydrogen)
         try {
             val result = withTimeout(PRIMARY_TIMEOUT_MS) {
                 collectWithUnaryFallback(primary, "Primary(gemini-4-hydrogen)")
@@ -332,14 +370,42 @@ class VehicleSmartAdvisorService {
             }
             Log.w(
                 TAG,
-                "Primary model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); failing over to flash-lite"
+                "Primary model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); backing off before flash-lite"
             )
+            delay(FIRST_RETRY_BACKOFF_MS)
         }
 
-        val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
-            collectWithUnaryFallback(fallback, "Fallback(gemini-3.5-flash-lite)")
+        // Attempt 2: Fallback (gemini-3.5-flash-lite)
+        try {
+            val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
+                collectWithUnaryFallback(fallback, "Fallback(gemini-3.5-flash-lite)")
+            }
+            if (fallbackResult.isNotBlank() || tertiary == null) {
+                return fallbackResult to "gemini-3.5-flash-lite"
+            }
+            Log.w(TAG, "Fallback model returned blank response; failing over to gemini-3.8-flash")
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (tertiary == null) throw e
+            Log.w(TAG, "Fallback model timed out after ${FALLBACK_TIMEOUT_MS}ms; failing over to gemini-3.8-flash")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (tertiary == null || !isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(
+                TAG,
+                "Fallback model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); backing off before gemini-3.8-flash"
+            )
+            delay(SECOND_RETRY_BACKOFF_MS)
         }
-        return fallbackResult to "gemini-3.5-flash-lite"
+
+        // Attempt 3: Tertiary (gemini-3.8-flash) after backoff to survive brief 503 overload spikes
+        val tertiaryResult = withTimeout(TERTIARY_TIMEOUT_MS) {
+            collectWithUnaryFallback(tertiary, "Tertiary(gemini-3.8-flash)")
+        }
+        return tertiaryResult to "gemini-3.8-flash"
     }
 
     suspend fun generateVehicleAdvice(
@@ -348,7 +414,13 @@ class VehicleSmartAdvisorService {
     ): AiAdviceUiState = withContext(Dispatchers.IO) {
         val prompt = buildStructuredPrompt(ctx)
         try {
-            val (rawJson, modelUsed) = runWithFallbackModels(primaryModel, fallbackModel, prompt, onStreamingChunk)
+            val (rawJson, modelUsed) = runWithFallbackModels(
+                primary = primaryModel,
+                fallback = fallbackModel,
+                tertiary = tertiaryModel,
+                prompt = prompt,
+                onStreamText = onStreamingChunk
+            )
             if (rawJson.isBlank()) {
                 AiAdviceUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة. حاول مرة أخرى.")
             } else {
@@ -374,7 +446,12 @@ class VehicleSmartAdvisorService {
     ): VehicleSpecsUiState = withContext(Dispatchers.IO) {
         val prompt = buildSpecsReportPrompt(ctx)
         try {
-            val (rawJson, modelUsed) = runWithFallbackModels(primarySpecsModel, fallbackSpecsModel, prompt) {}
+            val (rawJson, modelUsed) = runWithFallbackModels(
+                primary = primarySpecsModel,
+                fallback = fallbackSpecsModel,
+                tertiary = tertiarySpecsModel,
+                prompt = prompt
+            ) {}
             if (rawJson.isBlank()) {
                 VehicleSpecsUiState.Error("تعذر جلب بطاقة المواصفات الدقيقة حالياً. حاول مرة أخرى.")
             } else {
@@ -406,7 +483,12 @@ class VehicleSmartAdvisorService {
         }
         val prompt = buildDtcExplainPrompt(code, offlineEntry, ctx)
         try {
-            val (rawJson, modelUsed) = runWithFallbackModels(primaryDtcModel, fallbackDtcModel, prompt) {}
+            val (rawJson, modelUsed) = runWithFallbackModels(
+                primary = primaryDtcModel,
+                fallback = fallbackDtcModel,
+                tertiary = tertiaryDtcModel,
+                prompt = prompt
+            ) {}
             if (rawJson.isBlank()) {
                 ObdDtcAiExplainUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة لكود $code. حاول مرة أخرى.")
             } else {
@@ -429,14 +511,16 @@ class VehicleSmartAdvisorService {
     suspend fun generatePeriodicTipsAndCommunityAlerts(
         ctx: VehicleAdvicePromptContext,
         previousTitles: List<String> = emptyList(),
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        isBackgroundAutoRefresh: Boolean = false
     ): PeriodicTipsUiState = withContext(Dispatchers.IO) {
         val prompt = buildPeriodicTipsBatchPrompt(ctx, previousTitles, nowMillis)
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
-                primaryPeriodicTipsModel,
-                fallbackPeriodicTipsModel,
-                prompt
+                primary = primaryPeriodicTipsModel,
+                fallback = fallbackPeriodicTipsModel,
+                tertiary = tertiaryPeriodicTipsModel,
+                prompt = prompt
             ) {}
             if (rawJson.isBlank()) {
                 PeriodicTipsUiState.Error("أعاد الذكاء الاصطناعي استجابة فارغة لتحديث النصائح. حاول مجدداً.")
@@ -453,15 +537,21 @@ class VehicleSmartAdvisorService {
                 }
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Gemini periodic tips batch timed out")
+            if (isBackgroundAutoRefresh) {
+                Log.w(TAG, "Gemini periodic background tips refresh timed out; will retry later")
+            } else {
+                Log.e(TAG, "Gemini periodic tips batch timed out")
+            }
             PeriodicTipsUiState.Error("انتهت مهلة تحديث النصائح الدورية وملاحظات الملاك. تحقق من الإنترنت وأعد المحاولة.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(
-                TAG,
-                "Gemini periodic tips batch failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
-            )
+            val summary = LogSanitizer.safeThrowableSummary(e.cause ?: e)
+            if (isBackgroundAutoRefresh && isTransientAiFailure(e)) {
+                Log.w(TAG, "Gemini periodic background tips temporarily unavailable ($summary); will retry automatically")
+            } else {
+                Log.e(TAG, "Gemini periodic tips batch failed ($summary)")
+            }
             PeriodicTipsUiState.Error(formatAiFailureMessageAr(e))
         }
     }
@@ -811,9 +901,19 @@ class VehicleSmartAdvisorService {
                 return "تعذر التحقق الأمني (App Check) لخدمة الذكاء الاصطناعي."
             }
             if (Regex("\\b429\\b").containsMatchIn(combinedMessages) ||
-                combinedMessages.contains("quota")
+                combinedMessages.contains("quota") ||
+                combinedMessages.contains("resource exhausted") ||
+                combinedMessages.contains("too many requests")
             ) {
                 return "تم بلوغ حد الطلبات المؤقت للذكاء الاصطناعي. حاول بعد قليل."
+            }
+            if (Regex("\\b(?:503|504)\\b").containsMatchIn(combinedMessages) ||
+                combinedMessages.contains("overloaded") ||
+                combinedMessages.contains("unavailable") ||
+                combinedMessages.contains("high demand") ||
+                combinedMessages.contains("deadline exceeded")
+            ) {
+                return "خادم الذكاء الاصطناعي عليه ضغط مؤقت حالياً — يرجى المحاولة مجدداً بعد لحظات."
             }
             if (causes.any {
                     it is UnknownHostException ||

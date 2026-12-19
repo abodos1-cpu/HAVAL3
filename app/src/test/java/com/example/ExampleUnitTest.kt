@@ -1197,6 +1197,11 @@ class ExampleUnitTest {
         )
         assertTrue(VehicleSmartAdvisorService.isTransientAiFailure(sseJsonEof))
         assertTrue(VehicleSmartAdvisorService.formatAiFailureMessageAr(sseJsonEof).contains("الإنترنت"))
+        assertTrue(
+            VehicleSmartAdvisorService.formatAiFailureMessageAr(
+                IllegalStateException("Gemini Developer API is overloaded. Please try again later.")
+            ).contains("ضغط مؤقت")
+        )
         assertFalse(
             VehicleSmartAdvisorService.isTransientAiFailure(
                 newUnknownAiException("Invalid request", IllegalArgumentException("Bad prompt argument"))
@@ -2095,5 +2100,215 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.data.telemetry.FuelGuardStatus.TURN_BACK_NOW, turnBackFuel.status)
         assertEquals(0f, turnBackFuel.extraOutboundMarginKm, 0.01f)
+    }
+
+    @Test
+    fun homeExitAthkarConflictResolutionAndSequentialQueueWork() {
+        val homeLat = 24.7136
+        val homeLon = 46.6753
+
+        // 1. Parked at saved home (within 250m) with both switches ON -> PLAY_EXIT_HOME takes priority
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_EXIT_HOME,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = 24.7152, // ~178m away (inside 250m home radius)
+                currentLon = homeLon,
+                speedKmh = 0,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 2. Parked at home even when screen-toggle audio switch is OFF -> EXIT_HOME still plays
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_EXIT_HOME,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = false,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = homeLat,
+                currentLon = homeLon,
+                speedKmh = 5,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 3. Home coordinates NOT saved yet -> still plays EXIT_HOME when parked at startup
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_EXIT_HOME,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = null,
+                homeLon = null,
+                currentLat = null,
+                currentLon = null,
+                speedKmh = 0,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 4. Saved home, GPS cold-start null on boot -> WAIT_GPS_THEN_EXIT_OR_POWER
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.WAIT_GPS_THEN_EXIT_OR_POWER,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = null,
+                currentLon = null,
+                speedKmh = 0,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 5. Delayed GPS arrival while pulling out of home garage (22 km/h, ~60m away) -> PLAY_EXIT_HOME
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_EXIT_HOME,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = 24.7141,
+                currentLon = homeLon,
+                speedKmh = 22,
+                exitHomePlayedRecently = false,
+                isDelayedGpsArrival = true
+            )
+        )
+
+        // 6. Delayed GPS arrival away from home -> NONE (does not re-trigger screen power audio)
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.NONE,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = 24.7600,
+                currentLon = 46.7200,
+                speedKmh = 0,
+                exitHomePlayedRecently = false,
+                isDelayedGpsArrival = true
+            )
+        )
+
+        // 7. Away from saved home at startup -> PLAY_SCREEN_POWER
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_SCREEN_POWER,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = 24.7600,
+                currentLon = 46.7200,
+                speedKmh = 0,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 8. EXIT_HOME already played recently -> falls back to PLAY_SCREEN_POWER on later screen wake
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_SCREEN_POWER,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = true,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = homeLat,
+                currentLon = homeLon,
+                speedKmh = 0,
+                exitHomePlayedRecently = true
+            )
+        )
+
+        // 9. athkarStartupEnabled OFF -> respects user setting and plays SCREEN_POWER only
+        assertEquals(
+            com.example.data.advisor.StartupAthkarPlan.PLAY_SCREEN_POWER,
+            SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = false,
+                athkarScreenToggleAudioEnabled = true,
+                homeLat = homeLat,
+                homeLon = homeLon,
+                currentLat = homeLat,
+                currentLon = homeLon,
+                speedKmh = 0,
+                exitHomePlayedRecently = false
+            )
+        )
+
+        // 10. Sequential non-overlapping AthkarPlaybackQueue prevents cutoffs and duplicates
+        val queue = com.example.data.audio.AthkarPlaybackQueue()
+        val powerClip = com.example.data.audio.QueuedAthkarClip(
+            rawResId = 101,
+            kind = AthkarKind.SCREEN_POWER,
+            triggerKey = "startup_screen_power"
+        )
+        val exitHomeClip = com.example.data.audio.QueuedAthkarClip(
+            rawResId = 202,
+            kind = AthkarKind.EXIT_HOME,
+            triggerKey = "exit_home_delayed_gps"
+        )
+        val ridingClip = com.example.data.audio.QueuedAthkarClip(
+            rawResId = 303,
+            kind = AthkarKind.RIDING,
+            triggerKey = "manual_riding"
+        )
+
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.PLAY_NOW,
+            queue.submit(powerClip, queueIfBusy = true)
+        )
+        assertTrue(queue.isPlayingKind(AthkarKind.SCREEN_POWER))
+        assertEquals(0, queue.pendingCount())
+
+        // Delayed GPS arrives while SCREEN_POWER is still playing -> queued cleanly, not interrupting!
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.QUEUED,
+            queue.submit(exitHomeClip, queueIfBusy = true)
+        )
+        assertTrue(queue.isPlayingKind(AthkarKind.SCREEN_POWER))
+        assertTrue(queue.isActiveOrQueuedKind(AthkarKind.EXIT_HOME))
+        assertEquals(1, queue.pendingCount())
+
+        // Duplicate EXIT_HOME while already queued is ignored
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.IGNORED_DUPLICATE,
+            queue.submit(exitHomeClip, queueIfBusy = true)
+        )
+        assertEquals(1, queue.pendingCount())
+
+        // Once SCREEN_POWER finishes, EXIT_HOME becomes active automatically
+        val next = queue.onCurrentFinished()
+        assertEquals(exitHomeClip, next)
+        assertTrue(queue.isPlayingKind(AthkarKind.EXIT_HOME))
+        assertEquals(0, queue.pendingCount())
+
+        // After EXIT_HOME finishes, queue is idle
+        assertNull(queue.onCurrentFinished())
+        assertFalse(queue.isActive())
+
+        // Manual playback (queueIfBusy = false) overrides immediately and clears pending queue
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.PLAY_NOW,
+            queue.submit(powerClip, queueIfBusy = true)
+        )
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.QUEUED,
+            queue.submit(exitHomeClip, queueIfBusy = true)
+        )
+        assertEquals(
+            com.example.data.audio.AthkarEnqueueOutcome.PLAY_NOW,
+            queue.submit(ridingClip, queueIfBusy = false)
+        )
+        assertTrue(queue.isPlayingKind(AthkarKind.RIDING))
+        assertEquals(0, queue.pendingCount())
     }
 }

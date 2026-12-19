@@ -126,10 +126,94 @@ internal fun resolveAthkarRawRes(athkarKind: AthkarKind?, rawText: String): Int 
     }
 }
 
+internal data class QueuedAthkarClip(
+    @RawRes val rawResId: Int,
+    val kind: AthkarKind?,
+    val triggerKey: String
+)
+
+internal enum class AthkarEnqueueOutcome {
+    PLAY_NOW,
+    QUEUED,
+    IGNORED_DUPLICATE
+}
+
+/**
+ * Pure-Kotlin, thread-safe sequential queue for Athkar audio clips.
+ * Prevents automatic triggers (such as Home Exit Athkar and Screen Power Athkar) from
+ * cutting each other off mid-recitation while allowing immediate manual playback.
+ */
+internal class AthkarPlaybackQueue(
+    private val maxPending: Int = 4
+) {
+    private val lock = Any()
+    private var activeClip: QueuedAthkarClip? = null
+    private val pending = ArrayDeque<QueuedAthkarClip>()
+
+    fun submit(clip: QueuedAthkarClip, queueIfBusy: Boolean): AthkarEnqueueOutcome {
+        synchronized(lock) {
+            if (!queueIfBusy) {
+                pending.clear()
+                activeClip = clip
+                return AthkarEnqueueOutcome.PLAY_NOW
+            }
+            val current = activeClip
+            if (current == null) {
+                activeClip = clip
+                return AthkarEnqueueOutcome.PLAY_NOW
+            }
+            val isDuplicate = if (clip.kind != null) {
+                current.kind == clip.kind || pending.any { it.kind == clip.kind }
+            } else {
+                current.rawResId == clip.rawResId || pending.any { it.rawResId == clip.rawResId }
+            }
+            if (isDuplicate) {
+                return AthkarEnqueueOutcome.IGNORED_DUPLICATE
+            }
+            if (pending.size >= maxPending) {
+                pending.removeFirst()
+            }
+            pending.addLast(clip)
+            return AthkarEnqueueOutcome.QUEUED
+        }
+    }
+
+    fun onCurrentFinished(): QueuedAthkarClip? {
+        synchronized(lock) {
+            val next = if (pending.isEmpty()) null else pending.removeFirst()
+            activeClip = next
+            return next
+        }
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            pending.clear()
+            activeClip = null
+        }
+    }
+
+    fun isPlayingKind(kind: AthkarKind): Boolean = synchronized(lock) {
+        activeClip?.kind == kind
+    }
+
+    fun isActiveOrQueuedKind(kind: AthkarKind): Boolean = synchronized(lock) {
+        activeClip?.kind == kind || pending.any { it.kind == kind }
+    }
+
+    fun isActive(): Boolean = synchronized(lock) {
+        activeClip != null
+    }
+
+    fun pendingCount(): Int = synchronized(lock) {
+        pending.size
+    }
+}
+
 /**
  * Plays Athkar using the user's bundled offline Sheikh MP3 audio resources (`res/raw`).
- * Works 100% offline with zero robotic TTS or network dependency, and gently ducks media audio
- * during playback.
+ * Works 100% offline with zero robotic TTS or network dependency, gently ducks media audio
+ * during playback, and supports conflict-free sequential queuing for automatic triggers.
  */
 class AthkarVoicePlayer(
     context: Context,
@@ -143,6 +227,8 @@ class AthkarVoicePlayer(
 
     private val mediaLock = Any()
     private var mediaPlayer: MediaPlayer? = null
+
+    private val playbackQueue = AthkarPlaybackQueue()
 
     private val isReleased = AtomicBoolean(false)
     private val utteranceSeq = AtomicLong(0L)
@@ -173,14 +259,25 @@ class AthkarVoicePlayer(
         }
     }
 
+    fun isPlayingKind(kind: AthkarKind): Boolean = playbackQueue.isPlayingKind(kind)
+
+    fun isActiveOrQueuedKind(kind: AthkarKind): Boolean = playbackQueue.isActiveOrQueuedKind(kind)
+
+    fun isCurrentlyPlaying(): Boolean = playbackQueue.isActive()
+
+    internal fun pendingQueueSize(): Int = playbackQueue.pendingCount()
+
     /**
      * Plays the authentic bundled Sheikh audio clip for the requested Athkar trigger.
+     * When [queueIfBusy] is true, an active recitation is never cut off; the new clip plays
+     * automatically right after the current clip finishes.
      */
     fun speakArabic(
         text: String,
         triggerKey: String,
         debounceMs: Long = 1_200L,
-        athkarKind: AthkarKind? = null
+        athkarKind: AthkarKind? = null,
+        queueIfBusy: Boolean = false
     ) {
         if (isReleased.get()) return
         if (athkarKind == null && text.isBlank()) return
@@ -189,25 +286,52 @@ class AthkarVoicePlayer(
         if (!shouldAcceptTrigger(triggerKey, nowElapsed, debounceMs)) return
 
         val rawResId = resolveAthkarRawRes(athkarKind, text)
+        val clip = QueuedAthkarClip(
+            rawResId = rawResId,
+            kind = athkarKind,
+            triggerKey = triggerKey
+        )
+
+        when (playbackQueue.submit(clip, queueIfBusy = queueIfBusy)) {
+            AthkarEnqueueOutcome.IGNORED_DUPLICATE,
+            AthkarEnqueueOutcome.QUEUED -> return
+            AthkarEnqueueOutcome.PLAY_NOW -> startClipPlayback(clip, delayBeforeStartMs = 0L)
+        }
+    }
+
+    private fun startClipPlayback(clip: QueuedAthkarClip, delayBeforeStartMs: Long) {
+        if (isReleased.get()) return
         val token = utteranceSeq.incrementAndGet()
         activePlaybackToken = token
 
         activePlayJob?.cancel()
         activePlayJob = scope.launch(Dispatchers.IO) {
             try {
-                playBundledRawClipWithDucking(rawResId = rawResId, token = token)
+                if (delayBeforeStartMs > 0L) {
+                    delay(delayBeforeStartMs)
+                }
+                playBundledRawClipWithDucking(rawResId = clip.rawResId, token = token)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Unexpected error playing bundled Athkar clip (${LogSanitizer.safeThrowableSummary(e)})")
-                if (activePlaybackToken == token) {
-                    finishSpeechFocus()
-                }
+                onClipPlaybackEnded(token)
             }
         }
     }
 
+    private fun onClipPlaybackEnded(token: Long) {
+        if (isReleased.get() || activePlaybackToken != token) return
+        val nextClip = playbackQueue.onCurrentFinished()
+        if (nextClip != null) {
+            startClipPlayback(nextClip, delayBeforeStartMs = 450L)
+        } else {
+            finishSpeechFocus()
+        }
+    }
+
     fun stopPlayback() {
+        playbackQueue.clear()
         activePlaybackToken = utteranceSeq.incrementAndGet()
         activePlayJob?.cancel()
         activePlayJob = null
@@ -261,16 +385,12 @@ class AthkarVoicePlayer(
 
             player.setOnCompletionListener { mp ->
                 releaseMediaPlayerIfSame(mp)
-                if (activePlaybackToken == token) {
-                    finishSpeechFocus()
-                }
+                onClipPlaybackEnded(token)
             }
             player.setOnErrorListener { mp, what, extra ->
                 Log.e(TAG, "MediaPlayer error playing bundled Athkar clip what=$what extra=$extra")
                 releaseMediaPlayerIfSame(mp)
-                if (activePlaybackToken == token) {
-                    finishSpeechFocus()
-                }
+                onClipPlaybackEnded(token)
                 true
             }
             player.prepare()
@@ -291,9 +411,7 @@ class AthkarVoicePlayer(
         } catch (e: Exception) {
             Log.e(TAG, "Failed to prepare/start bundled Athkar clip resId=$rawResId (${LogSanitizer.safeThrowableSummary(e)})")
             runCatching { player.release() }
-            if (activePlaybackToken == token) {
-                finishSpeechFocus()
-            }
+            onClipPlaybackEnded(token)
         }
     }
 
@@ -314,7 +432,7 @@ class AthkarVoicePlayer(
                 delay(timeoutMs)
                 if (activePlaybackToken == token && !isReleased.get()) {
                     stopActiveMediaOnly()
-                    finishSpeechFocus()
+                    onClipPlaybackEnded(token)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -363,6 +481,7 @@ class AthkarVoicePlayer(
 
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
+        playbackQueue.clear()
         activePlayJob?.cancel()
         focusReleaseJob?.cancel()
         stopActiveMediaOnly()

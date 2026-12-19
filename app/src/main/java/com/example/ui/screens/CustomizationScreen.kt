@@ -3716,7 +3716,7 @@ private fun AthkarAndHomeLocationSettingsCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("دعاء الخروج من المنزل عند التوقف بالبيت", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
-                    Text("يظهر عند بداية تشغيل الشاشة إذا كانت السيارة متوقفة عند موقع المنزل", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                    Text("يُقرأ صوتياً ويظهر تلقائياً عند تشغيل السيارة بالمنزل (أو قبل تحديد موقع المنزل) دون تعارض مع ذكر الشاشة", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
                 }
                 Switch(
                     checked = settings.athkarStartupEnabled,

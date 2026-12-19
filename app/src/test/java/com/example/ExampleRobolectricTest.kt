@@ -189,4 +189,85 @@ class ExampleRobolectricTest {
         assertTrue(player.shouldAcceptTrigger("screen_power_off", nowElapsedMs = 7_000L))
         player.release()
     }
+
+    @Test
+    fun homeExitAndScreenPowerRawAudioAssetsAndPlayerQueueWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Verify exact raw resource mapping for Home Exit Athkar vs Screen Power Athkar
+        assertEquals(
+            R.raw.athkar_exit_home_clip,
+            com.example.data.audio.resolveAthkarRawRes(
+                com.example.data.advisor.AthkarKind.EXIT_HOME,
+                com.example.data.advisor.SmartVehicleLibrary.ATHKAR_EXIT_HOME_TEXT
+            )
+        )
+        assertEquals(
+            R.raw.athkar_screen_power_clip,
+            com.example.data.audio.resolveAthkarRawRes(
+                com.example.data.advisor.AthkarKind.SCREEN_POWER,
+                com.example.data.advisor.SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT
+            )
+        )
+        assertEquals(
+            R.raw.athkar_exit_home_clip,
+            com.example.data.audio.resolveAthkarRawRes(
+                null,
+                com.example.data.advisor.SmartVehicleLibrary.ATHKAR_EXIT_HOME_TEXT
+            )
+        )
+        assertEquals(
+            R.raw.athkar_screen_power_clip,
+            com.example.data.audio.resolveAthkarRawRes(
+                null,
+                com.example.data.advisor.SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT
+            )
+        )
+
+        // 2. Verify all 4 bundled Sheikh MP3 resources open cleanly via Android Resources with valid audio bytes
+        val expectedRawClips = listOf(
+            R.raw.athkar_exit_home_clip to 200_000L,
+            R.raw.athkar_screen_power_clip to 50_000L,
+            R.raw.athkar_riding_clip to 200_000L,
+            R.raw.athkar_travel_clip to 200_000L
+        )
+        for ((resId, minBytes) in expectedRawClips) {
+            val afd = context.resources.openRawResourceFd(resId)
+            assertTrue("Expected non-null AssetFileDescriptor for raw resource $resId", afd != null)
+            afd.use { descriptor ->
+                assertTrue(
+                    "Expected audio clip $resId length >= $minBytes bytes, got ${descriptor.length}",
+                    descriptor.length >= minBytes
+                )
+            }
+        }
+
+        // 3. Verify AthkarVoicePlayer handles queued EXIT_HOME after SCREEN_POWER cleanly without crash
+        val job = kotlinx.coroutines.SupervisorJob()
+        val testScope = kotlinx.coroutines.CoroutineScope(job + kotlinx.coroutines.Dispatchers.Default)
+        val player = AthkarVoicePlayer(
+            context = context,
+            scope = testScope,
+            onSpeechDuckActive = {}
+        )
+        player.speakArabic(
+            text = com.example.data.advisor.SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT,
+            triggerKey = "startup_screen_power",
+            debounceMs = 0L,
+            athkarKind = com.example.data.advisor.AthkarKind.SCREEN_POWER,
+            queueIfBusy = true
+        )
+        player.speakArabic(
+            text = com.example.data.advisor.SmartVehicleLibrary.ATHKAR_EXIT_HOME_TEXT,
+            triggerKey = "exit_home_delayed_gps",
+            debounceMs = 0L,
+            athkarKind = com.example.data.advisor.AthkarKind.EXIT_HOME,
+            queueIfBusy = true
+        )
+        player.stopPlayback()
+        assertFalse(player.isCurrentlyPlaying())
+        assertEquals(0, player.pendingQueueSize())
+        player.release()
+        job.cancel()
+    }
 }

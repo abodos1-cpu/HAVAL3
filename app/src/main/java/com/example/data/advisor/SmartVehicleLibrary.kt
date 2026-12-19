@@ -53,13 +53,20 @@ data class AthkarEntry(
     val contextNoteAr: String
 )
 
+enum class StartupAthkarPlan {
+    PLAY_EXIT_HOME,
+    WAIT_GPS_THEN_EXIT_OR_POWER,
+    PLAY_SCREEN_POWER,
+    NONE
+}
+
 object SmartVehicleLibrary {
 
     const val ATHKAR_SCREEN_POWER_TEXT = "بسم الله توكلت على الله"
     const val ATHKAR_EXIT_HOME_TEXT = "بسم الله توكلت على الله، ولا حول ولا قوة إلا بالله"
     const val ATHKAR_RIDING_TEXT = "سُبْحانَ الَّذِي سَخَّرَ لَنَا هَذَا وَمَا كُنَّا لَهُ مُقْرِنِينَ، وَإِنَّا إِلَى رَبِّنَا لَمُنْقَلِبُونَ"
     const val ATHKAR_TRAVEL_TEXT = "اللهم إنا نسألك في سفرنا هذا البر والتقوى، ومن العمل ما ترضى، اللهم هون علينا سفرنا هذا واطوِ عنا بعده"
-    const val HOME_RADIUS_METERS = 180.0
+    const val HOME_RADIUS_METERS = 250.0
     const val PERIODIC_TIPS_REFRESH_INTERVAL_MS = 3L * 24L * 60L * 60L * 1_000L
     const val PERIODIC_TIPS_MIN_COUNT = 5
     const val REQUIRED_VERIFICATION_PHRASE_AR = "أرجو التأكد والبحث للتأكيد"
@@ -719,13 +726,61 @@ object SmartVehicleLibrary {
         homeLat: Double?,
         homeLon: Double?,
         speedKmh: Int,
-        radiusMeters: Double = HOME_RADIUS_METERS
+        radiusMeters: Double = HOME_RADIUS_METERS,
+        maxSpeedKmh: Int = 15
     ): Boolean {
         if (currentLat == null || currentLon == null || homeLat == null || homeLon == null) {
             return false
         }
-        if (speedKmh > 12) return false
+        if (speedKmh > maxSpeedKmh) return false
         val dist = computeDistanceMeters(currentLat, currentLon, homeLat, homeLon)
         return dist.isFinite() && dist <= radiusMeters
+    }
+
+    /**
+     * Resolves which startup / screen-on Athkar should play without conflict between
+     * Home Exit Athkar (`EXIT_HOME`) and Screen Power Athkar (`SCREEN_POWER`).
+     */
+    fun resolveStartupAthkarPlan(
+        athkarStartupEnabled: Boolean,
+        athkarScreenToggleAudioEnabled: Boolean,
+        homeLat: Double?,
+        homeLon: Double?,
+        currentLat: Double?,
+        currentLon: Double?,
+        speedKmh: Int,
+        exitHomePlayedRecently: Boolean,
+        isDelayedGpsArrival: Boolean = false
+    ): StartupAthkarPlan {
+        val hasSavedHome = homeLat != null && homeLon != null && homeLat.isFinite() && homeLon.isFinite()
+        val hasCurrentGps = currentLat != null && currentLon != null && currentLat.isFinite() && currentLon.isFinite()
+
+        if (athkarStartupEnabled && !exitHomePlayedRecently) {
+            if (hasSavedHome) {
+                if (!hasCurrentGps) {
+                    return if (isDelayedGpsArrival) {
+                        StartupAthkarPlan.NONE
+                    } else {
+                        StartupAthkarPlan.WAIT_GPS_THEN_EXIT_OR_POWER
+                    }
+                }
+                val maxSpeed = if (isDelayedGpsArrival) 35 else 15
+                if (isParkedAtHome(currentLat, currentLon, homeLat, homeLon, speedKmh, HOME_RADIUS_METERS, maxSpeed)) {
+                    return StartupAthkarPlan.PLAY_EXIT_HOME
+                }
+            } else if (!isDelayedGpsArrival && speedKmh <= 12) {
+                return StartupAthkarPlan.PLAY_EXIT_HOME
+            }
+        }
+
+        if (isDelayedGpsArrival) {
+            return StartupAthkarPlan.NONE
+        }
+
+        return if (athkarScreenToggleAudioEnabled) {
+            StartupAthkarPlan.PLAY_SCREEN_POWER
+        } else {
+            StartupAthkarPlan.NONE
+        }
     }
 }

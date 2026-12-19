@@ -18,6 +18,7 @@ import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
+import com.example.data.advisor.StartupAthkarPlan
 import com.example.data.advisor.TravelRestTracker
 import com.example.data.advisor.VehicleDocumentType
 import com.example.data.advisor.VehicleDocumentsEvaluator
@@ -113,6 +114,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -378,6 +380,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val recentSmartAdviceIds = ArrayDeque<String>()
     private val powerAthkarLock = Any()
     private var lastPowerAthkarTriggeredElapsedMs: Long = 0L
+    private var lastExitHomeAthkarElapsedMs: Long = 0L
+    private var delayedHomeExitWatcherJob: Job? = null
 
     private var lastHandledStreetEventId: Long = 0L
     private var lastOverspeedAlarmMillis: Long = 0L
@@ -2024,64 +2028,176 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private fun hasExitHomePlayedRecently(cooldownMs: Long = 15L * 60_000L): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(powerAthkarLock) {
+            return lastExitHomeAthkarElapsedMs != 0L && (now - lastExitHomeAthkarElapsedMs) < cooldownMs
+        }
+    }
+
+    private fun tryClaimExitHomeAthkar(cooldownMs: Long = 15L * 60_000L): Boolean {
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(powerAthkarLock) {
+            if (lastExitHomeAthkarElapsedMs != 0L && (now - lastExitHomeAthkarElapsedMs) < cooldownMs) {
+                return false
+            }
+            lastExitHomeAthkarElapsedMs = now
+            return true
+        }
+    }
+
+    private fun triggerExitHomeAthkar(
+        settings: CockpitSettings,
+        triggerKey: String,
+        queueIfBusy: Boolean
+    ): Boolean {
+        if (!tryClaimExitHomeAthkar()) return false
+        val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
+        // Home Exit Athkar plays its own audio whenever athkarStartupEnabled is ON,
+        // independently of athkarScreenToggleAudioEnabled and without being cut off.
+        athkarVoicePlayer.speakArabic(
+            text = exitEntry.spokenText,
+            triggerKey = triggerKey,
+            debounceMs = 1_000L,
+            athkarKind = exitEntry.kind,
+            queueIfBusy = queueIfBusy
+        )
+        if (settings.athkarScreenBannerEnabled || settings.athkarStartupEnabled) {
+            showSmartBanner(
+                SmartCoachBannerState(
+                    id = exitEntry.id,
+                    isAthkar = true,
+                    titleAr = exitEntry.titleAr,
+                    shortTextAr = exitEntry.arabicText,
+                    athkarEntry = exitEntry,
+                    durationMs = 10_000L
+                )
+            )
+        }
+        return true
+    }
+
+    private fun triggerScreenPowerAthkar(
+        settings: CockpitSettings,
+        triggerKey: String,
+        queueIfBusy: Boolean
+    ): Boolean {
+        if (!settings.athkarScreenToggleAudioEnabled) return false
+        // Never interrupt or conflict with an active or queued Home Exit Athkar recitation.
+        if (athkarVoicePlayer.isActiveOrQueuedKind(AthkarKind.EXIT_HOME)) return false
+        if (!shouldRunPowerAthkarNow(minCooldownMs = 3_500L)) return false
+        val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
+        athkarVoicePlayer.speakArabic(
+            text = powerEntry.spokenText,
+            triggerKey = triggerKey,
+            debounceMs = 1_200L,
+            athkarKind = powerEntry.kind,
+            queueIfBusy = queueIfBusy
+        )
+        if (settings.athkarScreenBannerEnabled) {
+            showSmartBanner(
+                SmartCoachBannerState(
+                    id = powerEntry.id,
+                    isAthkar = true,
+                    titleAr = powerEntry.titleAr,
+                    shortTextAr = powerEntry.arabicText,
+                    athkarEntry = powerEntry,
+                    durationMs = 10_000L
+                )
+            )
+        }
+        return true
+    }
+
+    /**
+     * When the car boots inside a shaded garage/carport and GPS takes several seconds to lock,
+     * watch up to 90 seconds for the first GPS fix and queue Home Exit Athkar automatically
+     * without interrupting any currently playing clip.
+     */
+    private fun launchDelayedHomeExitWatcher() {
+        if (hasExitHomePlayedRecently()) return
+        delayedHomeExitWatcherJob?.cancel()
+        delayedHomeExitWatcherJob = viewModelScope.launch(Dispatchers.Default) {
+            val lockedTel = withTimeoutOrNull(90_000L) {
+                telemetryManager.state.first { it.latitude != null && it.longitude != null }
+            } ?: return@launch
+
+            val latest = prefsRepo.settingsFlow.first()
+            val delayedPlan = SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = latest.athkarStartupEnabled,
+                athkarScreenToggleAudioEnabled = latest.athkarScreenToggleAudioEnabled,
+                homeLat = latest.homeLatitude,
+                homeLon = latest.homeLongitude,
+                currentLat = lockedTel.latitude,
+                currentLon = lockedTel.longitude,
+                speedKmh = lockedTel.speedKmh,
+                exitHomePlayedRecently = hasExitHomePlayedRecently(),
+                isDelayedGpsArrival = true
+            )
+            if (delayedPlan == StartupAthkarPlan.PLAY_EXIT_HOME) {
+                triggerExitHomeAthkar(
+                    settings = latest,
+                    triggerKey = "exit_home_delayed_gps",
+                    queueIfBusy = true
+                )
+            }
+        }
+    }
+
     private fun runStartupAthkarAndSmartCoachSequence() {
         viewModelScope.launch(Dispatchers.Default) {
-            delay(1_750L)
+            delay(1_500L)
+            val initialSettings = prefsRepo.settingsFlow.first()
+            if (initialSettings.athkarStartupEnabled &&
+                initialSettings.homeLatitude != null &&
+                initialSettings.homeLongitude != null &&
+                telemetryManager.state.value.latitude == null
+            ) {
+                // Give car head-unit GPS a short window to acquire its first fix before deciding.
+                withTimeoutOrNull(4_000L) {
+                    telemetryManager.state.first { it.latitude != null && it.longitude != null }
+                }
+            }
+
             val s = prefsRepo.settingsFlow.first()
             val tel = telemetryManager.state.value
-            val isAtHome = SmartVehicleLibrary.isParkedAtHome(
-                currentLat = tel.latitude,
-                currentLon = tel.longitude,
+            val plan = SmartVehicleLibrary.resolveStartupAthkarPlan(
+                athkarStartupEnabled = s.athkarStartupEnabled,
+                athkarScreenToggleAudioEnabled = s.athkarScreenToggleAudioEnabled,
                 homeLat = s.homeLatitude,
                 homeLon = s.homeLongitude,
-                speedKmh = tel.speedKmh
+                currentLat = tel.latitude,
+                currentLon = tel.longitude,
+                speedKmh = tel.speedKmh,
+                exitHomePlayedRecently = hasExitHomePlayedRecently(),
+                isDelayedGpsArrival = false
             )
 
-            var athkarShownAtStartup = false
-            if (s.athkarStartupEnabled && isAtHome) {
-                if (shouldRunPowerAthkarNow()) {
-                    athkarShownAtStartup = true
-                    val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
-                    if (s.athkarScreenToggleAudioEnabled) {
-                        athkarVoicePlayer.speakArabic(
-                            text = exitEntry.spokenText,
-                            triggerKey = "startup_athkar",
-                            athkarKind = exitEntry.kind
-                        )
-                    }
-                    showSmartBanner(
-                        SmartCoachBannerState(
-                            id = exitEntry.id,
-                            isAthkar = true,
-                            titleAr = exitEntry.titleAr,
-                            shortTextAr = exitEntry.arabicText,
-                            athkarEntry = exitEntry,
-                            durationMs = 10_000L
-                        )
+            val athkarShownAtStartup = when (plan) {
+                StartupAthkarPlan.PLAY_EXIT_HOME -> {
+                    triggerExitHomeAthkar(
+                        settings = s,
+                        triggerKey = "startup_exit_home",
+                        queueIfBusy = true
                     )
                 }
-            } else if (s.athkarScreenToggleAudioEnabled) {
-                if (shouldRunPowerAthkarNow()) {
-                    athkarShownAtStartup = true
-                    val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
-                    athkarVoicePlayer.speakArabic(
-                        text = powerEntry.spokenText,
-                        triggerKey = "startup_athkar",
-                        athkarKind = powerEntry.kind
+                StartupAthkarPlan.WAIT_GPS_THEN_EXIT_OR_POWER -> {
+                    val playedPower = triggerScreenPowerAthkar(
+                        settings = s,
+                        triggerKey = "startup_screen_power",
+                        queueIfBusy = true
                     )
-                    if (s.athkarScreenBannerEnabled) {
-                        showSmartBanner(
-                            SmartCoachBannerState(
-                                id = powerEntry.id,
-                                isAthkar = true,
-                                titleAr = powerEntry.titleAr,
-                                shortTextAr = powerEntry.arabicText,
-                                athkarEntry = powerEntry,
-                                durationMs = 10_000L
-                            )
-                        )
-                    }
+                    launchDelayedHomeExitWatcher()
+                    playedPower
                 }
+                StartupAthkarPlan.PLAY_SCREEN_POWER -> {
+                    triggerScreenPowerAthkar(
+                        settings = s,
+                        triggerKey = "startup_screen_power",
+                        queueIfBusy = true
+                    )
+                }
+                StartupAthkarPlan.NONE -> false
             }
 
             delay(if (athkarShownAtStartup) 11_500L else 1_600L)
@@ -2126,59 +2242,48 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun handleScreenTurnedOn() {
-        if (!shouldRunPowerAthkarNow(minCooldownMs = 3_000L)) return
+        // Never interrupt or override an active or queued Home Exit Athkar recitation.
+        if (athkarVoicePlayer.isActiveOrQueuedKind(AthkarKind.EXIT_HOME)) return
+
         val s = prefsRepo.settingsFlow.first()
         val tel = telemetryManager.state.value
-        val isAtHome = SmartVehicleLibrary.isParkedAtHome(
-            currentLat = tel.latitude,
-            currentLon = tel.longitude,
+        val plan = SmartVehicleLibrary.resolveStartupAthkarPlan(
+            athkarStartupEnabled = s.athkarStartupEnabled,
+            athkarScreenToggleAudioEnabled = s.athkarScreenToggleAudioEnabled,
             homeLat = s.homeLatitude,
             homeLon = s.homeLongitude,
-            speedKmh = tel.speedKmh
+            currentLat = tel.latitude,
+            currentLon = tel.longitude,
+            speedKmh = tel.speedKmh,
+            exitHomePlayedRecently = hasExitHomePlayedRecently(),
+            isDelayedGpsArrival = false
         )
-        var athkarPlayed = false
-        if (s.athkarStartupEnabled && isAtHome) {
-            athkarPlayed = true
-            val exitEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.EXIT_HOME }
-            if (s.athkarScreenToggleAudioEnabled) {
-                athkarVoicePlayer.speakArabic(
-                    text = exitEntry.spokenText,
+
+        val athkarPlayed = when (plan) {
+            StartupAthkarPlan.PLAY_EXIT_HOME -> {
+                triggerExitHomeAthkar(
+                    settings = s,
+                    triggerKey = "screen_on_exit_home",
+                    queueIfBusy = true
+                )
+            }
+            StartupAthkarPlan.WAIT_GPS_THEN_EXIT_OR_POWER -> {
+                val playedPower = triggerScreenPowerAthkar(
+                    settings = s,
                     triggerKey = "screen_power_on",
-                    athkarKind = exitEntry.kind
+                    queueIfBusy = true
+                )
+                launchDelayedHomeExitWatcher()
+                playedPower
+            }
+            StartupAthkarPlan.PLAY_SCREEN_POWER -> {
+                triggerScreenPowerAthkar(
+                    settings = s,
+                    triggerKey = "screen_power_on",
+                    queueIfBusy = true
                 )
             }
-            if (s.athkarScreenBannerEnabled || s.athkarStartupEnabled) {
-                showSmartBanner(
-                    SmartCoachBannerState(
-                        id = exitEntry.id,
-                        isAthkar = true,
-                        titleAr = exitEntry.titleAr,
-                        shortTextAr = exitEntry.arabicText,
-                        athkarEntry = exitEntry,
-                        durationMs = 10_000L
-                    )
-                )
-            }
-        } else if (s.athkarScreenToggleAudioEnabled) {
-            athkarPlayed = true
-            val powerEntry = SmartVehicleLibrary.athkarEntries.first { it.kind == AthkarKind.SCREEN_POWER }
-            athkarVoicePlayer.speakArabic(
-                text = powerEntry.spokenText,
-                triggerKey = "screen_power_on",
-                athkarKind = powerEntry.kind
-            )
-            if (s.athkarScreenBannerEnabled) {
-                showSmartBanner(
-                    SmartCoachBannerState(
-                        id = powerEntry.id,
-                        isAthkar = true,
-                        titleAr = powerEntry.titleAr,
-                        shortTextAr = powerEntry.arabicText,
-                        athkarEntry = powerEntry,
-                        durationMs = 10_000L
-                    )
-                )
-            }
+            StartupAthkarPlan.NONE -> false
         }
         scheduleDailyVinReminderAfterScreenOn(delayMs = if (athkarPlayed) 11_500L else 2_000L)
     }
@@ -2220,12 +2325,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun handleScreenTurnedOff() {
+        // Avoid cutting off Home Exit Athkar if the screen briefly flickers during ignition crank.
+        if (athkarVoicePlayer.isActiveOrQueuedKind(AthkarKind.EXIT_HOME)) return
         val s = prefsRepo.settingsFlow.first()
         if (s.athkarScreenToggleAudioEnabled) {
             athkarVoicePlayer.speakArabic(
                 text = SmartVehicleLibrary.ATHKAR_SCREEN_POWER_TEXT,
                 triggerKey = "screen_power_off",
-                athkarKind = AthkarKind.SCREEN_POWER
+                athkarKind = AthkarKind.SCREEN_POWER,
+                queueIfBusy = true
             )
         }
     }
@@ -2531,7 +2639,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val result = smartAdvisorService.generatePeriodicTipsAndCommunityAlerts(
                 ctx = ctx,
                 previousTitles = previousTitles,
-                nowMillis = System.currentTimeMillis()
+                nowMillis = System.currentTimeMillis(),
+                isBackgroundAutoRefresh = !force
             )
             when (result) {
                 is PeriodicTipsUiState.Success -> {
@@ -2553,6 +2662,28 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                             refreshedAtMillis = settings.periodicTipsLastRefreshMillis,
                             modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-4-hydrogen" }
                         )
+                    }
+                    // On silent background startup refresh, retry once automatically after 45s if server was briefly overloaded
+                    if (!force && refreshedPeriodicTipsFlow.value.isEmpty()) {
+                        delay(45_000L)
+                        if (connectivityMonitor.state.value.isInternetConnected && refreshedPeriodicTipsFlow.value.isEmpty()) {
+                            val retryResult = smartAdvisorService.generatePeriodicTipsAndCommunityAlerts(
+                                ctx = buildVehicleAdvicePromptContext("إعادة محاولة تحديث النصائح الدورية وملاحظات الملاك"),
+                                previousTitles = previousTitles,
+                                nowMillis = System.currentTimeMillis(),
+                                isBackgroundAutoRefresh = true
+                            )
+                            if (retryResult is PeriodicTipsUiState.Success) {
+                                refreshedPeriodicTipsFlow.value = retryResult.items
+                                periodicTipsStateFlow.value = retryResult
+                                prefsRepo.savePeriodicSmartTips(
+                                    json = SmartVehicleLibrary.serializeDynamicAdviceList(retryResult.items),
+                                    refreshedAtMillis = retryResult.refreshedAtMillis,
+                                    vehicleKey = currentVehicleKey,
+                                    modelUsed = retryResult.modelUsed
+                                )
+                            }
+                        }
                     }
                 }
                 else -> periodicTipsStateFlow.value = result
