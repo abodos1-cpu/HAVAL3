@@ -1194,11 +1194,22 @@ private fun OffRoadFullScreenHost(
     val peakRollDeg by viewModel.offRoadPeakRollDeg.collectAsStateWithLifecycle()
     val checkedChecklistIds by viewModel.offRoadCheckedChecklistIds.collectAsStateWithLifecycle()
     val showSandExitReminder by viewModel.showSandExitReminderBanner.collectAsStateWithLifecycle()
+    val selectedTerrain by viewModel.offRoadSelectedTerrain.collectAsStateWithLifecycle()
+    val manualFuelPercent by viewModel.offRoadManualFuelPercent.collectAsStateWithLifecycle()
+    val tankLiters by viewModel.offRoadTankLiters.collectAsStateWithLifecycle()
+    val fuelMultiplier by viewModel.offRoadFuelMultiplier.collectAsStateWithLifecycle()
+
+    val vehicleDisplayName = remember(state.settings.vehicleName, state.settings.vinDecodedYear) {
+        val base = state.settings.vehicleName.trim().ifBlank { "هافال H9" }
+        val year = state.settings.vinDecodedYear.trim()
+        if (year.isNotEmpty() && !base.contains(year)) "$base $year" else base
+    }
 
     OffRoadCockpitScreen(
         telemetry = state.telemetry,
         settings = state.settings,
         prayerTimes = state.prayerTimes,
+        vehicleNameAr = vehicleDisplayName,
         waypoints = waypoints,
         activeWaypointId = activeWaypointId,
         trailPoints = trailPoints,
@@ -1206,6 +1217,10 @@ private fun OffRoadFullScreenHost(
         peakRollDeg = peakRollDeg,
         checkedChecklistIds = checkedChecklistIds,
         showSandExitReminderBanner = showSandExitReminder,
+        selectedTerrain = selectedTerrain,
+        manualFuelPercent = manualFuelPercent,
+        tankLiters = tankLiters,
+        fuelMultiplier = fuelMultiplier,
         onExitToNormalMode = onExitToNormalMode,
         onToggleNightVision = viewModel::setOffRoadNightVisionEnabled,
         onToggleSandTireMode = viewModel::setOffRoadSandTireModeEnabled,
@@ -1223,6 +1238,9 @@ private fun OffRoadFullScreenHost(
                 Toast.LENGTH_SHORT
             ).show()
         },
+        onImportCoordinateWaypoint = { label, lat, lon ->
+            viewModel.addCustomOffRoadWaypoint(label, lat, lon)
+        },
         onSelectActiveWaypoint = viewModel::selectActiveOffRoadWaypoint,
         onDeleteWaypoint = viewModel::deleteOffRoadWaypoint,
         onToggleTrailRecording = viewModel::setOffRoadTrailRecordingEnabled,
@@ -1236,6 +1254,10 @@ private fun OffRoadFullScreenHost(
         onToggleChecklistItem = viewModel::toggleOffRoadChecklistItem,
         onResetChecklist = viewModel::resetOffRoadChecklist,
         onDismissSandExitReminder = viewModel::dismissSandExitReminderBanner,
+        onSelectTerrain = viewModel::setOffRoadSelectedTerrain,
+        onChangeManualFuelPercent = viewModel::setOffRoadManualFuelPercent,
+        onChangeTankLiters = viewModel::setOffRoadTankLiters,
+        onChangeFuelMultiplier = viewModel::setOffRoadFuelMultiplier,
         modifier = modifier
     )
 }

@@ -1986,4 +1986,114 @@ class ExampleUnitTest {
         assertTrue(OffRoadNavigationMath.checklistItems.any { it.group == OffRoadChecklistGroup.EXIT_DUNE })
         assertEquals(OffRoadWaypointPreset.ASPHALT_ENTRY, OffRoadWaypointPreset.fromId("asphalt"))
     }
+
+    @Test
+    fun offRoadProFeaturesTerrainParserQrAndFuelGuardWork() {
+        // 1. Haval H9 Terrain & Diff-Lock Advisor completeness
+        assertEquals(6, com.example.data.telemetry.HavalH9TerrainAdvisor.profiles.size)
+        com.example.data.telemetry.HavalTerrainId.entries.forEach { terrain ->
+            val advice = com.example.data.telemetry.HavalH9TerrainAdvisor.adviceFor(terrain)
+            assertTrue(advice.driveModeAr.isNotBlank())
+            assertTrue(advice.diffLockAr.isNotBlank())
+            assertTrue(advice.stepsAr.size >= 3)
+        }
+
+        // 2. Offline Coordinate & Google Maps URL Parser (Decimal, Arabic digits, Google Maps URLs, DMS)
+        val dec = com.example.data.telemetry.OffRoadCoordinateParser.parse("24.7136, 46.6753")
+        assertNotNull(dec)
+        assertEquals(24.7136, dec!!.latitude, 1e-4)
+        assertEquals(46.6753, dec.longitude, 1e-4)
+
+        val arabicDec = com.example.data.telemetry.OffRoadCoordinateParser.parse("٢٤.٧١٣٦، ٤٦.٦٧٥٣")
+        assertNotNull(arabicDec)
+        assertEquals(24.7136, arabicDec!!.latitude, 1e-4)
+        assertEquals(46.6753, arabicDec.longitude, 1e-4)
+
+        val gmapsQuery = com.example.data.telemetry.OffRoadCoordinateParser.parse("https://maps.google.com/?q=24.81234,46.72345")
+        assertNotNull(gmapsQuery)
+        assertEquals(24.81234, gmapsQuery!!.latitude, 1e-5)
+        assertEquals(46.72345, gmapsQuery.longitude, 1e-5)
+
+        val gmapsAt = com.example.data.telemetry.OffRoadCoordinateParser.parse("https://www.google.com/maps/place/Camp/@25.12345,47.54321,15z")
+        assertNotNull(gmapsAt)
+        assertEquals(25.12345, gmapsAt!!.latitude, 1e-5)
+        assertEquals(47.54321, gmapsAt.longitude, 1e-5)
+
+        val gmapsBang = com.example.data.telemetry.OffRoadCoordinateParser.parse("https://www.google.com/maps/place/Test/data=!3m1!4b1!4m2!3m1!1s0x0!3d24.9911!4d46.8822")
+        assertNotNull(gmapsBang)
+        assertEquals(24.9911, gmapsBang!!.latitude, 1e-4)
+        assertEquals(46.8822, gmapsBang.longitude, 1e-4)
+
+        val dms = com.example.data.telemetry.OffRoadCoordinateParser.parse("24°42'49\"N 46°40'31\"E")
+        assertNotNull(dms)
+        assertEquals(24.7136, dms!!.latitude, 0.001)
+        assertEquals(46.6753, dms.longitude, 0.001)
+
+        // Invalid inputs rejected
+        assertNull(com.example.data.telemetry.OffRoadCoordinateParser.parse("مرحبا بدون أرقام"))
+        assertNull(com.example.data.telemetry.OffRoadCoordinateParser.parse("0.0, 0.0"))
+        assertNull(com.example.data.telemetry.OffRoadCoordinateParser.parse("95.123, 46.675"))
+
+        // 3. Pure-Kotlin ISO/IEC 18004 Offline QR Code Encoder
+        val mapUrl = com.example.data.telemetry.OffRoadSosFormatter.buildGoogleMapsUrl(24.71360, 46.67530)
+        assertTrue(mapUrl.startsWith("https://maps.google.com/?q="))
+        val qr = com.example.data.telemetry.OfflineQrEncoder.encode(mapUrl)
+        assertNotNull(qr)
+        assertTrue("Expected version >= 3 for 45-byte URL", qr!!.version in 3..6)
+        assertEquals(qr.version * 4 + 17, qr.size)
+        // Verify top-left, top-right, bottom-left 7x7 finder pattern corners & centers
+        assertTrue(qr.isDark(0, 0) && qr.isDark(3, 3) && qr.isDark(6, 6))
+        assertFalse(qr.isDark(1, 1))
+        assertFalse(qr.isDark(7, 0)) // white separator
+        assertTrue(qr.isDark(qr.size - 1, 0) && qr.isDark(qr.size - 4, 3))
+        assertTrue(qr.isDark(0, qr.size - 1) && qr.isDark(3, qr.size - 4))
+        // Verify fixed dark module at (8, 4*version + 9)
+        assertTrue(qr.isDark(8, 4 * qr.version + 9))
+        // Verify SOS message formatting
+        val sosMsg = com.example.data.telemetry.OffRoadSosFormatter.buildShareMessageAr(
+            vehicleName = "هافال H9 2022",
+            locationTitleAr = "موقعي الحالي",
+            lat = 24.7136,
+            lon = 46.6753,
+            altitudeMeters = 620.0,
+            situation = com.example.data.telemetry.OffRoadSosSituation.STUCK_SAND
+        )
+        assertTrue(sosMsg.contains("غراز بالرمل"))
+        assertTrue(sosMsg.contains("هافال H9 2022"))
+        assertTrue(sosMsg.contains("https://maps.google.com/?q="))
+
+        // 5. Point-of-No-Return Desert Fuel Guard Calculator (Haval H9 80L, 1.8x heavy sand)
+        val asphaltWp = com.example.data.telemetry.OffRoadWaypoint(
+            id = "asphalt_1",
+            labelAr = "مدخل الأسفلت",
+            presetId = OffRoadWaypointPreset.ASPHALT_ENTRY.id,
+            latitude = 24.7000,
+            longitude = 46.6700
+        )
+        // 80% tank (~64L) at 21.6 L/100km -> ~296 km sand range; ~11 km north -> SAFE
+        val safeFuel = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 80,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.8000,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList()
+        )
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.SAFE, safeFuel.status)
+        assertTrue(safeFuel.extraOutboundMarginKm > 80f)
+
+        // 15% tank (~12L) -> ~55 km sand range, ~55 km away -> TURN_BACK_NOW
+        val turnBackFuel = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 15,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 25.2000,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList()
+        )
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.TURN_BACK_NOW, turnBackFuel.status)
+        assertEquals(0f, turnBackFuel.extraOutboundMarginKm, 0.01f)
+    }
 }

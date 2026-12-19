@@ -56,8 +56,11 @@ import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
+import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.OffRoadFuelGuardCalculator
+import com.example.data.telemetry.SandFuelMultiplier
 import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdDtcAiExplainUiState
 import com.example.data.telemetry.ObdDtcCatalog
@@ -332,6 +335,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val offRoadCheckedChecklistIds: StateFlow<Set<String>> = offRoadCheckedChecklistIdsFlow.asStateFlow()
     private val showSandExitReminderBannerFlow = MutableStateFlow(false)
     val showSandExitReminderBanner: StateFlow<Boolean> = showSandExitReminderBannerFlow.asStateFlow()
+    private val offRoadSelectedTerrainFlow = MutableStateFlow(HavalTerrainId.SOFT_SAND)
+    val offRoadSelectedTerrain: StateFlow<HavalTerrainId> = offRoadSelectedTerrainFlow.asStateFlow()
+    private val offRoadManualFuelPercentFlow = MutableStateFlow(75)
+    val offRoadManualFuelPercent: StateFlow<Int> = offRoadManualFuelPercentFlow.asStateFlow()
+    private val offRoadTankLitersFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_HAVAL_H9_TANK_LITERS)
+    val offRoadTankLiters: StateFlow<Int> = offRoadTankLitersFlow.asStateFlow()
+    private val offRoadFuelMultiplierFlow = MutableStateFlow(SandFuelMultiplier.HEAVY_SAND)
+    val offRoadFuelMultiplier: StateFlow<SandFuelMultiplier> = offRoadFuelMultiplierFlow.asStateFlow()
     private val sandExitReminderTracker = SandExitReminderTracker()
     private var lastOffRoadTiltBeepMillis: Long = 0L
     private var lastOffRoadTrailPersistMillis: Long = 0L
@@ -2926,6 +2937,46 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             prefsRepo.setCampWaypoint(lat, lon, label)
         }
         return true
+    }
+
+    fun addCustomOffRoadWaypoint(labelAr: String, latitude: Double, longitude: Double): Boolean {
+        if (!latitude.isFinite() || !longitude.isFinite()) return false
+        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return false
+        val now = System.currentTimeMillis()
+        val cleanLabel = labelAr.trim().take(40).ifBlank { "إحداثية خويّك" }
+        val newWp = OffRoadWaypoint(
+            id = "custom_$now",
+            labelAr = cleanLabel,
+            presetId = OffRoadWaypointPreset.CUSTOM.id,
+            latitude = latitude,
+            longitude = longitude,
+            savedAtMillis = now
+        )
+        val updated = (listOf(newWp) + offRoadWaypointsFlow.value).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
+        offRoadWaypointsFlow.value = updated
+        activeOffRoadWaypointIdFlow.value = newWp.id
+        val json = OffRoadNavigationMath.serializeWaypoints(updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadWaypointsJson(json)
+            prefsRepo.setCampWaypoint(latitude, longitude, cleanLabel)
+        }
+        return true
+    }
+
+    fun setOffRoadSelectedTerrain(terrain: HavalTerrainId) {
+        offRoadSelectedTerrainFlow.value = terrain
+    }
+
+    fun setOffRoadManualFuelPercent(percent: Int) {
+        offRoadManualFuelPercentFlow.value = percent.coerceIn(5, 100)
+    }
+
+    fun setOffRoadTankLiters(liters: Int) {
+        offRoadTankLitersFlow.value = liters.coerceIn(40, 180)
+    }
+
+    fun setOffRoadFuelMultiplier(multiplier: SandFuelMultiplier) {
+        offRoadFuelMultiplierFlow.value = multiplier
     }
 
     fun selectActiveOffRoadWaypoint(id: String) {

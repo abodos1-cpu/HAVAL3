@@ -43,10 +43,12 @@ import androidx.compose.material.icons.rounded.FiberManualRecord
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NightlightRound
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TireRepair
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
@@ -84,12 +87,16 @@ import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CockpitSettings
 import com.example.data.prayer.PrayerId
 import com.example.data.prayer.PrayerTimesUiState
+import com.example.data.telemetry.FuelGuardStatus
+import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.OffRoadChecklistGroup
+import com.example.data.telemetry.OffRoadFuelGuardCalculator
 import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
 import com.example.data.telemetry.OffRoadWaypointPreset
 import com.example.data.telemetry.OffRoadWaypointResult
+import com.example.data.telemetry.SandFuelMultiplier
 import com.example.data.telemetry.TiltSafetyLevel
 import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.telemetry.formatCoordinatesCompact
@@ -99,8 +106,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private enum class OffRoadDeckTab(val id: String, val labelAr: String, val icon: ImageVector) {
+    TERRAIN("terrain", "مرشد H9", Icons.Rounded.Tune),
     TRAIL("trail", "مسار العودة", Icons.Rounded.Route),
     WAYPOINTS("waypoints", "نقاط البر وSOS", Icons.Rounded.Place),
+    FUEL("fuel", "وقود العودة", Icons.Rounded.LocalGasStation),
     CHECKLIST("checklist", "قائمة التطعيس", Icons.Rounded.Checklist)
 }
 
@@ -109,6 +118,7 @@ fun OffRoadCockpitScreen(
     telemetry: VehicleTelemetryState,
     settings: CockpitSettings,
     prayerTimes: PrayerTimesUiState,
+    vehicleNameAr: String,
     waypoints: List<OffRoadWaypoint>,
     activeWaypointId: String?,
     trailPoints: List<OffRoadTrailPoint>,
@@ -116,6 +126,10 @@ fun OffRoadCockpitScreen(
     peakRollDeg: Float,
     checkedChecklistIds: Set<String>,
     showSandExitReminderBanner: Boolean,
+    selectedTerrain: HavalTerrainId,
+    manualFuelPercent: Int,
+    tankLiters: Int,
+    fuelMultiplier: SandFuelMultiplier,
     onExitToNormalMode: () -> Unit,
     onToggleNightVision: (Boolean) -> Unit,
     onToggleSandTireMode: (Boolean) -> Unit,
@@ -123,6 +137,7 @@ fun OffRoadCockpitScreen(
     onCalibrateZero: () -> Unit,
     onResetPeakTilt: () -> Unit,
     onSaveWaypointPreset: (OffRoadWaypointPreset) -> Unit,
+    onImportCoordinateWaypoint: (labelAr: String, lat: Double, lon: Double) -> Unit,
     onSelectActiveWaypoint: (String) -> Unit,
     onDeleteWaypoint: (String) -> Unit,
     onToggleTrailRecording: (Boolean) -> Unit,
@@ -131,6 +146,10 @@ fun OffRoadCockpitScreen(
     onToggleChecklistItem: (String) -> Unit,
     onResetChecklist: () -> Unit,
     onDismissSandExitReminder: () -> Unit,
+    onSelectTerrain: (HavalTerrainId) -> Unit,
+    onChangeManualFuelPercent: (Int) -> Unit,
+    onChangeTankLiters: (Int) -> Unit,
+    onChangeFuelMultiplier: (SandFuelMultiplier) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onExitToNormalMode)
@@ -140,6 +159,7 @@ fun OffRoadCockpitScreen(
         resolveOffRoadPalette(settings.offRoadNightVisionEnabled, accent.primary)
     }
     var selectedTab by remember { mutableStateOf(OffRoadDeckTab.TRAIL) }
+    var showQrShareDialog by remember { mutableStateOf(false) }
 
     val calibratedPitch = OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - settings.offRoadPitchOffsetDeg)
     val calibratedRoll = OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - settings.offRoadRollOffsetDeg)
@@ -186,6 +206,27 @@ fun OffRoadCockpitScreen(
 
     val qiblaBearing = prayerTimes.qibla.bearingDeg.takeIf { it.isFinite() }
 
+    val effectiveFuelPct = if (telemetry.isObdConnected) telemetry.fuelPercent else manualFuelPercent
+    val fuelGuardReport = remember(
+        effectiveFuelPct,
+        tankLiters,
+        fuelMultiplier,
+        telemetry.latitude,
+        telemetry.longitude,
+        waypoints,
+        trailPoints
+    ) {
+        OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = effectiveFuelPct,
+            tankLiters = tankLiters,
+            multiplier = fuelMultiplier,
+            currentLat = telemetry.latitude,
+            currentLon = telemetry.longitude,
+            waypoints = waypoints,
+            trailPoints = trailPoints
+        )
+    }
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
             modifier = modifier
@@ -205,7 +246,7 @@ fun OffRoadCockpitScreen(
                         .padding(horizontal = if (isWide) 14.dp else 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1) Top Bar: 1-tap Return to Normal Mode + Pro Toggles
+                    // 1) Top Bar: 1-tap Return to Normal Mode + Pro Toggles + 1-Tap QR/SOS
                     OffRoadTopActionBar(
                         hasGpsLock = telemetry.hasGpsLock,
                         nightVisionEnabled = settings.offRoadNightVisionEnabled,
@@ -213,10 +254,20 @@ fun OffRoadCockpitScreen(
                         tiltAudioAlarmEnabled = settings.offRoadTiltAudioAlarmEnabled,
                         palette = palette,
                         onExitToNormalMode = onExitToNormalMode,
+                        onOpenQrSos = { showQrShareDialog = true },
                         onToggleNightVision = onToggleNightVision,
                         onToggleSandTireMode = onToggleSandTireMode,
                         onToggleTiltAudioAlarm = onToggleTiltAudioAlarm
                     )
+
+                    // Point-of-No-Return Fuel Alert Banner
+                    if (fuelGuardReport.status == FuelGuardStatus.TURN_BACK_NOW) {
+                        OffRoadFuelTurnBackBanner(
+                            report = fuelGuardReport,
+                            palette = palette,
+                            onOpenFuelTab = { selectedTab = OffRoadDeckTab.FUEL }
+                        )
+                    }
 
                     // Sand-exit safety alert banner (sustained >= 60 km/h while deflated)
                     if (showSandExitReminderBanner) {
@@ -315,18 +366,28 @@ fun OffRoadCockpitScreen(
                         )
                     }
 
-                    // 4) Interactive Bottom Tactical Deck: Trail Radar | Waypoints & SOS | 4x4 Checklist
+                    // 4) Interactive Bottom Tactical Deck: H9 Advisor | Trail Radar | Waypoints & SOS | Fuel Guard | 4x4 Checklist
                     OffRoadBottomDeckTabs(
                         selectedTab = selectedTab,
+                        selectedTerrainBadge = selectedTerrain.badgeAr,
                         trailCount = trailPoints.size,
                         isRecordingTrail = settings.offRoadTrailRecordingEnabled,
                         waypointsCount = waypoints.size,
+                        fuelStatus = fuelGuardReport.status,
+                        fuelRangeKm = fuelGuardReport.estimatedSandRangeKm.roundToInt(),
                         checklistDoneCount = checkedChecklistIds.size,
                         palette = palette,
                         onSelectTab = { selectedTab = it }
                     )
 
                     when (selectedTab) {
+                        OffRoadDeckTab.TERRAIN -> OffRoadTerrainAdvisorTabContent(
+                            selectedTerrain = selectedTerrain,
+                            isWide = isWide,
+                            palette = palette,
+                            onSelectTerrain = onSelectTerrain
+                        )
+
                         OffRoadDeckTab.TRAIL -> OffRoadTrailTabContent(
                             telemetry = telemetry,
                             trailPoints = trailPoints,
@@ -346,8 +407,20 @@ fun OffRoadCockpitScreen(
                             activeWaypointId = activeWaypoint?.id,
                             palette = palette,
                             onSavePreset = onSaveWaypointPreset,
+                            onImportCoordinate = onImportCoordinateWaypoint,
+                            onOpenQrSos = { showQrShareDialog = true },
                             onSelectWaypoint = onSelectActiveWaypoint,
                             onDeleteWaypoint = onDeleteWaypoint
+                        )
+
+                        OffRoadDeckTab.FUEL -> OffRoadFuelGuardTabContent(
+                            report = fuelGuardReport,
+                            isObdLiveFuel = telemetry.isObdConnected,
+                            selectedMultiplier = fuelMultiplier,
+                            palette = palette,
+                            onChangeFuelPercent = onChangeManualFuelPercent,
+                            onChangeTankLiters = onChangeTankLiters,
+                            onChangeMultiplier = onChangeFuelMultiplier
                         )
 
                         OffRoadDeckTab.CHECKLIST -> OffRoadChecklistTabContent(
@@ -358,6 +431,16 @@ fun OffRoadCockpitScreen(
                         )
                     }
                 }
+            }
+
+            if (showQrShareDialog) {
+                OffRoadQrShareDialog(
+                    telemetry = telemetry,
+                    activeWaypoint = activeWaypoint,
+                    vehicleNameAr = vehicleNameAr,
+                    palette = palette,
+                    onDismiss = { showQrShareDialog = false }
+                )
             }
         }
     }
@@ -371,6 +454,7 @@ private fun OffRoadTopActionBar(
     tiltAudioAlarmEnabled: Boolean,
     palette: OffRoadPalette,
     onExitToNormalMode: () -> Unit,
+    onOpenQrSos: () -> Unit,
     onToggleNightVision: (Boolean) -> Unit,
     onToggleSandTireMode: (Boolean) -> Unit,
     onToggleTiltAudioAlarm: (Boolean) -> Unit
@@ -454,6 +538,17 @@ private fun OffRoadTopActionBar(
                 }
             }
         }
+
+        // 1-Tap Offline QR & SOS Share Button
+        OffRoadHeaderToggleChip(
+            labelAr = "QR / فزعة",
+            icon = Icons.Rounded.QrCode2,
+            active = true,
+            activeColor = palette.danger,
+            palette = palette,
+            tag = "offroad_topbar_qr_sos_button",
+            onClick = onOpenQrSos
+        )
 
         // Sand Tire Deflation Mode Toggle (15-18 PSI)
         OffRoadHeaderToggleChip(
@@ -1114,44 +1209,62 @@ private fun OffRoadInclinometerPanel(
 @Composable
 private fun OffRoadBottomDeckTabs(
     selectedTab: OffRoadDeckTab,
+    selectedTerrainBadge: String,
     trailCount: Int,
     isRecordingTrail: Boolean,
     waypointsCount: Int,
+    fuelStatus: FuelGuardStatus,
+    fuelRangeKm: Int,
     checklistDoneCount: Int,
     palette: OffRoadPalette,
     onSelectTab: (OffRoadDeckTab) -> Unit
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         OffRoadDeckTab.entries.forEach { tab ->
             val selected = tab == selectedTab
             val badge = when (tab) {
+                OffRoadDeckTab.TERRAIN -> selectedTerrainBadge
                 OffRoadDeckTab.TRAIL -> if (isRecordingTrail) "● $trailCount" else "$trailCount"
                 OffRoadDeckTab.WAYPOINTS -> "$waypointsCount"
+                OffRoadDeckTab.FUEL -> "${fuelRangeKm}كم"
                 OffRoadDeckTab.CHECKLIST -> "$checklistDoneCount/${OffRoadNavigationMath.checklistItems.size}"
             }
+            val fuelAlertBorder = tab == OffRoadDeckTab.FUEL && fuelStatus == FuelGuardStatus.TURN_BACK_NOW
             Surface(
                 modifier = Modifier
-                    .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onSelectTab(tab) }
                     .testTag("offroad_tab_${tab.id}"),
-                color = if (selected) palette.accent else palette.surface,
+                color = when {
+                    selected -> if (fuelAlertBorder) palette.danger else palette.accent
+                    fuelAlertBorder -> palette.danger.copy(alpha = 0.22f)
+                    else -> palette.surface
+                },
                 shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, if (selected) palette.accent else palette.border)
+                border = BorderStroke(
+                    width = if (fuelAlertBorder || selected) 1.3.dp else 1.dp,
+                    color = when {
+                        fuelAlertBorder -> palette.danger
+                        selected -> palette.accent
+                        else -> palette.border
+                    }
+                )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.labelAr,
-                        tint = if (selected) Color(0xFF0A0D12) else palette.accent,
+                        tint = if (selected) Color(0xFF0A0D12) else if (fuelAlertBorder) palette.danger else palette.accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -1159,8 +1272,7 @@ private fun OffRoadBottomDeckTabs(
                         text = "${tab.labelAr} ($badge)",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = if (selected) Color(0xFF0A0D12) else palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        maxLines = 1
                     )
                 }
             }
@@ -1365,6 +1477,8 @@ private fun OffRoadWaypointsAndSosTabContent(
     activeWaypointId: String?,
     palette: OffRoadPalette,
     onSavePreset: (OffRoadWaypointPreset) -> Unit,
+    onImportCoordinate: (labelAr: String, lat: Double, lon: Double) -> Unit,
+    onOpenQrSos: () -> Unit,
     onSelectWaypoint: (String) -> Unit,
     onDeleteWaypoint: (String) -> Unit
 ) {
@@ -1380,7 +1494,7 @@ private fun OffRoadWaypointsAndSosTabContent(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Emergency DMS / SOS Coordinates Card
+        // Emergency DMS / SOS Coordinates + Offline QR Share Card
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = palette.surface,
@@ -1412,32 +1526,58 @@ private fun OffRoadWaypointsAndSosTabContent(
                     )
                 }
                 Spacer(modifier = Modifier.width(8.dp))
-                Surface(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable {
-                            val payload = "موقعي الحالي (طوارئ):\nDMS: $dmsCoords\nGPS: $decimalCoords"
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            clipboard?.setPrimaryClip(ClipData.newPlainText("SOS Coordinates", payload))
-                            Toast.makeText(context, "تم نسخ إحداثيات الطوارئ ✓", Toast.LENGTH_SHORT).show()
-                        }
-                        .testTag("offroad_copy_sos_button"),
-                    color = palette.danger.copy(alpha = 0.22f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, palette.danger)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenQrSos)
+                            .testTag("offroad_open_qr_sos_button"),
+                        color = palette.accent,
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ الإحداثيات", tint = palette.danger, modifier = Modifier.size(18.dp))
-                        Text("نسخ SOS", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.QrCode2, contentDescription = "باركود QR", tint = Color(0xFF0A0D12), modifier = Modifier.size(18.dp))
+                            Text("باركود QR", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), color = Color(0xFF0A0D12))
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val payload = "موقعي الحالي (طوارئ):\nDMS: $dmsCoords\nGPS: $decimalCoords"
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("SOS Coordinates", payload))
+                                Toast.makeText(context, "تم نسخ إحداثيات الطوارئ ✓", Toast.LENGTH_SHORT).show()
+                            }
+                            .testTag("offroad_copy_sos_button"),
+                        color = palette.danger.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.danger)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = "نسخ الإحداثيات", tint = palette.danger, modifier = Modifier.size(18.dp))
+                            Text("نسخ SOS", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                        }
                     }
                 }
             }
         }
+
+        // Feature 2: Paste Friend's Coordinate or Google Maps Link Offline
+        OffRoadQuickCoordinateImportCard(
+            palette = palette,
+            onAddCoordinateTarget = onImportCoordinate
+        )
 
         // 1-Tap Preset Save Buttons
         Surface(
