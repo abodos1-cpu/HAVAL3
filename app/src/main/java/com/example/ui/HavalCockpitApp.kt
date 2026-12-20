@@ -99,6 +99,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val obdDtcClearState by viewModel.obdDtcClearState.collectAsStateWithLifecycle()
     val obdDtcAiExplainState by viewModel.obdDtcAiExplainState.collectAsStateWithLifecycle()
     val backupRestoreState by viewModel.backupRestoreState.collectAsStateWithLifecycle()
+    val roadHazards by viewModel.roadHazards.collectAsStateWithLifecycle()
+    val activeRoadHazardAlert by viewModel.activeRoadHazardAlert.collectAsStateWithLifecycle()
+    val pendingQuickHazardCapture by viewModel.pendingQuickHazardCapture.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
     var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.DEFAULT) }
@@ -108,6 +111,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
     var showObdDeviceDialog by remember { mutableStateOf(false) }
     var showObdDtcDialog by remember { mutableStateOf(false) }
+    var showRoadHazardsManagerDialog by remember { mutableStateOf(false) }
     var isOffRoadModeOpen by rememberSaveable { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
     var showNavAppPickerDialog by remember { mutableStateOf(false) }
@@ -566,6 +570,30 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             isPostFirstFrame = isPostFirstFrame,
                                             modifier = Modifier.fillMaxSize()
                                         )
+
+                                        if (!isEditLayoutMode && !isOffRoadModeOpen) {
+                                            com.example.ui.components.RoadHazardQuickActionBar(
+                                                savedCount = roadHazards.size,
+                                                radarEnabled = state.settings.roadHazardRadarEnabled,
+                                                hasGpsLock = state.telemetry.latitude != null && state.telemetry.longitude != null,
+                                                onQuickCaptureHazard = {
+                                                    if (!state.hasLocationPermission) {
+                                                        requestLocationPermissions()
+                                                        Toast.makeText(context, "يرجى تفعيل صلاحية GPS أولاً لحفظ نقطة التنبيه", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        val saved = viewModel.quickCaptureRoadHazardNow()
+                                                        if (!saved) {
+                                                            Toast.makeText(context, "بانتظار إشارة GPS لحفظ موقع التنبيه…", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    }
+                                                },
+                                                onOpenManager = { showRoadHazardsManagerDialog = true },
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(top = 6.dp, start = 8.dp)
+                                                    .zIndex(35f)
+                                            )
+                                        }
                                     }
 
                                     CockpitDestination.APPS -> {
@@ -931,6 +959,64 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .zIndex(80f)
+                            )
+                        }
+
+                        com.example.ui.components.RoadHazardApproachingBanner(
+                            alert = activeRoadHazardAlert,
+                            onDeleteFixedHazard = { id ->
+                                viewModel.deleteRoadHazard(id)
+                                Toast.makeText(context, "تم حذف النقطة بنجاح ✓", Toast.LENGTH_SHORT).show()
+                            },
+                            onDismissPass = viewModel::dismissActiveRoadHazardPass,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 60.dp, start = 14.dp, end = 14.dp)
+                                .zIndex(85f)
+                        )
+
+                        com.example.ui.components.RoadHazardQuickTypeBar(
+                            capture = pendingQuickHazardCapture,
+                            onSelectType = viewModel::updateCapturedHazardType,
+                            onSelectCameraSpeedLimit = viewModel::updateCapturedHazardSpeedLimit,
+                            onToggleBidirectional = viewModel::toggleRoadHazardBidirectional,
+                            onUndoCapture = { id ->
+                                viewModel.deleteRoadHazard(id)
+                                Toast.makeText(context, "تم التراجع وحذف النقطة", Toast.LENGTH_SHORT).show()
+                            },
+                            onDismiss = viewModel::dismissQuickHazardCaptureBar,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 86.dp, start = 14.dp, end = 14.dp)
+                                .zIndex(88f)
+                        )
+
+                        if (showRoadHazardsManagerDialog) {
+                            com.example.ui.components.RoadHazardsManagerDialog(
+                                hazards = roadHazards,
+                                currentLat = state.telemetry.latitude,
+                                currentLon = state.telemetry.longitude,
+                                radarEnabled = state.settings.roadHazardRadarEnabled,
+                                voiceEnabled = state.settings.roadHazardVoiceEnabled,
+                                backOffsetEnabled = state.settings.roadHazardBackOffsetEnabled,
+                                onToggleRadarEnabled = viewModel::setRoadHazardRadarEnabled,
+                                onToggleVoiceEnabled = viewModel::setRoadHazardVoiceEnabled,
+                                onToggleBackOffsetEnabled = viewModel::setRoadHazardBackOffsetEnabled,
+                                onQuickCaptureNow = {
+                                    if (!state.hasLocationPermission) {
+                                        requestLocationPermissions()
+                                        Toast.makeText(context, "يرجى تفعيل صلاحية GPS أولاً", Toast.LENGTH_SHORT).show()
+                                    } else if (!viewModel.quickCaptureRoadHazardNow()) {
+                                        Toast.makeText(context, "بانتظار إشارة GPS لحفظ موقع التنبيه…", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onToggleHazardBidirectional = viewModel::toggleRoadHazardBidirectional,
+                                onDeleteHazard = { id ->
+                                    viewModel.deleteRoadHazard(id)
+                                    Toast.makeText(context, "تم حذف نقطة التحذير", Toast.LENGTH_SHORT).show()
+                                },
+                                onImportHazardsJson = viewModel::importRoadHazardsFromJson,
+                                onDismiss = { showRoadHazardsManagerDialog = false }
                             )
                         }
                     }

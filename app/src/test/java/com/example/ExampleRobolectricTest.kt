@@ -270,4 +270,60 @@ class ExampleRobolectricTest {
         player.release()
         job.cancel()
     }
+
+    @Test
+    fun roadHazardShareableJsonAndVoiceFormattingWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val camera = com.example.data.telemetry.RoadHazardPoint(
+            id = "cam_1",
+            type = com.example.data.telemetry.RoadHazardType.SPEED_CAMERA,
+            labelAr = "كاميرا / ساهر",
+            latitude = 24.7100,
+            longitude = 46.6700,
+            bearingDeg = 15f,
+            bidirectional = false,
+            speedLimitKmh = 100,
+            streetHintAr = "طريق الملك فهد",
+            savedAtMillis = 123_456L
+        )
+        val bump = com.example.data.telemetry.RoadHazardPoint(
+            id = "bump_1",
+            type = com.example.data.telemetry.RoadHazardType.SPEED_BUMP,
+            labelAr = "مطب قوي",
+            latitude = 24.7200,
+            longitude = 46.6800,
+            bidirectional = true,
+            savedAtMillis = 223_456L
+        )
+
+        val packJson = com.example.data.telemetry.RoadHazardRadarMath.buildShareablePackJson(listOf(camera, bump))
+        val parsed = com.example.data.telemetry.RoadHazardRadarMath.deserializeHazards(packJson)
+        assertEquals(2, parsed.size)
+        assertEquals(com.example.data.telemetry.RoadHazardType.SPEED_CAMERA, parsed[0].type)
+        assertEquals(100, parsed[0].speedLimitKmh)
+        assertEquals("طريق الملك فهد", parsed[0].streetHintAr)
+        assertTrue(parsed[1].bidirectional)
+
+        val job = kotlinx.coroutines.SupervisorJob()
+        val announcer = com.example.data.audio.RoadHazardVoiceAnnouncer(
+            context = context,
+            scope = kotlinx.coroutines.CoroutineScope(job + kotlinx.coroutines.Dispatchers.Unconfined),
+            isAthkarBusy = { false },
+            onSpeechDuckActive = {}
+        )
+        val spoken = announcer.buildSpokenAlertArabic(
+            com.example.data.telemetry.ActiveRoadHazardAlert(
+                hazard = camera,
+                distanceMeters = 285,
+                warningRadiusMeters = 500,
+                isOverCameraLimit = true,
+                shouldPlayAudioNow = true,
+                alertEventToken = 1L
+            )
+        )
+        assertTrue(spoken.contains("كاميرا سرعة 100"))
+        assertTrue(spoken.contains("300 متر"))
+        announcer.release()
+        job.cancel()
+    }
 }

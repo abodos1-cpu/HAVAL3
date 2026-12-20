@@ -2311,4 +2311,125 @@ class ExampleUnitTest {
         assertTrue(queue.isPlayingKind(AthkarKind.RIDING))
         assertEquals(0, queue.pendingCount())
     }
+
+    @Test
+    fun personalRoadHazardRadarEngineAndBackOffsetWork() {
+        // 1. Speed-adaptive warning distances
+        assertEquals(150, com.example.data.telemetry.RoadHazardRadarMath.warningDistanceMetersForSpeed(35, com.example.data.telemetry.RoadHazardType.SPEED_BUMP))
+        assertEquals(260, com.example.data.telemetry.RoadHazardRadarMath.warningDistanceMetersForSpeed(70, com.example.data.telemetry.RoadHazardType.POTHOLE_UNPAVED))
+        assertEquals(420, com.example.data.telemetry.RoadHazardRadarMath.warningDistanceMetersForSpeed(110, com.example.data.telemetry.RoadHazardType.SPEED_BUMP))
+        assertEquals(500, com.example.data.telemetry.RoadHazardRadarMath.warningDistanceMetersForSpeed(115, com.example.data.telemetry.RoadHazardType.SPEED_CAMERA))
+
+        // 2. Smart Back-Offset pulls coordinate backward ~25-40m when moving, 0m when parked
+        val track = com.example.data.telemetry.RoadHazardTrackBuffer()
+        val baseLat = 24.7000
+        val baseLon = 46.6700
+        track.record(com.example.data.telemetry.RoadHazardGpsSample(baseLat, baseLon, 0f, 60, 1_000L))
+        // ~30m north (~0.00027 deg lat)
+        track.record(com.example.data.telemetry.RoadHazardGpsSample(baseLat + 0.00027, baseLon, 0f, 60, 2_800L))
+        val (backLat, _, offsetMeters) = track.resolveCaptureCoordinate(
+            currentLat = baseLat + 0.00027,
+            currentLon = baseLon,
+            currentBearingDeg = 0f,
+            speedKmh = 60,
+            enableBackOffset = true
+        )
+        assertTrue("Expected back-offset between 20m and 45m, got $offsetMeters", offsetMeters in 20..45)
+        assertEquals(baseLat, backLat, 0.00005)
+
+        val (parkedLat, _, parkedOffset) = track.resolveCaptureCoordinate(
+            currentLat = baseLat + 0.00027,
+            currentLon = baseLon,
+            currentBearingDeg = 0f,
+            speedKmh = 0,
+            enableBackOffset = true
+        )
+        assertEquals(0, parkedOffset)
+        assertEquals(baseLat + 0.00027, parkedLat, 0.000001)
+
+        // 3. Directional matching + forward cone + speed-camera conditional audio + once-per-pass cooldown
+        val evaluator = com.example.data.telemetry.RoadHazardRadarEvaluator(audioCooldownMillis = 120_000L)
+        val northCamera = com.example.data.telemetry.RoadHazardPoint(
+            id = "cam_north",
+            type = com.example.data.telemetry.RoadHazardType.SPEED_CAMERA,
+            labelAr = "كاميرا / ساهر",
+            latitude = 24.7100,
+            longitude = 46.6700,
+            bearingDeg = 0f,
+            bidirectional = false,
+            speedLimitKmh = 100
+        )
+
+        // Car 250m south of camera, heading SOUTH (180 deg) -> opposite lane, MUST NOT alert
+        val oppositeLane = evaluator.evaluate(
+            hazards = listOf(northCamera),
+            carLat = 24.70775,
+            carLon = 46.6700,
+            carBearingDeg = 180f,
+            speedKmh = 110,
+            nowMillis = 10_000L
+        )
+        assertNull(oppositeLane)
+
+        // Car 250m south of camera, heading NORTH (0 deg) at 80 km/h (under 100 limit) -> visual banner only, NO audio
+        val underLimit = evaluator.evaluate(
+            hazards = listOf(northCamera),
+            carLat = 24.70775,
+            carLon = 46.6700,
+            carBearingDeg = 0f,
+            speedKmh = 80,
+            nowMillis = 11_000L
+        )
+        assertNotNull(underLimit)
+        assertFalse(underLimit!!.isOverCameraLimit)
+        assertFalse(underLimit.shouldPlayAudioNow)
+
+        // Car speeds up to 108 km/h approaching camera (180m away) -> urgent audio alert fires ONCE
+        val overLimitFirst = evaluator.evaluate(
+            hazards = listOf(northCamera),
+            carLat = 24.70838,
+            carLon = 46.6700,
+            carBearingDeg = 0f,
+            speedKmh = 108,
+            nowMillis = 12_000L
+        )
+        assertNotNull(overLimitFirst)
+        assertTrue(overLimitFirst!!.isOverCameraLimit)
+        assertTrue(overLimitFirst.shouldPlayAudioNow)
+
+        // Next GPS tick closer (110m away) -> visual countdown still active, audio does NOT repeat
+        val overLimitSecond = evaluator.evaluate(
+            hazards = listOf(northCamera),
+            carLat = 24.7090,
+            carLon = 46.6700,
+            carBearingDeg = 0f,
+            speedKmh = 108,
+            nowMillis = 14_000L
+        )
+        assertNotNull(overLimitSecond)
+        assertFalse(overLimitSecond!!.shouldPlayAudioNow)
+        assertTrue(overLimitSecond.distanceMeters < overLimitFirst.distanceMeters)
+
+        // 4. Pure-Kotlin 25m deduplication merge
+        val bump = com.example.data.telemetry.RoadHazardPoint(
+            id = "bump_1",
+            type = com.example.data.telemetry.RoadHazardType.SPEED_BUMP,
+            labelAr = "مطب قوي",
+            latitude = 24.7200,
+            longitude = 46.6800,
+            bidirectional = true,
+            streetHintAr = "طريق الملك فهد",
+            savedAtMillis = 50_000L
+        )
+        val nearDuplicateCamera = northCamera.copy(
+            id = "cam_dup",
+            latitude = northCamera.latitude + 0.00005 // ~5.5m away -> deduplicated
+        )
+        val (merged, addedCount) = com.example.data.telemetry.RoadHazardRadarMath.mergeImportedHazards(
+            existing = listOf(northCamera),
+            imported = listOf(nearDuplicateCamera, bump)
+        )
+        assertEquals(1, addedCount)
+        assertEquals(2, merged.size)
+    }
 }

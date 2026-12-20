@@ -37,6 +37,7 @@ import com.example.data.audio.AthkarVoicePlayer
 import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
+import com.example.data.audio.RoadHazardVoiceAnnouncer
 import com.example.data.local.AppDatabase
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.MaintenanceRepository
@@ -72,6 +73,14 @@ import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
 import com.example.data.telemetry.OffRoadWaypointPreset
+import com.example.data.telemetry.ActiveRoadHazardAlert
+import com.example.data.telemetry.PendingQuickHazardCapture
+import com.example.data.telemetry.RoadHazardGpsSample
+import com.example.data.telemetry.RoadHazardPoint
+import com.example.data.telemetry.RoadHazardRadarEvaluator
+import com.example.data.telemetry.RoadHazardRadarMath
+import com.example.data.telemetry.RoadHazardTrackBuffer
+import com.example.data.telemetry.RoadHazardType
 import com.example.data.telemetry.SandExitReminderTracker
 import com.example.data.telemetry.ScreenPowerStateReceiver
 import com.example.data.telemetry.SystemConnectivityMonitor
@@ -256,6 +265,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         scope = viewModelScope,
         onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
     )
+    private val roadHazardVoiceAnnouncer = RoadHazardVoiceAnnouncer(
+        context = application,
+        scope = viewModelScope,
+        isAthkarBusy = { athkarVoicePlayer.isCurrentlyPlaying() },
+        onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
+    )
     private val screenPowerReceiver = ScreenPowerStateReceiver(
         context = application,
         onScreenOn = { viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOn() } },
@@ -348,6 +363,17 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val sandExitReminderTracker = SandExitReminderTracker()
     private var lastOffRoadTiltBeepMillis: Long = 0L
     private var lastOffRoadTrailPersistMillis: Long = 0L
+
+    // Personal Road Hazard Radar flows (isolated from CockpitUiState to keep HUD updates ultra-light)
+    private val roadHazardsFlow = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
+    val roadHazards: StateFlow<List<RoadHazardPoint>> = roadHazardsFlow.asStateFlow()
+    private val activeRoadHazardAlertFlow = MutableStateFlow<ActiveRoadHazardAlert?>(null)
+    val activeRoadHazardAlert: StateFlow<ActiveRoadHazardAlert?> = activeRoadHazardAlertFlow.asStateFlow()
+    private val pendingQuickHazardCaptureFlow = MutableStateFlow<PendingQuickHazardCapture?>(null)
+    val pendingQuickHazardCapture: StateFlow<PendingQuickHazardCapture?> = pendingQuickHazardCaptureFlow.asStateFlow()
+    private val roadHazardTrackBuffer = RoadHazardTrackBuffer()
+    private val roadHazardRadarEvaluator = RoadHazardRadarEvaluator()
+    private var quickHazardCaptureDismissJob: Job? = null
 
     private val travelRestTracker = TravelRestTracker()
 
@@ -660,6 +686,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         startTravelRestMonitor()
         observePeriodicTipsCacheAndAutoRefresh()
         observeOffRoadPersistenceAndTracking()
+        observeRoadHazardRadar()
     }
 
     private data class ObdConfigKey(
@@ -3369,6 +3396,242 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         backupRestoreStateFlow.value = BackupRestoreUiState.Idle
     }
 
+    // =========================================================================
+    // Personal Road Hazard Radar (Speed Bumps / Potholes / Unpaved / Cameras)
+    // =========================================================================
+
+    private fun observeRoadHazardRadar() {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.settingsFlow
+                .map { it.roadHazardsJson }
+                .distinctUntilChanged()
+                .collect { rawJson ->
+                    roadHazardsFlow.value = RoadHazardRadarMath.deserializeHazards(rawJson)
+                }
+        }
+
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(
+                telemetryManager.state,
+                prefsRepo.settingsFlow.map { s ->
+                    s.roadHazardRadarEnabled to s.roadHazardVoiceEnabled
+                }.distinctUntilChanged()
+            ) { telemetry, flags ->
+                Triple(telemetry, flags.first, flags.second)
+            }.collect { (telemetry, radarEnabled, voiceEnabled) ->
+                val lat = telemetry.latitude
+                val lon = telemetry.longitude
+                val now = System.currentTimeMillis()
+                val effectiveBearing = if (telemetry.speedKmh >= 6 || telemetry.hasLiveCompassSensor) {
+                    telemetry.compassBearingDeg
+                } else {
+                    null
+                }
+
+                if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
+                    roadHazardTrackBuffer.record(
+                        RoadHazardGpsSample(
+                            latitude = lat,
+                            longitude = lon,
+                            bearingDeg = effectiveBearing,
+                            speedKmh = telemetry.speedKmh,
+                            timestampMillis = now
+                        )
+                    )
+                }
+
+                val alert = roadHazardRadarEvaluator.evaluate(
+                    hazards = roadHazardsFlow.value,
+                    carLat = lat,
+                    carLon = lon,
+                    carBearingDeg = effectiveBearing,
+                    speedKmh = telemetry.speedKmh,
+                    nowMillis = now,
+                    radarEnabled = radarEnabled
+                )
+                activeRoadHazardAlertFlow.value = alert
+                if (alert != null && alert.shouldPlayAudioNow) {
+                    roadHazardVoiceAnnouncer.announceApproachingHazard(
+                        alert = alert,
+                        voiceEnabled = voiceEnabled
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scheduleQuickHazardBarAutoDismiss() {
+        quickHazardCaptureDismissJob?.cancel()
+        quickHazardCaptureDismissJob = viewModelScope.launch {
+            delay(6_500L)
+            pendingQuickHazardCaptureFlow.value = null
+        }
+    }
+
+    private fun persistRoadHazards(updated: List<RoadHazardPoint>) {
+        val capped = updated.take(RoadHazardRadarMath.MAX_SAVED_HAZARDS)
+        roadHazardsFlow.value = capped
+        val json = RoadHazardRadarMath.serializeHazards(capped)
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveRoadHazardsJson(json)
+        }
+    }
+
+    fun quickCaptureRoadHazardNow(): Boolean {
+        val tel = telemetryManager.state.value
+        val rawLat = tel.latitude
+        val rawLon = tel.longitude
+        if (rawLat == null || rawLon == null || !rawLat.isFinite() || !rawLon.isFinite()) {
+            return false
+        }
+        val settings = uiState.value.settings
+        val movingBearing = if (tel.speedKmh >= 10) tel.compassBearingDeg else null
+        val (savedLat, savedLon, offsetMeters) = roadHazardTrackBuffer.resolveCaptureCoordinate(
+            currentLat = rawLat,
+            currentLon = rawLon,
+            currentBearingDeg = movingBearing,
+            speedKmh = tel.speedKmh,
+            enableBackOffset = settings.roadHazardBackOffsetEnabled
+        )
+        val now = System.currentTimeMillis()
+        val id = "hz_$now"
+        val defaultBidirectional = tel.speedKmh < 18
+        val newHazard = RoadHazardPoint(
+            id = id,
+            type = RoadHazardType.SPEED_BUMP,
+            labelAr = RoadHazardType.SPEED_BUMP.labelAr,
+            latitude = savedLat,
+            longitude = savedLon,
+            bearingDeg = movingBearing,
+            bidirectional = defaultBidirectional,
+            speedLimitKmh = null,
+            streetHintAr = tel.currentStreetName.orEmpty().trim().take(48),
+            savedAtMillis = now
+        )
+        persistRoadHazards(listOf(newHazard) + roadHazardsFlow.value)
+        // Avoid immediately alerting for the point the driver literally just saved
+        roadHazardRadarEvaluator.dismissHazardPass(id)
+        roadHazardVoiceAnnouncer.playSavedConfirmationChime()
+
+        pendingQuickHazardCaptureFlow.value = PendingQuickHazardCapture(
+            hazardId = id,
+            type = newHazard.type,
+            bidirectional = newHazard.bidirectional,
+            speedLimitKmh = newHazard.speedLimitKmh,
+            appliedBackOffsetMeters = offsetMeters,
+            capturedAtMillis = now
+        )
+        scheduleQuickHazardBarAutoDismiss()
+        return true
+    }
+
+    fun updateCapturedHazardType(hazardId: String, type: RoadHazardType) {
+        val updated = roadHazardsFlow.value.map { item ->
+            if (item.id == hazardId) {
+                item.copy(
+                    type = type,
+                    labelAr = type.labelAr,
+                    speedLimitKmh = if (type == RoadHazardType.SPEED_CAMERA) {
+                        item.speedLimitKmh ?: type.defaultSpeedLimitKmh
+                    } else {
+                        null
+                    }
+                )
+            } else {
+                item
+            }
+        }
+        persistRoadHazards(updated)
+        pendingQuickHazardCaptureFlow.value?.takeIf { it.hazardId == hazardId }?.let { cur ->
+            pendingQuickHazardCaptureFlow.value = cur.copy(
+                type = type,
+                speedLimitKmh = if (type == RoadHazardType.SPEED_CAMERA) {
+                    cur.speedLimitKmh ?: type.defaultSpeedLimitKmh
+                } else {
+                    null
+                }
+            )
+            scheduleQuickHazardBarAutoDismiss()
+        }
+    }
+
+    fun updateCapturedHazardSpeedLimit(hazardId: String, speedLimitKmh: Int) {
+        val safeLimit = speedLimitKmh.coerceIn(30, 140)
+        val updated = roadHazardsFlow.value.map { item ->
+            if (item.id == hazardId) item.copy(speedLimitKmh = safeLimit) else item
+        }
+        persistRoadHazards(updated)
+        pendingQuickHazardCaptureFlow.value?.takeIf { it.hazardId == hazardId }?.let { cur ->
+            pendingQuickHazardCaptureFlow.value = cur.copy(speedLimitKmh = safeLimit)
+            scheduleQuickHazardBarAutoDismiss()
+        }
+    }
+
+    fun toggleRoadHazardBidirectional(hazardId: String) {
+        var newBi = false
+        val updated = roadHazardsFlow.value.map { item ->
+            if (item.id == hazardId) {
+                newBi = !item.bidirectional
+                item.copy(bidirectional = newBi)
+            } else {
+                item
+            }
+        }
+        persistRoadHazards(updated)
+        pendingQuickHazardCaptureFlow.value?.takeIf { it.hazardId == hazardId }?.let { cur ->
+            pendingQuickHazardCaptureFlow.value = cur.copy(bidirectional = newBi)
+            scheduleQuickHazardBarAutoDismiss()
+        }
+    }
+
+    fun deleteRoadHazard(hazardId: String) {
+        val updated = roadHazardsFlow.value.filterNot { it.id == hazardId }
+        persistRoadHazards(updated)
+        roadHazardRadarEvaluator.forgetHazard(hazardId)
+        if (activeRoadHazardAlertFlow.value?.hazard?.id == hazardId) {
+            activeRoadHazardAlertFlow.value = null
+        }
+        if (pendingQuickHazardCaptureFlow.value?.hazardId == hazardId) {
+            quickHazardCaptureDismissJob?.cancel()
+            pendingQuickHazardCaptureFlow.value = null
+        }
+    }
+
+    fun dismissActiveRoadHazardPass(hazardId: String) {
+        roadHazardRadarEvaluator.dismissHazardPass(hazardId)
+        if (activeRoadHazardAlertFlow.value?.hazard?.id == hazardId) {
+            activeRoadHazardAlertFlow.value = null
+        }
+    }
+
+    fun dismissQuickHazardCaptureBar() {
+        quickHazardCaptureDismissJob?.cancel()
+        pendingQuickHazardCaptureFlow.value = null
+    }
+
+    fun importRoadHazardsFromJson(rawJson: String): Int {
+        val parsed = RoadHazardRadarMath.deserializeHazards(rawJson)
+        if (parsed.isEmpty()) return 0
+        val (merged, addedCount) = RoadHazardRadarMath.mergeImportedHazards(roadHazardsFlow.value, parsed)
+        if (addedCount > 0) {
+            persistRoadHazards(merged)
+        }
+        return addedCount
+    }
+
+    fun setRoadHazardRadarEnabled(enabled: Boolean) {
+        if (!enabled) activeRoadHazardAlertFlow.value = null
+        viewModelScope.launch { prefsRepo.setRoadHazardRadarEnabled(enabled) }
+    }
+
+    fun setRoadHazardVoiceEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setRoadHazardVoiceEnabled(enabled) }
+    }
+
+    fun setRoadHazardBackOffsetEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setRoadHazardBackOffsetEnabled(enabled) }
+    }
+
     override fun onCleared() {
         super.onCleared()
         screenPowerReceiver.unregister()
@@ -3381,6 +3644,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         obdDtcJob?.cancel()
         obdDtcAiJob?.cancel()
         travelRestMonitorJob?.cancel()
+        delayedHomeExitWatcherJob?.cancel()
+        quickHazardCaptureDismissJob?.cancel()
         alertToneJob?.cancel()
         continuousTireAlarmJob?.cancel()
         overspeedLingerJob?.cancel()
@@ -3389,6 +3654,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         maintenanceBannerJob?.cancel()
         installSessionWatchdogJob?.cancel()
         athkarVoicePlayer.release()
+        roadHazardVoiceAnnouncer.release()
         obd2Manager.release()
         audioEngine.release()
         telemetryManager.release()

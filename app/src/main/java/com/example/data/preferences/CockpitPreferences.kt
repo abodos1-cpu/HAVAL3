@@ -583,6 +583,11 @@ data class CockpitSettings(
     val travelRestIntervalMinutes: Int = 120,
     // 3-day auto-refreshing AI tips & recurring owner observations cache
     val periodicTipsJson: String = "",
+    // Personal Road Hazard Radar (speed bumps, potholes, unpaved sections, speed cameras)
+    val roadHazardsJson: String = "",
+    val roadHazardRadarEnabled: Boolean = true,
+    val roadHazardVoiceEnabled: Boolean = true,
+    val roadHazardBackOffsetEnabled: Boolean = true,
     val periodicTipsLastRefreshMillis: Long = 0L,
     val periodicTipsVehicleKey: String = "",
     val periodicTipsModelUsed: String = ""
@@ -761,6 +766,10 @@ class CockpitPreferencesRepository(private val context: Context) {
         val PERIODIC_TIPS_LAST_REFRESH_MS = longPreferencesKey("periodic_tips_last_refresh_ms")
         val PERIODIC_TIPS_VEHICLE_KEY = stringPreferencesKey("periodic_tips_vehicle_key")
         val PERIODIC_TIPS_MODEL_USED = stringPreferencesKey("periodic_tips_model_used")
+        val ROAD_HAZARDS_JSON = stringPreferencesKey("road_hazards_json")
+        val ROAD_HAZARD_RADAR_ENABLED = booleanPreferencesKey("road_hazard_radar_enabled")
+        val ROAD_HAZARD_VOICE_ENABLED = booleanPreferencesKey("road_hazard_voice_enabled")
+        val ROAD_HAZARD_BACK_OFFSET_ENABLED = booleanPreferencesKey("road_hazard_back_offset_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1049,7 +1058,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             periodicTipsJson = prefs[Keys.PERIODIC_TIPS_JSON].orEmpty().take(65_536),
             periodicTipsLastRefreshMillis = (prefs[Keys.PERIODIC_TIPS_LAST_REFRESH_MS] ?: 0L).coerceAtLeast(0L),
             periodicTipsVehicleKey = prefs[Keys.PERIODIC_TIPS_VEHICLE_KEY].orEmpty().trim().take(140),
-            periodicTipsModelUsed = prefs[Keys.PERIODIC_TIPS_MODEL_USED].orEmpty().trim().take(48)
+            periodicTipsModelUsed = prefs[Keys.PERIODIC_TIPS_MODEL_USED].orEmpty().trim().take(48),
+            roadHazardsJson = prefs[Keys.ROAD_HAZARDS_JSON].orEmpty().take(65_536),
+            roadHazardRadarEnabled = prefs[Keys.ROAD_HAZARD_RADAR_ENABLED] ?: true,
+            roadHazardVoiceEnabled = prefs[Keys.ROAD_HAZARD_VOICE_ENABLED] ?: true,
+            roadHazardBackOffsetEnabled = prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] ?: true
         )
     }
 
@@ -2141,6 +2154,22 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun saveRoadHazardsJson(json: String) {
+        updatePrefs { it[Keys.ROAD_HAZARDS_JSON] = json.take(65_536) }
+    }
+
+    suspend fun setRoadHazardRadarEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ROAD_HAZARD_RADAR_ENABLED] = enabled }
+    }
+
+    suspend fun setRoadHazardVoiceEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ROAD_HAZARD_VOICE_ENABLED] = enabled }
+    }
+
+    suspend fun setRoadHazardBackOffsetEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] = enabled }
+    }
+
     suspend fun applyBackupSettings(restored: CockpitSettings) {
         updatePrefs { prefs ->
             prefs[Keys.ODOMETER_KM] = finiteDouble(restored.odometerKm, 42_500.0).coerceAtLeast(0.0)
@@ -2231,6 +2260,10 @@ class CockpitPreferencesRepository(private val context: Context) {
                 prefs[Keys.PHONE_TAB_MIGRATED] = true
                 prefs[Keys.VISIBLE_DOCK_TABS] = normalizeDockKeys(restored.visibleDockTabs).joinToString(",")
             }
+            prefs[Keys.ROAD_HAZARDS_JSON] = restored.roadHazardsJson.take(65_536)
+            prefs[Keys.ROAD_HAZARD_RADAR_ENABLED] = restored.roadHazardRadarEnabled
+            prefs[Keys.ROAD_HAZARD_VOICE_ENABLED] = restored.roadHazardVoiceEnabled
+            prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] = restored.roadHazardBackOffsetEnabled
         }
     }
 }

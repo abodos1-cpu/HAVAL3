@@ -310,6 +310,10 @@ object CockpitBackupManager {
         s.campLatitude?.let { put("campLatitude", it) }
         s.campLongitude?.let { put("campLongitude", it) }
         put("campLabelAr", s.campLabelAr)
+        put("roadHazardsJson", s.roadHazardsJson.take(65_536))
+        put("roadHazardRadarEnabled", s.roadHazardRadarEnabled)
+        put("roadHazardVoiceEnabled", s.roadHazardVoiceEnabled)
+        put("roadHazardBackOffsetEnabled", s.roadHazardBackOffsetEnabled)
         put("visibleDockTabs", JSONArray(s.visibleDockTabs))
     }
 
@@ -417,6 +421,10 @@ object CockpitBackupManager {
             campLatitude = if (validCamp) campLat else null,
             campLongitude = if (validCamp) campLon else null,
             campLabelAr = o.optString("campLabelAr", defaults.campLabelAr).trim().take(40).ifBlank { defaults.campLabelAr },
+            roadHazardsJson = o.optString("roadHazardsJson", "").take(65_536),
+            roadHazardRadarEnabled = o.optBoolean("roadHazardRadarEnabled", defaults.roadHazardRadarEnabled),
+            roadHazardVoiceEnabled = o.optBoolean("roadHazardVoiceEnabled", defaults.roadHazardVoiceEnabled),
+            roadHazardBackOffsetEnabled = o.optBoolean("roadHazardBackOffsetEnabled", defaults.roadHazardBackOffsetEnabled),
             visibleDockTabs = dockList
         )
     }
