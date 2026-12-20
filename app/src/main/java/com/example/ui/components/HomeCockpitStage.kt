@@ -49,6 +49,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddLocationAlt
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -162,6 +164,7 @@ import com.example.ui.theme.LocalCockpitAccent
 import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
+import com.example.ui.theme.StatusCaution
 import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.ThemeDecoratedIcon
@@ -230,6 +233,9 @@ fun HomeCockpitStage(
     onOpenThemes: () -> Unit = { onNavigate(CockpitDestination.CUSTOMIZE) },
     onOpenSmartLibrary: () -> Unit = {},
     onOpenOffRoadMode: () -> Unit = {},
+    roadHazardsCount: Int = 0,
+    onQuickCaptureRoadHazard: () -> Unit = {},
+    onOpenRoadHazardsManager: () -> Unit = {},
     availableStageHeightDp: Dp = 420.dp,
     availableStageWidthDp: Dp = 900.dp,
     isPostFirstFrame: Boolean = true,
@@ -278,7 +284,8 @@ fun HomeCockpitStage(
         settings.showHomeVehicleBadge,
         settings.showHomeThemesShortcut,
         settings.showHomeSmartLibrary,
-        settings.showHomeOffRoadShortcut
+        settings.showHomeOffRoadShortcut,
+        settings.showHomeRoadHazardShortcut
     ) {
         normalizeOrderedKeys(settings.homeMiddleWidgetsOrder, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
             .filter { key ->
@@ -291,6 +298,7 @@ fun HomeCockpitStage(
                     "themes_4k" -> settings.showHomeThemesShortcut
                     "smart_library" -> settings.showHomeSmartLibrary
                     "offroad_mode" -> settings.showHomeOffRoadShortcut
+                    "road_hazard" -> settings.showHomeRoadHazardShortcut
                     else -> false
                 }
             }
@@ -312,6 +320,7 @@ fun HomeCockpitStage(
         "themes_4k" -> settings.homeThemesShortcutScale
         "smart_library" -> settings.homeSmartLibraryScale
         "offroad_mode" -> settings.homeOffRoadShortcutScale
+        "road_hazard" -> settings.homeRoadHazardShortcutScale
         else -> 1.0f
     }
 
@@ -394,7 +403,11 @@ fun HomeCockpitStage(
                                         slotKey = key,
                                         zOrderIndex = idx,
                                         isEditMode = isEditLayoutMode,
-                                        allowDirectDragAnytime = (key == "smart_library" || key == "offroad_mode"),
+                                        allowDirectDragAnytime = (
+                                            key == "smart_library" ||
+                                                key == "offroad_mode" ||
+                                                key == "road_hazard"
+                                            ),
                                         isSelected = isEditLayoutMode && activeMiddleEditKey == key,
                                         accentColor = if (key == "vehicle_hero") accent.primary else middleAccent,
                                         canvasWidth = canvasW,
@@ -583,6 +596,27 @@ fun HomeCockpitStage(
                                                 availableHeight = slotH,
                                                 modifier = Modifier.fillMaxSize()
                                             )
+
+                                            "road_hazard" -> RoadHazardShortcutMiddleWidget(
+                                                savedCount = roadHazardsCount,
+                                                radarEnabled = settings.roadHazardRadarEnabled,
+                                                hasGpsLock = telemetry.latitude != null && telemetry.longitude != null,
+                                                glassColor = glassColor,
+                                                hudBackgroundAlpha = hudAlpha,
+                                                middleBarScale = middleScale,
+                                                scale = liveSlotScale,
+                                                isEditMode = isEditLayoutMode,
+                                                onLongPressEdit = {
+                                                    activeMiddleEditKey = key
+                                                    onBringMiddleWidgetToFront(key)
+                                                    onEnterEditLayoutMode()
+                                                },
+                                                onQuickCaptureRoadHazard = onQuickCaptureRoadHazard,
+                                                onOpenRoadHazardsManager = onOpenRoadHazardsManager,
+                                                availableWidth = slotW,
+                                                availableHeight = slotH,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
                                         }
                                     }
                                 }
@@ -739,6 +773,12 @@ private fun resolveBaseSizeForMiddleWidget(
         126.dp to 38.dp
     } else {
         116.dp to 36.dp
+    }
+
+    "road_hazard" -> if (isWideCanvas) {
+        168.dp to 42.dp
+    } else {
+        154.dp to 40.dp
     }
 
     else -> 180.dp to 120.dp
@@ -1346,6 +1386,7 @@ private fun HomeEditModeBar(
         if (!s.showHomeThemesShortcut) add("themes_4k" to "الثيمات 4K")
         if (!s.showHomeSmartLibrary) add("smart_library" to "المكتبة الذكية")
         if (!s.showHomeOffRoadShortcut) add("offroad_mode" to "وضع البر 4x4")
+        if (!s.showHomeRoadHazardShortcut) add("road_hazard" to "نقاط التحذير")
         if (!s.showHomeVehicleHero) add("vehicle_hero" to "السيارة")
         if (!s.showHomeSpeedometer) add("speedometer" to "عداد السرعة")
         if (!s.showHomePrayerWidget) add("prayer_qibla" to "مواقيت الصلاة")
@@ -1362,6 +1403,7 @@ private fun HomeEditModeBar(
         "themes_4k" to Pair("الثيمات 4K", Icons.Rounded.Wallpaper),
         "smart_library" to Pair("المكتبة الذكية", Icons.AutoMirrored.Rounded.MenuBook),
         "offroad_mode" to Pair("وضع البر 4x4", Icons.Rounded.Terrain),
+        "road_hazard" to Pair("نقاط التحذير", Icons.Rounded.WarningAmber),
         "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
         "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
         "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
@@ -1375,6 +1417,7 @@ private fun HomeEditModeBar(
         "themes_4k" -> s.homeThemesShortcutScale
         "smart_library" -> s.homeSmartLibraryScale
         "offroad_mode" -> s.homeOffRoadShortcutScale
+        "road_hazard" -> s.homeRoadHazardShortcutScale
         "vehicle_hero" -> s.homeCarScale
         "speedometer" -> s.speedometerCustomScale
         "prayer_qibla" -> s.homePrayerScale
@@ -2079,6 +2122,162 @@ private fun OffRoadShortcutMiddleWidget(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RoadHazardShortcutMiddleWidget(
+    savedCount: Int,
+    radarEnabled: Boolean,
+    hasGpsLock: Boolean,
+    glassColor: Color,
+    hudBackgroundAlpha: Float,
+    middleBarScale: Float,
+    scale: Float = 0.95f,
+    isEditMode: Boolean = false,
+    onLongPressEdit: (() -> Unit)? = null,
+    onQuickCaptureRoadHazard: () -> Unit,
+    onOpenRoadHazardsManager: () -> Unit,
+    availableWidth: Dp = 168.dp,
+    availableHeight: Dp = 42.dp,
+    modifier: Modifier = Modifier
+) {
+    val uiStyle = LocalCockpitUiStyle.current
+    val cardShape = uiStyle.cardShape(compact = true)
+    val sScale = clampMiddleWidgetScale(scale, "road_hazard")
+    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val highlightColor = if (hasGpsLock) StatusCaution else TextSecondary
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = modifier
+                .clip(cardShape)
+                .testTag("road_hazard_quick_action_bar")
+        ) {
+            val fitScale = minOf(availableWidth.value / 168f, availableHeight.value / 42f)
+                .coerceIn(0.36f, 2.85f)
+            val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
+            val hPad = (7f * eff).dp.coerceIn(3.dp, 20.dp)
+            val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
+            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
+            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
+            val fontSize = (11f * eff).coerceIn(6.5f, 28f).sp
+            val countFontSize = (10.5f * eff).coerceIn(6f, 26f).sp
+            val dotSize = (6.5f * eff).dp.coerceIn(4.dp, 16.dp)
+            val dividerWidth = (1f * eff.coerceIn(0.7f, 1.5f)).dp
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.18f).coerceIn(0.34f, 0.92f)),
+                shape = cardShape,
+                border = BorderStroke(
+                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
+                    color = highlightColor.copy(alpha = if (hasGpsLock) 0.78f else 0.45f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = highlightColor,
+                            isActive = false
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Primary 1-tap quick-save hazard area
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .then(
+                                if (!isEditMode) {
+                                    Modifier.combinedClickable(
+                                        onClick = onQuickCaptureRoadHazard,
+                                        onLongClick = onLongPressEdit
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = hPad, vertical = vPad)
+                            .testTag("road_hazard_quick_save_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        ThemeDecoratedIcon(
+                            imageVector = Icons.Rounded.AddLocationAlt,
+                            contentDescription = "حفظ نقطة تحذير سريعة على الطريق",
+                            tint = highlightColor,
+                            badgeMode = uiStyle.iconBadgeMode,
+                            iconSize = iconSize,
+                            containerSize = badgeSize
+                        )
+                        Spacer(modifier = Modifier.width((4f * eff).dp.coerceIn(2.dp, 10.dp)))
+                        Text(
+                            text = "حفظ تنبيه",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = fontSize,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Subtle vertical divider between quick save and manager count badge
+                    Box(
+                        modifier = Modifier
+                            .width(dividerWidth)
+                            .fillMaxHeight(0.62f)
+                            .background(highlightColor.copy(alpha = 0.30f))
+                    )
+
+                    // Compact status & count badge to open Road Hazards Manager
+                    Row(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .then(
+                                if (!isEditMode) {
+                                    Modifier.combinedClickable(
+                                        onClick = onOpenRoadHazardsManager,
+                                        onLongClick = onLongPressEdit
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = hPad, vertical = vPad)
+                            .testTag("road_hazard_open_manager_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy((4f * eff).dp.coerceIn(2.dp, 10.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(dotSize)
+                                .clip(CircleShape)
+                                .background(
+                                    if (radarEnabled && hasGpsLock) StatusOptimal
+                                    else if (radarEnabled) StatusCaution
+                                    else TextSecondary
+                                )
+                        )
+                        Text(
+                            text = "$savedCount",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = countFontSize,
+                                fontWeight = FontWeight.Black
+                            ),
+                            color = TextPrimary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }

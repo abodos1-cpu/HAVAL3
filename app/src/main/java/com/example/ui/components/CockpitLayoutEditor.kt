@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -504,6 +505,7 @@ fun CockpitLayoutEditorContent(
                     "themes_4k" to Triple("أيقونة الثيمات 4K", Icons.Rounded.Wallpaper, settings.showHomeThemesShortcut),
                     "smart_library" to Triple("أيقونة المكتبة الذكية والأذكار", Icons.AutoMirrored.Rounded.MenuBook, settings.showHomeSmartLibrary),
                     "offroad_mode" to Triple("زر اختصار وضع البر والكشتات 4x4", Icons.Rounded.Terrain, settings.showHomeOffRoadShortcut),
+                    "road_hazard" to Triple("زر نقاط التحذير (مطبات / رادارات)", Icons.Rounded.WarningAmber, settings.showHomeRoadHazardShortcut),
                     "speedometer" to Triple("عداد السرعة وحد الطريق", Icons.Rounded.Speed, settings.showHomeSpeedometer),
                     "prayer_qibla" to Triple("الصلاة القادمة واتجاه القبلة", Icons.Rounded.Mosque, settings.showHomePrayerWidget),
                     "weather_widget" to Triple("الطقس ودرجة الحرارة", Icons.Rounded.WbSunny, settings.showHomeWeatherWidget),

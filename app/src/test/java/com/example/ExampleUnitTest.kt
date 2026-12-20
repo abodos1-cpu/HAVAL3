@@ -736,30 +736,30 @@ class ExampleUnitTest {
 
         // 3. Middle-widget ordering, Z-order, free 2D coordinates & widened scale clamping
         assertEquals(
-            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
+            listOf("vehicle_hero", "weather_widget", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "road_hazard"),
             DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
         )
         val normalized = normalizeOrderedKeys(listOf("prayer_qibla", "invalid"), DEFAULT_HOME_MIDDLE_WIDGETS_ORDER)
         assertEquals(
-            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
+            listOf("prayer_qibla", "vehicle_hero", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "road_hazard"),
             normalized
         )
 
         val moved = moveOrderedKey(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "prayer_qibla", -1)
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
+            listOf("vehicle_hero", "prayer_qibla", "weather_widget", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "road_hazard"),
             moved
         )
 
         val swapped = swapOrderedKeys(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "speedometer", "vehicle_hero")
         assertEquals(
-            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode"),
+            listOf("speedometer", "weather_widget", "prayer_qibla", "vehicle_hero", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "road_hazard"),
             swapped
         )
 
         val broughtFront = bringKeyToEnd(DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, "weather_widget")
         assertEquals(
-            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "weather_widget"),
+            listOf("vehicle_hero", "prayer_qibla", "speedometer", "vehicle_badge", "themes_4k", "smart_library", "offroad_mode", "road_hazard", "weather_widget"),
             broughtFront
         )
 
@@ -767,8 +767,15 @@ class ExampleUnitTest {
         assertEquals(5.00f, clampMiddleWidgetScale(6.50f, "speedometer"), 0.001f)
         assertEquals(5.00f, clampMiddleWidgetScale(6.50f, "vehicle_hero"), 0.001f)
         assertEquals(2.80f, clampMiddleWidgetScale(6.50f, "prayer_qibla"), 0.001f)
+        assertEquals(0.40f, clampMiddleWidgetScale(0.10f, "road_hazard"), 0.001f)
+        assertEquals(2.80f, clampMiddleWidgetScale(5.00f, "road_hazard"), 0.001f)
         assertEquals(-0.65f, clampFreeWidgetOffsetFrac(-1.2f), 0.001f)
         assertEquals(1.65f, clampFreeWidgetOffsetFrac(2.4f), 0.001f)
+
+        val wideRoadHazardDefault = resolveDefaultMiddleWidgetPosition("road_hazard", isWide = true)
+        val compactRoadHazardDefault = resolveDefaultMiddleWidgetPosition("road_hazard", isWide = false)
+        assertTrue(wideRoadHazardDefault.first in 0.0f..1.0f && wideRoadHazardDefault.second in 0.0f..1.0f)
+        assertTrue(compactRoadHazardDefault.first in 0.0f..1.0f && compactRoadHazardDefault.second in 0.0f..1.0f)
 
         val wideWeatherDefault = resolveDefaultMiddleWidgetPosition("weather_widget", isWide = true)
         val wideCarDefault = resolveDefaultMiddleWidgetPosition("vehicle_hero", isWide = true)

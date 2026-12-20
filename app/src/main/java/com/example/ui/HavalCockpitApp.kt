@@ -565,35 +565,24 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                                 isEditLayoutMode = false
                                                 isOffRoadModeOpen = true
                                             },
+                                            roadHazardsCount = roadHazards.size,
+                                            onQuickCaptureRoadHazard = {
+                                                if (!state.hasLocationPermission) {
+                                                    requestLocationPermissions()
+                                                    Toast.makeText(context, "يرجى تفعيل صلاحية GPS أولاً لحفظ نقطة التنبيه", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    val saved = viewModel.quickCaptureRoadHazardNow()
+                                                    if (!saved) {
+                                                        Toast.makeText(context, "بانتظار إشارة GPS لحفظ موقع التنبيه…", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            },
+                                            onOpenRoadHazardsManager = { showRoadHazardsManagerDialog = true },
                                             availableStageHeightDp = (scaledMaxHeight - 132.dp).coerceAtLeast(220.dp),
                                             availableStageWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp - marginDp * 2).coerceAtLeast(280.dp),
                                             isPostFirstFrame = isPostFirstFrame,
                                             modifier = Modifier.fillMaxSize()
                                         )
-
-                                        if (!isEditLayoutMode && !isOffRoadModeOpen) {
-                                            com.example.ui.components.RoadHazardQuickActionBar(
-                                                savedCount = roadHazards.size,
-                                                radarEnabled = state.settings.roadHazardRadarEnabled,
-                                                hasGpsLock = state.telemetry.latitude != null && state.telemetry.longitude != null,
-                                                onQuickCaptureHazard = {
-                                                    if (!state.hasLocationPermission) {
-                                                        requestLocationPermissions()
-                                                        Toast.makeText(context, "يرجى تفعيل صلاحية GPS أولاً لحفظ نقطة التنبيه", Toast.LENGTH_SHORT).show()
-                                                    } else {
-                                                        val saved = viewModel.quickCaptureRoadHazardNow()
-                                                        if (!saved) {
-                                                            Toast.makeText(context, "بانتظار إشارة GPS لحفظ موقع التنبيه…", Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    }
-                                                },
-                                                onOpenManager = { showRoadHazardsManagerDialog = true },
-                                                modifier = Modifier
-                                                    .align(Alignment.TopStart)
-                                                    .padding(top = 6.dp, start = 8.dp)
-                                                    .zIndex(35f)
-                                            )
-                                        }
                                     }
 
                                     CockpitDestination.APPS -> {
