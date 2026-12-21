@@ -274,6 +274,7 @@ fun CustomizationScreen(
     onImportBackup: () -> Unit = {},
     onToggleHelpInquiryBadge: (Boolean) -> Unit = {},
     onStartFullInteractiveTour: () -> Unit = {},
+    onOpenTapExplainMode: () -> Unit = {},
     onOpenGuideAtStep: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -430,9 +431,6 @@ fun CustomizationScreen(
                             .clickable {
                                 val next = !inquiryActive
                                 onToggleHelpInquiryBadge(next)
-                                if (next) {
-                                    onStartFullInteractiveTour()
-                                }
                             }
                             .testTag("settings_header_inquiry_button"),
                         color = if (inquiryActive) StatusOptimal.copy(alpha = 0.22f) else accent.primary.copy(alpha = 0.16f),
@@ -987,13 +985,9 @@ fun CustomizationScreen(
             com.example.ui.components.InteractiveGuideSettingsCard(
                 helpInquiryBadgeEnabled = settings.helpInquiryBadgeEnabled,
                 cardGlassColor = cardGlassColor,
-                onToggleHelpInquiryBadge = { enabled ->
-                    onToggleHelpInquiryBadge(enabled)
-                    if (enabled) {
-                        onStartFullInteractiveTour()
-                    }
-                },
+                onToggleHelpInquiryBadge = onToggleHelpInquiryBadge,
                 onStartFullInteractiveTour = onStartFullInteractiveTour,
+                onOpenTapExplainMode = onOpenTapExplainMode,
                 onOpenGuideAtStep = onOpenGuideAtStep
             )
         }

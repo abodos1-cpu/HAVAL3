@@ -2629,6 +2629,47 @@ class ExampleUnitTest {
         // Settings search discovers the Interactive Guide / Inquiry card
         assertTrue(SettingsSearchHelper.matchingCardKeys("الشرح التفاعلي").contains(SettingsCardKey.INTERACTIVE_GUIDE))
         assertTrue(SettingsSearchHelper.matchingCardKeys("استعلام").contains(SettingsCardKey.INTERACTIVE_GUIDE))
+
+        // Real dynamic feature counts and Tap-to-Explain interactive hotspots
+        assertEquals(18, com.example.ui.components.CockpitFeatureCounts.speedometerStylesCount)
+        assertEquals(15, com.example.ui.components.CockpitFeatureCounts.readyThemesCount)
+        assertEquals(20, com.example.ui.components.CockpitFeatureCounts.backgroundScenesCount)
+        assertEquals(18, com.example.ui.components.CockpitFeatureCounts.accentThemesCount)
+
+        // Verify enriched steps highlight concrete features (speedometer styles, themes, swipe dock right)
+        assertTrue(steps.all { it.featureHighlightsAr.isNotEmpty() })
+        val homeStep = steps.first { it.id == com.example.ui.components.InteractiveTourStepId.COCKPIT_HOME }
+        assertTrue(homeStep.bulletsAr.any { it.contains("18") && it.contains("مطوّلاً") })
+        val appsStep = steps.first { it.id == com.example.ui.components.InteractiveTourStepId.APPS }
+        assertTrue(appsStep.bulletsAr.any { it.contains("لليمين") })
+        val settingsStep = steps.first { it.id == com.example.ui.components.InteractiveTourStepId.SETTINGS }
+        assertTrue(settingsStep.bulletsAr.any { it.contains("15") && it.contains("20") })
+
+        // Verify Tap-to-Explain hotspot catalog covers Home widgets + Dock tabs + Off-Road 4x4
+        val homeHotspots = com.example.ui.components.InteractiveHotspotCatalog.hotspotsForContext(
+            destination = com.example.ui.CockpitDestination.COCKPIT,
+            isOffRoadOpen = false
+        )
+        assertTrue(homeHotspots.any { it.targetId == "home_speedometer" })
+        assertTrue(homeHotspots.any { it.targetId == "home_road_hazard" })
+        assertTrue(homeHotspots.any { it.targetId == "home_themes_4k" })
+        assertTrue(homeHotspots.any { it.targetId == "dock_swipe_shortcuts" })
+        assertTrue(homeHotspots.any { it.targetId == "dock_apps" })
+
+        val offRoadHotspots = com.example.ui.components.InteractiveHotspotCatalog.hotspotsForContext(
+            destination = com.example.ui.CockpitDestination.COCKPIT,
+            isOffRoadOpen = true
+        )
+        assertTrue(offRoadHotspots.any { it.targetId == "offroad_fuel_guard" })
+
+        // Verify live anchor registry stores and removes real bounds cleanly
+        val registry = com.example.ui.components.InteractiveTourTargetRegistry()
+        val rect = androidx.compose.ui.geometry.Rect(10f, 20f, 210f, 180f)
+        registry.updateBounds("home_speedometer", rect)
+        assertEquals(rect, registry.boundsFor("home_speedometer"))
+        registry.removeBounds("home_speedometer")
+        assertNull(registry.boundsFor("home_speedometer"))
     }
 }
+
 

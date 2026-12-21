@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwipeRight
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Warning
@@ -125,6 +126,7 @@ data class InteractiveTourStep(
     val opensOffRoadContext: Boolean = false,
     val icon: ImageVector,
     val spotlightHintAr: String,
+    val featureHighlightsAr: List<String> = emptyList(),
     val gestureTips: List<InteractiveTourGestureTip> = emptyList()
 )
 
@@ -135,158 +137,234 @@ object InteractiveTourCatalog {
     /** Automatically close an active tour overlay if the vehicle accelerates to >= 25 km/h. */
     const val AUTO_CLOSE_DRIVING_SPEED_KMH: Int = 25
 
-    val steps: List<InteractiveTourStep> = listOf(
-        InteractiveTourStep(
-            id = InteractiveTourStepId.COCKPIT_HOME,
-            shortLabelAr = "الرئيسية",
-            titleAr = "الشاشة الرئيسية التفاعلية للقيادة",
-            summaryAr = "مركز التحكم اليومي: عداد السرعة الحي، الطقس، مواقيت الصلاة والقبلة، ومجسم سيارتك.",
-            bulletsAr = listOf(
-                "كل العناصر قابلة للنقل والتكبير بحرية كاملة لتناسب شاشة سيارتك.",
-                "الأزرار السريعة (المكتبة الذكية، وضع البر 4x4، وحفظ نقاط التحذير) قابلة للسحب بإصبع واحد في أي وقت.",
-                "اضغط مطوّلاً على أي عنصر للدخول لوضع التعديل وإظهار/إخفاء أو إعادة ضبط الترتيب."
+    val steps: List<InteractiveTourStep> by lazy {
+        val spCount = CockpitFeatureCounts.speedometerStylesCount
+        val themesCount = CockpitFeatureCounts.readyThemesCount
+        val bgCount = CockpitFeatureCounts.backgroundScenesCount
+        val accentCount = CockpitFeatureCounts.accentThemesCount
+        val carsCount = CockpitFeatureCounts.vehicleModelsCount
+        val quranCount = CockpitFeatureCounts.quranStationsCount
+        val fontsCount = CockpitFeatureCounts.fontPresetsCount
+
+        listOf(
+            InteractiveTourStep(
+                id = InteractiveTourStepId.COCKPIT_HOME,
+                shortLabelAr = "الرئيسية",
+                titleAr = "الشاشة الرئيسية التفاعلية ($spCount شكل عداد)",
+                summaryAr = "مركز القيادة اليومي: عداد السرعة القابل للتعديل بالضغط المطوّل، مجسم سيارتك 360°، الطقس، الصلاة والقبلة، والأزرار الحرة.",
+                bulletsAr = listOf(
+                    "عداد السرعة: اضغط عليه مطوّلاً لتعديل حجمه أو ألوانه أو اختيار شكله من بين $spCount شكلاً احترافياً (كلاسيكي، رياضي، فورمولا F1، توربو، HUD، دفع رباعي...).",
+                    "كل عناصر الشاشة (العداد، مجسم السيارة، الطقس، الصلاة، الأزرار السريعة) قابلة للنقل الحر والتكبير بإصبعين لتناسب شاشة سيارتك.",
+                    "مجسم سيارتك ثلاثي الأبعاد يدعم الدوران 360° بإصبعك مع اختيار من بين $carsCount موديلاً ولوناً."
+                ),
+                destination = CockpitDestination.COCKPIT,
+                icon = Icons.Rounded.Home,
+                spotlightHintAr = "جرّب زر «المس الأيقونات مباشرة» لتضغط على أي عنصر هنا ويشرح لك نفسه فوراً",
+                featureHighlightsAr = listOf(
+                    "$spCount شكل عداد سرعة",
+                    "ضغط مطوّل لتعديل العداد",
+                    "$carsCount موديل سيارة 360°",
+                    "نقل وتكبير حر بإصبعين"
+                ),
+                gestureTips = listOf(
+                    InteractiveTourGestureTip("ضغط مطوّل = تعديل الحجم والشكل", Icons.Rounded.TouchApp),
+                    InteractiveTourGestureTip("سحب حر بإصبع", Icons.Rounded.OpenWith),
+                    InteractiveTourGestureTip("تكبير/تصغير بإصبعين", Icons.Rounded.OpenInFull)
+                )
             ),
-            destination = CockpitDestination.COCKPIT,
-            icon = Icons.Rounded.Home,
-            spotlightHintAr = "أنت الآن في الشاشة الرئيسية — جرّب السحب والتكبير بعد إنهاء الشرح",
-            gestureTips = listOf(
-                InteractiveTourGestureTip("سحب حر بإصبع", Icons.Rounded.OpenWith),
-                InteractiveTourGestureTip("تكبير/تصغير بإصبعين", Icons.Rounded.OpenInFull),
-                InteractiveTourGestureTip("ضغط مطوّل للتعديل", Icons.Rounded.TouchApp)
+            InteractiveTourStep(
+                id = InteractiveTourStepId.ROAD_HAZARD_RADAR,
+                shortLabelAr = "نقاط التحذير",
+                titleAr = "رادار نقاط التحذير الشخصية على الطريق",
+                summaryAr = "احفظ المطبات القوية والحفر وكاميرات ساهر بضغطة واحدة ليحذرك التطبيق صوتياً قبل الوصول إليها.",
+                bulletsAr = listOf(
+                    "اضغط زر «حفظ تنبيه» في الشاشة الرئيسية عند مرورك بمطب أو حفرة أو رادار، وسيحفظ الإحداثي واتجاه السير تلقائياً.",
+                    "في كل مرة تمر بنفس الطريق لاحقاً، ينبّهك التطبيق بالصوت والبانر قبل النقطة بـ 150 إلى 500 متر حسب سرعتك بدون إزعاج في الاتجاه المعاكس.",
+                    "اضغط على عداد النقاط بجانب الزر لإدارة قائمتك أو مشاركتها، ويمكنك سحب الزر وتكبيره لأي زاوية في الشاشة بحرية كاملة."
+                ),
+                destination = CockpitDestination.COCKPIT,
+                icon = Icons.Rounded.WarningAmber,
+                spotlightHintAr = "زر «حفظ تنبيه» الحر يظهر على الشاشة الرئيسية ويمكنك نقله وتكبيره بحرية",
+                featureHighlightsAr = listOf(
+                    "مطب / حفرة / ساهر / رادار",
+                    "تنبيه صوتي 150-500م",
+                    "يميز اتجاه السير",
+                    "زر حر النقل والتكبير"
+                ),
+                gestureTips = listOf(
+                    InteractiveTourGestureTip("ضغطة واحدة = حفظ فوري", Icons.Rounded.TouchApp),
+                    InteractiveTourGestureTip("سحب حر لأي زاوية", Icons.Rounded.OpenWith),
+                    InteractiveTourGestureTip("تكبير/تصغير بإصبعين", Icons.Rounded.OpenInFull)
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.OFFROAD_4X4,
+                shortLabelAr = "وضع البر 4x4",
+                titleAr = "وضع البر والكشتات الاحترافي 4x4",
+                summaryAr = "لوحة برّية متكاملة تعمل 100% بدون إنترنت: حاسبة وقود العودة، مسار العودة للأسفلت، وميزان ميلان الطعوس.",
+                bulletsAr = listOf(
+                    "حاسبة وقود العودة (نقطة اللاعودة): أدخل مدى الطبلون (كم) أو المتبقي (لتر) أو نسبة التانكي أو اقرأه مباشرة من OBD، مع خصم GPS تلقائي وتنبيه قبل التعمق الزائد.",
+                    "مسار العودة ونقاط البر: سجّل أثرك بالـ GPS واحفظ «مدخل الأسفلت» و«المخيم» مع توجيه سهم البوصلة وبطاقة طوارئ SOS برمز QR.",
+                    "ميزان الميلان وتنبيه التنسيم: يراقب زاوية الطعوس وينبهك صوتياً عند الميلان الخطر أو عند نسيان نفخ الكفرات على الأسفلت."
+                ),
+                destination = CockpitDestination.COCKPIT,
+                opensOffRoadContext = true,
+                icon = Icons.Rounded.Terrain,
+                spotlightHintAr = "يُفتح بضغطة واحدة من زر «وضع البر 4x4» في الشاشة الرئيسية",
+                featureHighlightsAr = listOf(
+                    "100% بدون إنترنت",
+                    "وقود العودة (كم/لتر/%/OBD)",
+                    "خصم GPS تلقائي",
+                    "مسار العودة + QR طوارئ",
+                    "ميزان ميلان + تنبيه التنسيم"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.APPS,
+                shortLabelAr = "التطبيقات",
+                titleAr = "مشغّل التطبيقات واختصارات الشريط السفلي",
+                summaryAr = "شغّل جميع تطبيقات شاشة سيارتك بأزرار كبيرة، وأضف اختصاراً لأي تطبيق تريده مباشرة في الشريط السفلي!",
+                bulletsAr = listOf(
+                    "إضافة اختصارات لأي تطبيق: اسحب الشريط السفلي لليمين لتظهر صفحة إضافية بخانات (+) تضيف منها أي تطبيق (يوتيوب، سبوتيفاي، خرائط...) للوصول إليه من أي مكان.",
+                    "اضغط مطوّلاً على أي أيقونة في الشريط السفلي لتبديل مكانها أو استبدالها بتطبيق آخر أو إخفائها.",
+                    "يعرض جميع التطبيقات المثبّتة على شاشة السيارة بأيقونات كبيرة واضحة وسريعة اللمس."
+                ),
+                destination = CockpitDestination.APPS,
+                icon = Icons.Rounded.Apps,
+                spotlightHintAr = "اسحب الشريط السفلي لليمين الآن أو بعد الشرح لإضافة اختصارات تطبيقاتك المفضلة (+)",
+                featureHighlightsAr = listOf(
+                    "اسحب الشريط السفلي لليمين (+)",
+                    "تثبيت أي تطبيق كاختصار",
+                    "ضغط مطوّل لتبديل الأيقونات",
+                    "أزرار كبيرة للقيادة"
+                ),
+                gestureTips = listOf(
+                    InteractiveTourGestureTip("اسحب الشريط السفلي لليمين = اختصارات (+)", Icons.Rounded.SwipeRight),
+                    InteractiveTourGestureTip("ضغط مطوّل على أي تبويب = تعديله", Icons.Rounded.TouchApp)
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.NAVIGATION,
+                shortLabelAr = "الخرائط",
+                titleAr = "الخرائط المدمجة والملاحة السريعة",
+                summaryAr = "خريطة مدمجة وخريطة مصغرة عائمة، مع فتح مباشر لخرائط جوجل أو Waze بضغطة واحدة.",
+                bulletsAr = listOf(
+                    "خريطة مدمجة بأنماط متعددة (عادي، ليلي، أقمار صناعية) بالإضافة إلى خريطة مصغرة عائمة قابلة للتكبير من الشريط العلوي.",
+                    "اضغط مطوّلاً على أيقونة الخرائط في الشريط السفلي لاختيار تطبيق الملاحة الافتراضي (Google Maps، Waze، أو الخريطة المدمجة).",
+                    "احفظ موقع المنزل لبدء التوجيه للعودة للبيت بضغطة واحدة، بينما يعمل رادار نقاط التحذير بالخلفية."
+                ),
+                destination = CockpitDestination.NAVIGATION,
+                icon = Icons.Rounded.Map,
+                spotlightHintAr = "التبويب المعروض خلف البطاقة: بوابة الخرائط والملاحة",
+                featureHighlightsAr = listOf(
+                    "خريطة مدمجة + أقمار صناعية",
+                    "خريطة مصغرة عائمة",
+                    "دعم Google Maps وWaze",
+                    "زر العودة للمنزل"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.MEDIA_QURAN,
+                shortLabelAr = "القرآن",
+                titleAr = "القرآن الكريم ($quranCount إذاعة) والصوتيات والأذكار",
+                summaryAr = "بث مباشر لإذاعات القرآن الكريم ومشغّل ملفات صوتية محلية مع أذكار القيادة التلقائية.",
+                bulletsAr = listOf(
+                    "يضم $quranCount إذاعة قرآن كريم مباشرة (الحرم المكي، المسجد النبوي، وكبار القرّاء) تعمل في الخلفية أثناء الملاحة.",
+                    "يمكنك إضافة وتشغيل ملفاتك الصوتية المحلية للاستماع بدون إنترنت مع تحكم بالتكرار والعشوائي.",
+                    "المكتبة الذكية تشغّل أذكار الركوب والصباح والمساء تلقائياً دون أن تقاطعها تنبيهات الطريق."
+                ),
+                destination = CockpitDestination.MEDIA,
+                icon = Icons.AutoMirrored.Rounded.MenuBook,
+                spotlightHintAr = "التبويب المعروض خلف البطاقة: مشغّل القرآن الكريم والصوتيات",
+                featureHighlightsAr = listOf(
+                    "$quranCount إذاعة قرآن مباشرة",
+                    "ملفات صوتية بدون إنترنت",
+                    "أذكار صوتية تلقائية",
+                    "تشغيل في الخلفية"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.MAINTENANCE,
+                shortLabelAr = "الصيانة",
+                titleAr = "لوحة الصيانة الدورية ووثائق السيارة",
+                summaryAr = "متابعة ذكية لزيت المحرك والقير والفحمات والفلاتر بالكيلومترات، مع تذكير الوثائق الرسمية.",
+                bulletsAr = listOf(
+                    "يحسب العمر المتبقي لكل قطعة تلقائياً مع زيادة عداد الممشى بالـ GPS وينبّهك قبل موعد التغيير (عند 75% و90%).",
+                    "اضغط «تصفير» بعد كل صيانة لتوثيقها فوراً في السجل التاريخي مع التاريخ والممشى.",
+                    "تابع تواريخ انتهاء التأمين والفحص الدوري والاستمارة ليذكّرك التطبيق قبل انتهائها بوقت كافٍ."
+                ),
+                destination = CockpitDestination.MAINTENANCE,
+                icon = Icons.Rounded.Build,
+                spotlightHintAr = "التبويب المعروض خلف البطاقة: بطاقات الصيانة والسجل",
+                featureHighlightsAr = listOf(
+                    "زيت المحرك والقير والفحمات",
+                    "تصفير بضغطة + سجل تاريخي",
+                    "حساب تلقائي عبر GPS",
+                    "تذكير التأمين والاستمارة"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.VEHICLE_OBD,
+                shortLabelAr = "السيارة وOBD",
+                titleAr = "حالة السيارة 360° وفحص OBD-II الذكي",
+                summaryAr = "راقب حرارة المحرك والقير وضغط الكفرات TPMS وافحص أعطال السيارة مع شرح بالذكاء الاصطناعي.",
+                bulletsAr = listOf(
+                    "ربط مباشر بأجهزة OBD-II (بلوتوث أو واي فاي) مع اتصال تلقائي لقراءة حرارة المحرك والقير والبطارية ونسبة الوقود.",
+                    "فحص أكواد الأعطال (DTC) وشرح سبب كل عطل وحلّه بالعربية عبر الذكاء الاصطناعي، مع إمكانية مسح الكود بعد الإصلاح.",
+                    "تحكم مباشر بشكل عداد السرعة ($spCount شكلاً) وحجمه، مع زر دخول سريع لوضع البر 4x4."
+                ),
+                destination = CockpitDestination.VEHICLE,
+                icon = Icons.Rounded.DirectionsCar,
+                spotlightHintAr = "التبويب المعروض خلف البطاقة: حالة السيارة وفحص الحساسات وOBD",
+                featureHighlightsAr = listOf(
+                    "OBD-II بلوتوث وWi-Fi",
+                    "فحص ومسح الأعطال + AI",
+                    "ضغط الكفرات TPMS والحرارة",
+                    "$spCount شكل للعداد"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.PHONE,
+                shortLabelAr = "الاتصال",
+                titleAr = "لوحة الاتصال السريع أثناء القيادة",
+                summaryAr = "اتصل بأهم أرقامك وجهات الاتصال بأزرار ضخمة واضحة مع دعم البلوتوث والواتساب.",
+                bulletsAr = listOf(
+                    "لوحة أرقام كبيرة وسريعة الاستجابة مصممة للاستخدام السهل والآمن داخل السيارة.",
+                    "دعم الاتصال عبر بلوتوث السيارة واختصارات واتساب واختيار تطبيق الهاتف المفضل على الشاشة.",
+                    "يمكنك إظهار أو إخفاء التبويب أو نقله من الشريط السفلي في أي وقت."
+                ),
+                destination = CockpitDestination.PHONE,
+                icon = Icons.Rounded.Call,
+                spotlightHintAr = "التبويب المعروض خلف البطاقة: لوحة الاتصال السريع",
+                featureHighlightsAr = listOf(
+                    "أزرار اتصال ضخمة",
+                    "دعم البلوتوث وواتساب",
+                    "اختيار تطبيق الهاتف المفضل"
+                )
+            ),
+            InteractiveTourStep(
+                id = InteractiveTourStepId.SETTINGS,
+                shortLabelAr = "الإعدادات",
+                titleAr = "الإعدادات ($themesCount ثيماً و$bgCount خلفية) وأيقونة الاستعلام (?)",
+                summaryAr = "خصّص مظهر التطبيق بالكامل من الثيمات والخلفيات والألوان والخطوط والشفافية والوضع الليلي والنسخ الاحتياطي.",
+                bulletsAr = listOf(
+                    "المظهر والثيمات: يتوفر $themesCount ثيماً كاملاً جاهزاً، $bgCount خلفية ومشهداً (الرياض، العلا، دبي، الصحراء...)، $accentCount لون إضاءة، $spCount شكل عداد، و$fontsCount خطوط عربية.",
+                    "النظام والأمان: وضع ليلي تلقائي مع الغروب، فلتر راحة العين، تذكير استراحة السفر، النسخ الاحتياطي والاستعادة، وفحص التحديثات بضغطة واحدة.",
+                    "أيقونة الاستعلام (?): فعّلها من أعلى الإعدادات ليظهر زر «شرح ?» في كل التبويبات؛ عند الضغط عليه يمكنك لمس أي أيقونة مباشرة لشرحها فوراً!"
+                ),
+                destination = CockpitDestination.CUSTOMIZE,
+                icon = Icons.Rounded.Settings,
+                spotlightHintAr = "استخدم شريط البحث أعلى الإعدادات للوصول لأي ميزة في ثانية واحدة",
+                featureHighlightsAr = listOf(
+                    "$themesCount ثيم كامل جاهز",
+                    "$bgCount خلفية ومشهد",
+                    "$accentCount لون و$fontsCount خطوط",
+                    "وضع ليلي تلقائي",
+                    "نسخ احتياطي + بحث فوري"
+                )
             )
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.ROAD_HAZARD_RADAR,
-            shortLabelAr = "نقاط التحذير",
-            titleAr = "رادار نقاط التحذير الشخصية على الطريق",
-            summaryAr = "احفظ المطبات القوية والحفر والرادارات بضغطة واحدة ليحذرك التطبيق صوتياً قبل الوصول إليها.",
-            bulletsAr = listOf(
-                "اضغط زر «حفظ تنبيه» في الشاشة الرئيسية عند مرورك بمطب أو حفرة، وسيحفظ الإحداثي والاتجاه تلقائياً.",
-                "في كل مرة تمر بنفس الطريق لاحقاً، ينبهك التطبيق بالصوت والبانر قبل النقطة بـ 150 إلى 500 متر حسب سرعتك.",
-                "اضغط على رقم النقاط بجانب الزر لإدارة القائمة أو مشاركتها أو حذف أي نقطة، ويمكنك سحب الزر وتكبيره لأي مكان."
-            ),
-            destination = CockpitDestination.COCKPIT,
-            icon = Icons.Rounded.WarningAmber,
-            spotlightHintAr = "زر «حفظ تنبيه» الحر يظهر على الشاشة الرئيسية ويمكنك نقله وتكبيره بحرية",
-            gestureTips = listOf(
-                InteractiveTourGestureTip("ضغطة واحدة = حفظ فوري", Icons.Rounded.TouchApp),
-                InteractiveTourGestureTip("سحب حر لأي زاوية", Icons.Rounded.OpenWith)
-            )
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.OFFROAD_4X4,
-            shortLabelAr = "وضع البر 4x4",
-            titleAr = "وضع البر والكشتات الاحترافي 4x4",
-            summaryAr = "لوحة برّية كاملة تعمل 100% بدون إنترنت: ميزان ميلان، مسار العودة، وحاسبة وقود العودة.",
-            bulletsAr = listOf(
-                "مسار العودة ونقاط البر: سجّل أثرك بالـ GPS واحفظ مدخل الأسفلت والمخيم مع توجيه سهم البوصلة ومشاركة SOS بـ QR.",
-                "حاسبة وقود العودة (نقطة اللاعودة): أدخل مدى الطبلون بالكم أو اللتر أو النسبة (أو OBD مباشر) مع خصم GPS تلقائي وتنبيه قبل التعمّق الزائد.",
-                "ميزان الميلان وتنبيه التنسيم: يراقب زوايا الطعوس وينبهك صوتياً عند الميلان الخطر أو عند نسيان نفخ الكفرات على الأسفلت."
-            ),
-            destination = CockpitDestination.COCKPIT,
-            opensOffRoadContext = true,
-            icon = Icons.Rounded.Terrain,
-            spotlightHintAr = "يُفتح بضغطة واحدة من زر «وضع البر 4x4» في الشاشة الرئيسية"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.APPS,
-            shortLabelAr = "التطبيقات",
-            titleAr = "مشغّل تطبيقات شاشة السيارة",
-            summaryAr = "وصول سريع ومنظم لجميع التطبيقات المثبّتة على شاشة سيارتك بأزرار كبيرة واضحة.",
-            bulletsAr = listOf(
-                "اعرض وافتح تطبيقاتك المفضلة مثل يوتيوب، سبوتيفاي، أو تطبيقات السيارة بضغطة واحدة.",
-                "يمكنك تحديث قائمة التطبيقات في أي وقت بعد تثبيت تطبيقات جديدة على الشاشة.",
-                "مصمم بأيقونات كبيرة لتسهيل الاختيار السريع والآمن داخل السيارة."
-            ),
-            destination = CockpitDestination.APPS,
-            icon = Icons.Rounded.Apps,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: قائمة التطبيقات المثبّتة"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.NAVIGATION,
-            shortLabelAr = "الخرائط",
-            titleAr = "تبويب الخرائط والملاحة السريعة",
-            summaryAr = "شغّل تطبيق الملاحة المفضل لديك (خرائط جوجل، ويز، وغيرها) بضغطة واحدة مع العودة السريعة.",
-            bulletsAr = listOf(
-                "اختر تطبيق الخرائط الافتراضي المفضل لك ليفتح فوراً عند الضغط على تبويب الخرائط.",
-                "يدعم البحث الصوتي والوجهات السريعة والعودة السلسة إلى شاشة القيادة.",
-                "يعمل بالتوازي مع رادار نقاط التحذير وتنبيه السرعة في الخلفية."
-            ),
-            destination = CockpitDestination.NAVIGATION,
-            icon = Icons.Rounded.Map,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: بوابة الخرائط والملاحة"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.MEDIA_QURAN,
-            shortLabelAr = "القرآن",
-            titleAr = "القرآن الكريم والصوتيات والأذكار",
-            summaryAr = "استمع للقرآن الكريم أثناء القيادة مع دعم الأذكار الصوتية التلقائية عند الركوب والخروج من المنزل.",
-            bulletsAr = listOf(
-                "اختر القارئ والسورة وتحكم بالتشغيل بسهولة بأزرار مخصصة لشاشة السيارة.",
-                "المكتبة الذكية تضم أذكار الصباح والمساء ودعاء السفر والخروج من المنزل وتعمل تلقائياً بدون تعارض.",
-                "لا تقاطع التنبيهات المرورية الأذكار الصوتية أثناء قراءتها احترامًا لها."
-            ),
-            destination = CockpitDestination.MEDIA,
-            icon = Icons.AutoMirrored.Rounded.MenuBook,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: مشغّل القرآن الكريم"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.MAINTENANCE,
-            shortLabelAr = "الصيانة",
-            titleAr = "لوحة الصيانة الدورية ووثائق السيارة",
-            summaryAr = "تابع مواعيد تغيير الزيوت والفلاتر والكفرات بالكيلومترات مع سجل صيانة محفوظ.",
-            bulletsAr = listOf(
-                "أدخل قراءة عداد سيارتك (أو اترك التطبيق يزيدها تلقائياً مع مشي الـ GPS) لمتابعة العمر المتبقي لكل قطعة.",
-                "عند تغيير الزيت أو أي قطعة اضغط «تصفير» لتسجيلها تلقائياً في سجل الصيانة التاريخي.",
-                "يمكنك إضافة تذكيرات مخصصة ومتابعة تواريخ انتهاء الاستمارة والتأمين والفحص الدوري."
-            ),
-            destination = CockpitDestination.MAINTENANCE,
-            icon = Icons.Rounded.Build,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: بطاقات الصيانة والسجل"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.VEHICLE_OBD,
-            shortLabelAr = "السيارة وOBD",
-            titleAr = "حالة السيارة 360° وفحص OBD-II",
-            summaryAr = "استعرض مجسّم سيارتك التفاعلي وراقب حرارة المحرك والقير وضغط الإطارات وأكواد الأعطال.",
-            bulletsAr = listOf(
-                "لف مجسّم السيارة بلمسة إصبع وتابع قراءات الحرارة والضغط والبطارية في مكان واحد.",
-                "عند ربط قطعة OBD-II (بلوتوث أو واي فاي) تُقرأ بيانات المكينة والقير والبنزين والأعطال مباشرة.",
-                "يدعم فحص أكواد الأعطال (DTC) وشرحها بالعربية مع إمكانية مسح الأكواد بعد الإصلاح."
-            ),
-            destination = CockpitDestination.VEHICLE,
-            icon = Icons.Rounded.DirectionsCar,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: حالة السيارة وفحص الحساسات"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.PHONE,
-            shortLabelAr = "الاتصال",
-            titleAr = "لوحة الاتصال السريع أثناء القيادة",
-            summaryAr = "اتصل بأهم أرقامك وجهات الاتصال بأزرار كبيرة ومريحة بدون تشتيت.",
-            bulletsAr = listOf(
-                "لوحة أرقام واضحة وسريعة الاستجابة مخصصة لشاشات اللمس في السيارة.",
-                "وصول مباشر للمكالمات السريعة وجهات الاتصال المفضلة بضغطة واحدة.",
-                "يمكنك إظهار أو إخفاء التبويب من محرر التخطيط متى ما أردت."
-            ),
-            destination = CockpitDestination.PHONE,
-            icon = Icons.Rounded.Call,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: لوحة الاتصال السريع"
-        ),
-        InteractiveTourStep(
-            id = InteractiveTourStepId.SETTINGS,
-            shortLabelAr = "الإعدادات",
-            titleAr = "الإعدادات والتخصيص الكامل وأيقونة الاستعلام (?)",
-            summaryAr = "خصّص شكل الثيمات 4K والألوان والخطوط والشفافية، وتابع النسخ الاحتياطي والتحديثات.",
-            bulletsAr = listOf(
-                "استخدم شريط البحث أعلى الإعدادات للوصول لأي ميزة في ثانية واحدة.",
-                "من قسم «النظام والتحديثات ← الدليل التفاعلي» يمكنك تفعيل أيقونة الاستعلام (?) لتظهر في كل التبويبات.",
-                "عند تفعيل أيقونة (?) اضغط عليها داخل أي تبويب لشرحه فوراً، أو أعد تشغيل هذه الجولة في أي وقت."
-            ),
-            destination = CockpitDestination.CUSTOMIZE,
-            icon = Icons.Rounded.Settings,
-            spotlightHintAr = "التبويب المعروض خلف البطاقة: مركز الإعدادات والتخصيص"
         )
-    )
+    }
 
     fun shouldAutoLaunchFirstRunTour(
         tourCompleted: Boolean,
@@ -378,6 +456,7 @@ fun InteractiveAppTourOverlay(
     helpInquiryBadgeEnabled: Boolean,
     onSelectStepIndex: (Int) -> Unit,
     onToggleHelpInquiryBadge: (Boolean) -> Unit,
+    onEnterTapExplainMode: () -> Unit = {},
     onFinishOrDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -631,6 +710,33 @@ fun InteractiveAppTourOverlay(
                             color = TextPrimary
                         )
 
+                        // Key Features & Available Options Badges
+                        if (step.featureHighlightsAr.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                step.featureHighlightsAr.forEach { badge ->
+                                    Surface(
+                                        color = StatusOptimal.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, StatusOptimal.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = "✦ $badge",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = StatusOptimal,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Simplified Bullet Points Card
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
@@ -700,6 +806,40 @@ fun InteractiveAppTourOverlay(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // Interactive Tap-the-Icon Mode CTA
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(onClick = onEnterTapExplainMode)
+                                .testTag("tour_enter_tap_explain_mode_button"),
+                            color = accent.primary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, accent.primary.copy(alpha = 0.72f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.TouchApp,
+                                    contentDescription = "المس أي أيقونة مباشرة لشرحها",
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "جرّب الشرح باللمس المباشر — المس أي أيقونة على الشاشة لتشرح نفسها",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
 
@@ -862,6 +1002,7 @@ fun InteractiveGuideSettingsCard(
     cardGlassColor: Color,
     onToggleHelpInquiryBadge: (Boolean) -> Unit,
     onStartFullInteractiveTour: () -> Unit,
+    onOpenTapExplainMode: () -> Unit = {},
     onOpenGuideAtStep: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -991,6 +1132,38 @@ fun InteractiveGuideSettingsCard(
                         text = "بدء الجولة التفاعلية الكاملة لجميع التبويبات",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = ObsidianBlack
+                    )
+                }
+            }
+
+            // Secondary Action: Direct Tap-the-Icon Spotlight Mode on Home Cockpit
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenTapExplainMode)
+                    .testTag("settings_start_tap_explain_button"),
+                color = StatusOptimal.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, StatusOptimal)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.TouchApp,
+                        contentDescription = "وضع اللمس المباشر لشرح الأيقونات",
+                        tint = StatusOptimal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "وضع اللمس المباشر: اضغط على أي أيقونة لتشرح نفسها",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = StatusOptimal
                     )
                 }
             }

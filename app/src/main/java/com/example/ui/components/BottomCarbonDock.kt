@@ -418,7 +418,12 @@ fun BottomCarbonDock(
                                         onMoveEarlier = { onMoveDockTab(tab.key, -1) },
                                         onMoveLater = { onMoveDockTab(tab.key, 1) },
                                         onHideTab = { onSetDockTabVisible(tab.key, false) },
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .then(
+                                                if (tab.destination != null) Modifier.tourTarget("dock_${tab.key}")
+                                                else Modifier
+                                            )
                                     )
                                 }
                             } else {
@@ -450,7 +455,8 @@ fun BottomCarbonDock(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 1.dp),
+                        .padding(top = 1.dp)
+                        .tourTarget("dock_swipe_shortcuts"),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -661,7 +667,12 @@ private fun ConnectedAndroidBottomBarPage(
                                 onMoveEarlier = { onMoveDockTab(tab.key, -1) },
                                 onMoveLater = { onMoveDockTab(tab.key, 1) },
                                 onHideTab = { onSetDockTabVisible(tab.key, false) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(
+                                        if (tab.destination != null) Modifier.tourTarget("dock_${tab.key}")
+                                        else Modifier
+                                    )
                             )
                         }
                     } else {

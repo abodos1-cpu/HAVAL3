@@ -836,6 +836,7 @@ private fun FreeMiddleWidgetSlot(
         modifier = Modifier
             .offset { IntOffset(topLeftX, topLeftY) }
             .size(width = slotWidth, height = slotHeight)
+            .tourTarget("home_$slotKey")
             .zIndex(effectiveZ)
             // Direct 2-finger pinch resize on screen at any time (Normal Mode & Edit Mode)
             .pointerInput(slotKey) {

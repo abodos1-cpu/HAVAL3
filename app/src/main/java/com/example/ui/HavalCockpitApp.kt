@@ -67,8 +67,12 @@ import com.example.ui.components.FloatingMiniMapOverlay
 import com.example.ui.components.HomeCockpitStage
 import com.example.ui.components.InteractiveAppTourOverlay
 import com.example.ui.components.InteractiveHelpInquiryFab
+import com.example.ui.components.InteractiveTapExplainOverlay
 import com.example.ui.components.InteractiveTourCatalog
+import com.example.ui.components.InteractiveTourTargetRegistry
+import com.example.ui.components.LocalTourTargetRegistry
 import com.example.ui.components.MediaScreen
+import com.example.ui.components.tourTarget
 import com.example.ui.components.NavigationScreen
 import com.example.ui.components.Obd2DevicePickerDialog
 import com.example.ui.components.ObdDtcScannerDialog
@@ -119,9 +123,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showRoadHazardsManagerDialog by remember { mutableStateOf(false) }
     var isOffRoadModeOpen by rememberSaveable { mutableStateOf(false) }
     var isInteractiveTourOpen by rememberSaveable { mutableStateOf(false) }
+    var isTapExplainModeOpen by rememberSaveable { mutableStateOf(false) }
     var interactiveTourStepIndex by rememberSaveable { mutableIntStateOf(0) }
     var isFirstRunTourSession by rememberSaveable { mutableStateOf(false) }
     var hasEvaluatedFirstRunTour by rememberSaveable { mutableStateOf(false) }
+    val tourTargetRegistry = remember { InteractiveTourTargetRegistry() }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
     var showNavAppPickerDialog by remember { mutableStateOf(false) }
     var isChromeReady by remember { mutableStateOf(false) }
@@ -133,11 +139,25 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         val step = InteractiveTourCatalog.steps[safeIdx]
         showMiniMapOverlay = false
         isEditLayoutMode = false
+        isTapExplainModeOpen = false
         isFirstRunTourSession = firstRun
         interactiveTourStepIndex = safeIdx
         currentDestination = step.destination
         isOffRoadModeOpen = step.opensOffRoadContext
         isInteractiveTourOpen = true
+    }
+
+    fun openTapExplainForContext(
+        targetDestination: CockpitDestination = currentDestination,
+        openOffRoad: Boolean = isOffRoadModeOpen
+    ) {
+        showMiniMapOverlay = false
+        isEditLayoutMode = false
+        isInteractiveTourOpen = false
+        isFirstRunTourSession = false
+        currentDestination = targetDestination
+        isOffRoadModeOpen = openOffRoad
+        isTapExplainModeOpen = true
     }
 
     LaunchedEffect(isOffRoadModeOpen) {
@@ -181,13 +201,14 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    LaunchedEffect(isInteractiveTourOpen, state.telemetry.speedKmh) {
+    LaunchedEffect(isInteractiveTourOpen, isTapExplainModeOpen, state.telemetry.speedKmh) {
         if (
-            isInteractiveTourOpen &&
+            (isInteractiveTourOpen || isTapExplainModeOpen) &&
             InteractiveTourCatalog.shouldAutoCloseForDriving(state.telemetry.speedKmh)
         ) {
             val wasFirstRun = isFirstRunTourSession
             isInteractiveTourOpen = false
+            isTapExplainModeOpen = false
             isFirstRunTourSession = false
             if (wasFirstRun) {
                 viewModel.markInteractiveTourCompleted(true)
@@ -489,7 +510,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 val scaledMaxWidth = maxWidth / effectiveScale
                 val scaledMaxHeight = maxHeight / effectiveScale
 
-                CompositionLocalProvider(LocalDensity provides scaledDensity) {
+                CompositionLocalProvider(
+                    LocalDensity provides scaledDensity,
+                    LocalTourTargetRegistry provides tourTargetRegistry
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -515,6 +539,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         )
 
                         Column(modifier = Modifier.fillMaxSize()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .tourTarget("top_status_bar")
+                            ) {
                             TopStatusBar(
                                 clockDate = state.clockDate,
                                 weather = state.weather,
@@ -564,6 +593,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
                                 onRefreshWeather = viewModel::refreshWeather
                             )
+                            }
 
                             Box(
                                 modifier = Modifier
@@ -784,8 +814,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onToggleHelpInquiryBadge = { enabled ->
                                                 viewModel.setHelpInquiryBadgeEnabled(enabled)
                                                 if (enabled) {
-                                                    openInteractiveTourAtStep(targetIndex = 0, firstRun = false)
+                                                    openTapExplainForContext(
+                                                        targetDestination = CockpitDestination.COCKPIT,
+                                                        openOffRoad = false
+                                                    )
                                                 } else {
+                                                    isTapExplainModeOpen = false
                                                     Toast.makeText(
                                                         context,
                                                         "تم إيقاف أيقونة الاستعلام التفاعلي",
@@ -795,6 +829,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             },
                                             onStartFullInteractiveTour = {
                                                 openInteractiveTourAtStep(targetIndex = 0, firstRun = false)
+                                            },
+                                            onOpenTapExplainMode = {
+                                                openTapExplainForContext(
+                                                    targetDestination = CockpitDestination.COCKPIT,
+                                                    openOffRoad = false
+                                                )
                                             },
                                             onOpenGuideAtStep = { stepIdx ->
                                                 openInteractiveTourAtStep(targetIndex = stepIdx, firstRun = false)
@@ -1109,6 +1149,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         AnimatedVisibility(
                             visible = state.settings.helpInquiryBadgeEnabled &&
                                 !isInteractiveTourOpen &&
+                                !isTapExplainModeOpen &&
                                 !isEditLayoutMode,
                             enter = fadeIn(),
                             exit = fadeOut(),
@@ -1119,14 +1160,38 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         ) {
                             InteractiveHelpInquiryFab(
                                 onClick = {
-                                    val contextualStep = InteractiveTourCatalog.resolveStepIndexForContext(
-                                        destination = currentDestination,
-                                        isOffRoadOpen = isOffRoadModeOpen
+                                    openTapExplainForContext(
+                                        targetDestination = currentDestination,
+                                        openOffRoad = isOffRoadModeOpen
                                     )
-                                    openInteractiveTourAtStep(targetIndex = contextualStep, firstRun = false)
                                 }
                             )
                         }
+
+                        InteractiveTapExplainOverlay(
+                            visible = isTapExplainModeOpen,
+                            currentDestination = currentDestination,
+                            isOffRoadOpen = isOffRoadModeOpen,
+                            speedKmh = state.telemetry.speedKmh,
+                            onJumpToTabContext = { targetDest, openOffRoad ->
+                                currentDestination = targetDest
+                                isOffRoadModeOpen = openOffRoad
+                            },
+                            onSwitchToFullGuidedTour = {
+                                val contextualStep = InteractiveTourCatalog.resolveStepIndexForContext(
+                                    destination = currentDestination,
+                                    isOffRoadOpen = isOffRoadModeOpen
+                                )
+                                openInteractiveTourAtStep(targetIndex = contextualStep, firstRun = false)
+                            },
+                            onDismiss = {
+                                isTapExplainModeOpen = false
+                                viewModel.markInteractiveTourCompleted(true)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(118f)
+                        )
 
                         InteractiveAppTourOverlay(
                             visible = isInteractiveTourOpen,
@@ -1143,6 +1208,16 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 isOffRoadModeOpen = step.opensOffRoadContext
                             },
                             onToggleHelpInquiryBadge = viewModel::setHelpInquiryBadgeEnabled,
+                            onEnterTapExplainMode = {
+                                val step = InteractiveTourCatalog.steps[
+                                    interactiveTourStepIndex.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+                                ]
+                                viewModel.markInteractiveTourCompleted(true)
+                                openTapExplainForContext(
+                                    targetDestination = step.destination,
+                                    openOffRoad = step.opensOffRoadContext
+                                )
+                            },
                             onFinishOrDismiss = {
                                 val wasFirstRun = isFirstRunTourSession
                                 isInteractiveTourOpen = false
@@ -1197,6 +1272,7 @@ private fun CockpitCustomizationTabHost(
     onImportBackup: () -> Unit,
     onToggleHelpInquiryBadge: (Boolean) -> Unit,
     onStartFullInteractiveTour: () -> Unit,
+    onOpenTapExplainMode: () -> Unit,
     onOpenGuideAtStep: (Int) -> Unit
 ) {
     CustomizationScreen(
@@ -1325,6 +1401,7 @@ private fun CockpitCustomizationTabHost(
         onImportBackup = onImportBackup,
         onToggleHelpInquiryBadge = onToggleHelpInquiryBadge,
         onStartFullInteractiveTour = onStartFullInteractiveTour,
+        onOpenTapExplainMode = onOpenTapExplainMode,
         onOpenGuideAtStep = onOpenGuideAtStep,
         modifier = Modifier.fillMaxSize()
     )
