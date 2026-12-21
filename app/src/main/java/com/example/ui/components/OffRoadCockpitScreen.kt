@@ -91,6 +91,7 @@ import com.example.data.telemetry.FuelGuardStatus
 import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.OffRoadChecklistGroup
 import com.example.data.telemetry.OffRoadFuelGuardCalculator
+import com.example.data.telemetry.OffRoadFuelInputMode
 import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
@@ -127,6 +128,13 @@ fun OffRoadCockpitScreen(
     checkedChecklistIds: Set<String>,
     showSandExitReminderBanner: Boolean,
     selectedTerrain: HavalTerrainId,
+    fuelInputMode: OffRoadFuelInputMode,
+    dashboardRangeInitialKm: Float,
+    dashboardRangeRemainingKm: Float,
+    remainingLitersInitial: Float,
+    remainingLiters: Float,
+    fuelAutoDecrementEnabled: Boolean,
+    fuelGpsDrivenKm: Float,
     manualFuelPercent: Int,
     tankLiters: Int,
     fuelMultiplier: SandFuelMultiplier,
@@ -147,6 +155,12 @@ fun OffRoadCockpitScreen(
     onResetChecklist: () -> Unit,
     onDismissSandExitReminder: () -> Unit,
     onSelectTerrain: (HavalTerrainId) -> Unit,
+    onChangeFuelInputMode: (OffRoadFuelInputMode) -> Unit,
+    onSetDashboardRangeKm: (Float) -> Unit,
+    onAdjustDashboardRangeKm: (Float) -> Unit,
+    onSetRemainingLiters: (Float) -> Unit,
+    onAdjustRemainingLiters: (Float) -> Unit,
+    onToggleFuelAutoDecrement: (Boolean) -> Unit,
     onChangeManualFuelPercent: (Int) -> Unit,
     onChangeTankLiters: (Int) -> Unit,
     onChangeFuelMultiplier: (SandFuelMultiplier) -> Unit,
@@ -211,6 +225,13 @@ fun OffRoadCockpitScreen(
         effectiveFuelPct,
         tankLiters,
         fuelMultiplier,
+        fuelInputMode,
+        telemetry.isObdConnected,
+        dashboardRangeRemainingKm,
+        dashboardRangeInitialKm,
+        remainingLiters,
+        remainingLitersInitial,
+        fuelGpsDrivenKm,
         telemetry.latitude,
         telemetry.longitude,
         waypoints,
@@ -223,7 +244,14 @@ fun OffRoadCockpitScreen(
             currentLat = telemetry.latitude,
             currentLon = telemetry.longitude,
             waypoints = waypoints,
-            trailPoints = trailPoints
+            trailPoints = trailPoints,
+            inputMode = fuelInputMode,
+            isObdLiveFuel = telemetry.isObdConnected,
+            dashboardRangeRemainingKm = dashboardRangeRemainingKm,
+            dashboardRangeInitialKm = dashboardRangeInitialKm,
+            remainingLitersInput = remainingLiters,
+            remainingLitersInitial = remainingLitersInitial,
+            gpsDrivenSinceResetKm = fuelGpsDrivenKm
         )
     }
 
@@ -416,8 +444,17 @@ fun OffRoadCockpitScreen(
                         OffRoadDeckTab.FUEL -> OffRoadFuelGuardTabContent(
                             report = fuelGuardReport,
                             isObdLiveFuel = telemetry.isObdConnected,
+                            selectedInputMode = fuelInputMode,
                             selectedMultiplier = fuelMultiplier,
+                            autoDecrementEnabled = fuelAutoDecrementEnabled,
+                            hasGpsLock = telemetry.hasGpsLock,
                             palette = palette,
+                            onChangeInputMode = onChangeFuelInputMode,
+                            onSetDashboardRangeKm = onSetDashboardRangeKm,
+                            onAdjustDashboardRangeKm = onAdjustDashboardRangeKm,
+                            onSetRemainingLiters = onSetRemainingLiters,
+                            onAdjustRemainingLiters = onAdjustRemainingLiters,
+                            onToggleAutoDecrement = onToggleFuelAutoDecrement,
                             onChangeFuelPercent = onChangeManualFuelPercent,
                             onChangeTankLiters = onChangeTankLiters,
                             onChangeMultiplier = onChangeFuelMultiplier

@@ -2107,6 +2107,121 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.data.telemetry.FuelGuardStatus.TURN_BACK_NOW, turnBackFuel.status)
         assertEquals(0f, turnBackFuel.extraOutboundMarginKm, 0.01f)
+
+        // Direct Dashboard Range (km) mode: 420 km on dashboard / 1.8 heavy sand = 233.3 km sand range
+        val dashHeavy = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 10, // ignored in dashboard range mode when OBD is not connected
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.8000,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.DASHBOARD_RANGE_KM,
+            isObdLiveFuel = false,
+            dashboardRangeRemainingKm = 420f,
+            dashboardRangeInitialKm = 420f
+        )
+        assertEquals(233.33f, dashHeavy.estimatedSandRangeKm, 0.5f)
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.SAFE, dashHeavy.status)
+
+        // Same 420 km in 4L (x2.2) -> ~190.9 km sand range
+        val dash4L = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 10,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.EXTREME_4L,
+            currentLat = 24.8000,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.DASHBOARD_RANGE_KM,
+            isObdLiveFuel = false,
+            dashboardRangeRemainingKm = 420f,
+            dashboardRangeInitialKm = 420f
+        )
+        assertEquals(190.9f, dash4L.estimatedSandRangeKm, 0.5f)
+
+        // Low dashboard range (40 km / 1.8 = 22.2 km sand range <= 25 km floor) -> TURN_BACK_NOW
+        val dashLow = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 80,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.7100,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.DASHBOARD_RANGE_KM,
+            isObdLiveFuel = false,
+            dashboardRangeRemainingKm = 40f,
+            dashboardRangeInitialKm = 420f
+        )
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.TURN_BACK_NOW, dashLow.status)
+
+        // Live OBD overrides Dashboard Range mode
+        val obdOverride = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 80,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.7100,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.DASHBOARD_RANGE_KM,
+            isObdLiveFuel = true,
+            dashboardRangeRemainingKm = 40f,
+            dashboardRangeInitialKm = 420f
+        )
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.SAFE, obdOverride.status)
+        assertTrue(obdOverride.estimatedSandRangeKm > 250f)
+
+        // Direct Remaining Liters mode: 50L at 21.6 L/100km (heavy sand) -> ~231.5 km sand range
+        val litersSafe = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 10,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.8000,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.REMAINING_LITERS,
+            isObdLiveFuel = false,
+            remainingLitersInput = 50f,
+            remainingLitersInitial = 60f
+        )
+        assertEquals(50f, litersSafe.remainingLiters, 0.01f)
+        assertEquals(231.48f, litersSafe.estimatedSandRangeKm, 0.6f)
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.SAFE, litersSafe.status)
+
+        // Low Remaining Liters (8L <= 10L critical floor) -> TURN_BACK_NOW
+        val litersLow = com.example.data.telemetry.OffRoadFuelGuardCalculator.evaluate(
+            fuelPercent = 80,
+            tankLiters = 80,
+            multiplier = com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND,
+            currentLat = 24.7100,
+            currentLon = 46.6700,
+            waypoints = listOf(asphaltWp),
+            trailPoints = emptyList(),
+            inputMode = com.example.data.telemetry.OffRoadFuelInputMode.REMAINING_LITERS,
+            isObdLiveFuel = false,
+            remainingLitersInput = 8f,
+            remainingLitersInitial = 60f
+        )
+        assertEquals(com.example.data.telemetry.FuelGuardStatus.TURN_BACK_NOW, litersLow.status)
+
+        // GPS Auto-Decrement Tracker: ignores sub-8m jitter & >500m teleports, deducts real motion x multiplier & liters
+        val gpsTracker = com.example.data.telemetry.OffRoadFuelGpsTracker()
+        val t0 = 1_700_000_000_000L
+        assertNull(gpsTracker.onGpsFix(24.70000, 46.67000, 25, com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND, 80, t0))
+        // ~2m jitter ignored
+        assertNull(gpsTracker.onGpsFix(24.70002, 46.67000, 25, com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND, 80, t0 + 2_000L))
+        // ~111m real movement at 35 km/h over 12s -> deducts 0.111 * 1.8 = ~0.20 km road-equivalent & ~0.024 L
+        val realStep = gpsTracker.onGpsFix(24.70100, 46.67000, 35, com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND, 80, t0 + 12_000L)
+        assertNotNull(realStep)
+        assertEquals(0.111f, realStep!!.deltaRealKm, 0.01f)
+        assertEquals(0.111f * 1.8f, realStep.roadEquivalentBurnedKm, 0.02f)
+        assertEquals(0.111f * (21.6f / 100f), realStep.litersBurned, 0.005f)
+        // >1 km GPS teleport ignored
+        assertNull(gpsTracker.onGpsFix(24.72000, 46.67000, 40, com.example.data.telemetry.SandFuelMultiplier.HEAVY_SAND, 80, t0 + 15_000L))
     }
 
     @Test

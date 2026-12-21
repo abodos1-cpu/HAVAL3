@@ -573,6 +573,16 @@ data class CockpitSettings(
     val offRoadWaypointsJson: String = "",
     val offRoadTrailJson: String = "",
     val offRoadTrailRecordingEnabled: Boolean = false,
+    val offRoadFuelInputModeId: String = "dashboard_km",
+    val offRoadDashboardRangeInitialKm: Float = 400f,
+    val offRoadDashboardRangeRemainingKm: Float = 400f,
+    val offRoadRemainingLitersInitial: Float = 60f,
+    val offRoadRemainingLiters: Float = 60f,
+    val offRoadManualFuelPercent: Int = 75,
+    val offRoadTankLiters: Int = 80,
+    val offRoadFuelMultiplierId: String = "heavy",
+    val offRoadFuelAutoDecrementEnabled: Boolean = true,
+    val offRoadFuelGpsDrivenKm: Float = 0f,
     // Auto Day/Night mode driven by Sunrise & Maghrib
     val autoDayNightEnabled: Boolean = false,
     val autoNightEyeComfortLevel: Float = 0.36f,
@@ -760,6 +770,16 @@ class CockpitPreferencesRepository(private val context: Context) {
         val OFFROAD_WAYPOINTS_JSON = stringPreferencesKey("offroad_waypoints_json")
         val OFFROAD_TRAIL_JSON = stringPreferencesKey("offroad_trail_json")
         val OFFROAD_TRAIL_RECORDING = booleanPreferencesKey("offroad_trail_recording")
+        val OFFROAD_FUEL_INPUT_MODE = stringPreferencesKey("offroad_fuel_input_mode")
+        val OFFROAD_DASHBOARD_RANGE_INITIAL_KM = floatPreferencesKey("offroad_dashboard_range_initial_km")
+        val OFFROAD_DASHBOARD_RANGE_REMAINING_KM = floatPreferencesKey("offroad_dashboard_range_remaining_km")
+        val OFFROAD_REMAINING_LITERS_INITIAL = floatPreferencesKey("offroad_remaining_liters_initial")
+        val OFFROAD_REMAINING_LITERS = floatPreferencesKey("offroad_remaining_liters")
+        val OFFROAD_MANUAL_FUEL_PERCENT = intPreferencesKey("offroad_manual_fuel_percent")
+        val OFFROAD_TANK_LITERS = intPreferencesKey("offroad_tank_liters")
+        val OFFROAD_FUEL_MULTIPLIER = stringPreferencesKey("offroad_fuel_multiplier")
+        val OFFROAD_FUEL_AUTO_DECREMENT = booleanPreferencesKey("offroad_fuel_auto_decrement")
+        val OFFROAD_FUEL_GPS_DRIVEN_KM = floatPreferencesKey("offroad_fuel_gps_driven_km")
         val AUTO_DAY_NIGHT_ENABLED = booleanPreferencesKey("auto_day_night_enabled")
         val AUTO_NIGHT_EYE_COMFORT = floatPreferencesKey("auto_night_eye_comfort")
         val AUTO_DAY_NIGHT_SWITCH_BG = booleanPreferencesKey("auto_day_night_switch_bg")
@@ -1056,6 +1076,16 @@ class CockpitPreferencesRepository(private val context: Context) {
             offRoadWaypointsJson = prefs[Keys.OFFROAD_WAYPOINTS_JSON].orEmpty().take(32_768),
             offRoadTrailJson = prefs[Keys.OFFROAD_TRAIL_JSON].orEmpty().take(96_000),
             offRoadTrailRecordingEnabled = prefs[Keys.OFFROAD_TRAIL_RECORDING] ?: false,
+            offRoadFuelInputModeId = prefs[Keys.OFFROAD_FUEL_INPUT_MODE] ?: "dashboard_km",
+            offRoadDashboardRangeInitialKm = finiteFloat(prefs[Keys.OFFROAD_DASHBOARD_RANGE_INITIAL_KM] ?: 400f, 400f).coerceIn(0f, 1500f),
+            offRoadDashboardRangeRemainingKm = finiteFloat(prefs[Keys.OFFROAD_DASHBOARD_RANGE_REMAINING_KM] ?: 400f, 400f).coerceIn(0f, 1500f),
+            offRoadRemainingLitersInitial = finiteFloat(prefs[Keys.OFFROAD_REMAINING_LITERS_INITIAL] ?: 60f, 60f).coerceIn(0f, 250f),
+            offRoadRemainingLiters = finiteFloat(prefs[Keys.OFFROAD_REMAINING_LITERS] ?: 60f, 60f).coerceIn(0f, 250f),
+            offRoadManualFuelPercent = (prefs[Keys.OFFROAD_MANUAL_FUEL_PERCENT] ?: 75).coerceIn(0, 100),
+            offRoadTankLiters = (prefs[Keys.OFFROAD_TANK_LITERS] ?: 80).coerceIn(40, 180),
+            offRoadFuelMultiplierId = prefs[Keys.OFFROAD_FUEL_MULTIPLIER] ?: "heavy",
+            offRoadFuelAutoDecrementEnabled = prefs[Keys.OFFROAD_FUEL_AUTO_DECREMENT] ?: true,
+            offRoadFuelGpsDrivenKm = finiteFloat(prefs[Keys.OFFROAD_FUEL_GPS_DRIVEN_KM] ?: 0f, 0f).coerceAtLeast(0f),
             autoDayNightEnabled = prefs[Keys.AUTO_DAY_NIGHT_ENABLED] ?: false,
             autoNightEyeComfortLevel = finiteFloat(prefs[Keys.AUTO_NIGHT_EYE_COMFORT] ?: 0.36f, 0.36f).coerceIn(0.10f, 0.50f),
             autoDayNightSwitchBackground = prefs[Keys.AUTO_DAY_NIGHT_SWITCH_BG] ?: false,
@@ -2112,6 +2142,50 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setOffRoadTrailRecordingEnabled(enabled: Boolean) {
         updatePrefs { it[Keys.OFFROAD_TRAIL_RECORDING] = enabled }
+    }
+
+    suspend fun saveOffRoadFuelState(
+        inputModeId: String? = null,
+        dashboardRangeInitialKm: Float? = null,
+        dashboardRangeRemainingKm: Float? = null,
+        remainingLitersInitial: Float? = null,
+        remainingLiters: Float? = null,
+        manualFuelPercent: Int? = null,
+        tankLiters: Int? = null,
+        multiplierId: String? = null,
+        autoDecrementEnabled: Boolean? = null,
+        gpsDrivenKm: Float? = null
+    ) {
+        updatePrefs { prefs ->
+            if (inputModeId != null) prefs[Keys.OFFROAD_FUEL_INPUT_MODE] = inputModeId
+            if (dashboardRangeInitialKm != null) {
+                prefs[Keys.OFFROAD_DASHBOARD_RANGE_INITIAL_KM] = finiteFloat(dashboardRangeInitialKm, 400f).coerceIn(0f, 1500f)
+            }
+            if (dashboardRangeRemainingKm != null) {
+                prefs[Keys.OFFROAD_DASHBOARD_RANGE_REMAINING_KM] = finiteFloat(dashboardRangeRemainingKm, 400f).coerceIn(0f, 1500f)
+            }
+            if (remainingLitersInitial != null) {
+                prefs[Keys.OFFROAD_REMAINING_LITERS_INITIAL] = finiteFloat(remainingLitersInitial, 60f).coerceIn(0f, 250f)
+            }
+            if (remainingLiters != null) {
+                prefs[Keys.OFFROAD_REMAINING_LITERS] = finiteFloat(remainingLiters, 60f).coerceIn(0f, 250f)
+            }
+            if (manualFuelPercent != null) {
+                prefs[Keys.OFFROAD_MANUAL_FUEL_PERCENT] = manualFuelPercent.coerceIn(0, 100)
+            }
+            if (tankLiters != null) {
+                prefs[Keys.OFFROAD_TANK_LITERS] = tankLiters.coerceIn(40, 180)
+            }
+            if (multiplierId != null) {
+                prefs[Keys.OFFROAD_FUEL_MULTIPLIER] = multiplierId
+            }
+            if (autoDecrementEnabled != null) {
+                prefs[Keys.OFFROAD_FUEL_AUTO_DECREMENT] = autoDecrementEnabled
+            }
+            if (gpsDrivenKm != null) {
+                prefs[Keys.OFFROAD_FUEL_GPS_DRIVEN_KM] = finiteFloat(gpsDrivenKm, 0f).coerceAtLeast(0f)
+            }
+        }
     }
 
     suspend fun setAutoDayNightEnabled(enabled: Boolean) {

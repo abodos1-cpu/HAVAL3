@@ -61,7 +61,9 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.OffRoadFuelGpsTracker
 import com.example.data.telemetry.OffRoadFuelGuardCalculator
+import com.example.data.telemetry.OffRoadFuelInputMode
 import com.example.data.telemetry.SandFuelMultiplier
 import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdDtcAiExplainUiState
@@ -354,15 +356,33 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val showSandExitReminderBanner: StateFlow<Boolean> = showSandExitReminderBannerFlow.asStateFlow()
     private val offRoadSelectedTerrainFlow = MutableStateFlow(HavalTerrainId.SOFT_SAND)
     val offRoadSelectedTerrain: StateFlow<HavalTerrainId> = offRoadSelectedTerrainFlow.asStateFlow()
+    private val offRoadFuelInputModeFlow = MutableStateFlow(OffRoadFuelInputMode.DASHBOARD_RANGE_KM)
+    val offRoadFuelInputMode: StateFlow<OffRoadFuelInputMode> = offRoadFuelInputModeFlow.asStateFlow()
+    private val offRoadDashboardRangeInitialKmFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM)
+    val offRoadDashboardRangeInitialKm: StateFlow<Float> = offRoadDashboardRangeInitialKmFlow.asStateFlow()
+    private val offRoadDashboardRangeRemainingKmFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM)
+    val offRoadDashboardRangeRemainingKm: StateFlow<Float> = offRoadDashboardRangeRemainingKmFlow.asStateFlow()
+    private val offRoadRemainingLitersInitialFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS)
+    val offRoadRemainingLitersInitial: StateFlow<Float> = offRoadRemainingLitersInitialFlow.asStateFlow()
+    private val offRoadRemainingLitersFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS)
+    val offRoadRemainingLiters: StateFlow<Float> = offRoadRemainingLitersFlow.asStateFlow()
+    private val offRoadFuelAutoDecrementEnabledFlow = MutableStateFlow(true)
+    val offRoadFuelAutoDecrementEnabled: StateFlow<Boolean> = offRoadFuelAutoDecrementEnabledFlow.asStateFlow()
+    private val offRoadFuelGpsDrivenKmFlow = MutableStateFlow(0f)
+    val offRoadFuelGpsDrivenKm: StateFlow<Float> = offRoadFuelGpsDrivenKmFlow.asStateFlow()
     private val offRoadManualFuelPercentFlow = MutableStateFlow(75)
     val offRoadManualFuelPercent: StateFlow<Int> = offRoadManualFuelPercentFlow.asStateFlow()
+    private var offRoadManualFuelPercentExact: Float = 75f
     private val offRoadTankLitersFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_HAVAL_H9_TANK_LITERS)
     val offRoadTankLiters: StateFlow<Int> = offRoadTankLitersFlow.asStateFlow()
     private val offRoadFuelMultiplierFlow = MutableStateFlow(SandFuelMultiplier.HEAVY_SAND)
     val offRoadFuelMultiplier: StateFlow<SandFuelMultiplier> = offRoadFuelMultiplierFlow.asStateFlow()
     private val sandExitReminderTracker = SandExitReminderTracker()
+    private val offRoadFuelGpsTracker = OffRoadFuelGpsTracker()
     private var lastOffRoadTiltBeepMillis: Long = 0L
     private var lastOffRoadTrailPersistMillis: Long = 0L
+    private var lastOffRoadFuelPersistMillis: Long = 0L
+    private var lastOffRoadFuelPersistedDrivenKm: Float = 0f
 
     // Personal Road Hazard Radar flows (isolated from CockpitUiState to keep HUD updates ultra-light)
     private val roadHazardsFlow = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
@@ -2975,6 +2995,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             offRoadWaypointsFlow.value = hydratedWaypoints
             activeOffRoadWaypointIdFlow.value = hydratedWaypoints.firstOrNull()?.id
             offRoadTrailPointsFlow.value = OffRoadNavigationMath.deserializeTrailPoints(initial.offRoadTrailJson)
+            offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.fromId(initial.offRoadFuelInputModeId)
+            offRoadDashboardRangeInitialKmFlow.value = initial.offRoadDashboardRangeInitialKm
+            offRoadDashboardRangeRemainingKmFlow.value = initial.offRoadDashboardRangeRemainingKm
+            offRoadRemainingLitersInitialFlow.value = initial.offRoadRemainingLitersInitial
+            offRoadRemainingLitersFlow.value = initial.offRoadRemainingLiters
+            offRoadManualFuelPercentFlow.value = initial.offRoadManualFuelPercent
+            offRoadManualFuelPercentExact = initial.offRoadManualFuelPercent.toFloat()
+            offRoadTankLitersFlow.value = initial.offRoadTankLiters
+            offRoadFuelMultiplierFlow.value = SandFuelMultiplier.fromId(initial.offRoadFuelMultiplierId)
+            offRoadFuelAutoDecrementEnabledFlow.value = initial.offRoadFuelAutoDecrementEnabled
+            offRoadFuelGpsDrivenKmFlow.value = initial.offRoadFuelGpsDrivenKm
+            lastOffRoadFuelPersistedDrivenKm = initial.offRoadFuelGpsDrivenKm
         }
 
         viewModelScope.launch(Dispatchers.Default) {
@@ -3038,6 +3070,57 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                             }
                         }
                     }
+                }
+
+                // Automatic GPS fuel decrement while driving off-road (when not connected to live OBD-II)
+                val shouldAutoDecrementFuel = !telemetry.isObdConnected &&
+                    offRoadFuelAutoDecrementEnabledFlow.value &&
+                    (offRoadActive || trailRecording)
+                if (shouldAutoDecrementFuel) {
+                    val lat = telemetry.latitude
+                    val lon = telemetry.longitude
+                    if (lat != null && lon != null) {
+                        val step = offRoadFuelGpsTracker.onGpsFix(
+                            latitude = lat,
+                            longitude = lon,
+                            speedKmh = telemetry.speedKmh,
+                            multiplier = offRoadFuelMultiplierFlow.value,
+                            tankLiters = offRoadTankLitersFlow.value,
+                            timestampMillis = now
+                        )
+                        if (step != null) {
+                            val newDrivenKm = offRoadFuelGpsDrivenKmFlow.value + step.deltaRealKm
+                            val newRemainingDashKm = (offRoadDashboardRangeRemainingKmFlow.value - step.roadEquivalentBurnedKm)
+                                .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
+                            val newRemainingLiters = (offRoadRemainingLitersFlow.value - step.litersBurned)
+                                .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
+                            offRoadManualFuelPercentExact = (offRoadManualFuelPercentExact - step.burnedTankPercent)
+                                .coerceIn(0f, 100f)
+                            val newManualPct = offRoadManualFuelPercentExact.roundToInt().coerceIn(0, 100)
+
+                            offRoadFuelGpsDrivenKmFlow.value = newDrivenKm
+                            offRoadDashboardRangeRemainingKmFlow.value = newRemainingDashKm
+                            offRoadRemainingLitersFlow.value = newRemainingLiters
+                            offRoadManualFuelPercentFlow.value = newManualPct
+
+                            val movedEnough = (newDrivenKm - lastOffRoadFuelPersistedDrivenKm) >= 0.5f
+                            val timeElapsed = (now - lastOffRoadFuelPersistMillis) >= 8_000L
+                            if (movedEnough || timeElapsed) {
+                                lastOffRoadFuelPersistMillis = now
+                                lastOffRoadFuelPersistedDrivenKm = newDrivenKm
+                                viewModelScope.launch(Dispatchers.IO) {
+                                    prefsRepo.saveOffRoadFuelState(
+                                        dashboardRangeRemainingKm = newRemainingDashKm,
+                                        remainingLiters = newRemainingLiters,
+                                        manualFuelPercent = newManualPct,
+                                        gpsDrivenKm = newDrivenKm
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    offRoadFuelGpsTracker.reset()
                 }
             }
         }
@@ -3125,16 +3208,115 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         offRoadSelectedTerrainFlow.value = terrain
     }
 
+    fun setOffRoadFuelInputMode(mode: OffRoadFuelInputMode) {
+        offRoadFuelInputModeFlow.value = mode
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(inputModeId = mode.id)
+        }
+    }
+
+    fun setOffRoadDashboardRangeKm(rangeKm: Float, resetGpsCounter: Boolean = true) {
+        val clamped = rangeKm.takeIf { it.isFinite() }
+            ?.coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
+            ?: OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM
+        offRoadDashboardRangeInitialKmFlow.value = clamped
+        offRoadDashboardRangeRemainingKmFlow.value = clamped
+        if (resetGpsCounter) {
+            offRoadFuelGpsDrivenKmFlow.value = 0f
+            lastOffRoadFuelPersistedDrivenKm = 0f
+            offRoadFuelGpsTracker.reset()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(
+                inputModeId = OffRoadFuelInputMode.DASHBOARD_RANGE_KM.id,
+                dashboardRangeInitialKm = clamped,
+                dashboardRangeRemainingKm = clamped,
+                gpsDrivenKm = if (resetGpsCounter) 0f else offRoadFuelGpsDrivenKmFlow.value
+            )
+        }
+        offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.DASHBOARD_RANGE_KM
+    }
+
+    fun adjustOffRoadDashboardRangeKm(deltaKm: Float) {
+        val next = (offRoadDashboardRangeRemainingKmFlow.value + deltaKm)
+            .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
+        val nextInitial = maxOf(offRoadDashboardRangeInitialKmFlow.value, next)
+        offRoadDashboardRangeRemainingKmFlow.value = next
+        offRoadDashboardRangeInitialKmFlow.value = nextInitial
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(
+                dashboardRangeInitialKm = nextInitial,
+                dashboardRangeRemainingKm = next
+            )
+        }
+    }
+
+    fun setOffRoadRemainingLiters(liters: Float, resetGpsCounter: Boolean = true) {
+        val clamped = liters.takeIf { it.isFinite() }
+            ?.coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
+            ?: OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS
+        offRoadRemainingLitersInitialFlow.value = clamped
+        offRoadRemainingLitersFlow.value = clamped
+        offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.REMAINING_LITERS
+        if (resetGpsCounter) {
+            offRoadFuelGpsDrivenKmFlow.value = 0f
+            lastOffRoadFuelPersistedDrivenKm = 0f
+            offRoadFuelGpsTracker.reset()
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(
+                inputModeId = OffRoadFuelInputMode.REMAINING_LITERS.id,
+                remainingLitersInitial = clamped,
+                remainingLiters = clamped,
+                gpsDrivenKm = if (resetGpsCounter) 0f else offRoadFuelGpsDrivenKmFlow.value
+            )
+        }
+    }
+
+    fun adjustOffRoadRemainingLiters(deltaLiters: Float) {
+        val next = (offRoadRemainingLitersFlow.value + deltaLiters)
+            .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
+        val nextInitial = maxOf(offRoadRemainingLitersInitialFlow.value, next)
+        offRoadRemainingLitersFlow.value = next
+        offRoadRemainingLitersInitialFlow.value = nextInitial
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(
+                remainingLitersInitial = nextInitial,
+                remainingLiters = next
+            )
+        }
+    }
+
+    fun setOffRoadFuelAutoDecrementEnabled(enabled: Boolean) {
+        offRoadFuelAutoDecrementEnabledFlow.value = enabled
+        if (!enabled) offRoadFuelGpsTracker.reset()
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(autoDecrementEnabled = enabled)
+        }
+    }
+
     fun setOffRoadManualFuelPercent(percent: Int) {
-        offRoadManualFuelPercentFlow.value = percent.coerceIn(5, 100)
+        val clamped = percent.coerceIn(0, 100)
+        offRoadManualFuelPercentFlow.value = clamped
+        offRoadManualFuelPercentExact = clamped.toFloat()
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(manualFuelPercent = clamped)
+        }
     }
 
     fun setOffRoadTankLiters(liters: Int) {
-        offRoadTankLitersFlow.value = liters.coerceIn(40, 180)
+        val clamped = liters.coerceIn(40, 180)
+        offRoadTankLitersFlow.value = clamped
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(tankLiters = clamped)
+        }
     }
 
     fun setOffRoadFuelMultiplier(multiplier: SandFuelMultiplier) {
         offRoadFuelMultiplierFlow.value = multiplier
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.saveOffRoadFuelState(multiplierId = multiplier.id)
+        }
     }
 
     fun selectActiveOffRoadWaypoint(id: String) {

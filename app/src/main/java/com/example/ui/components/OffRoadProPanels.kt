@@ -25,15 +25,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shield
@@ -66,6 +71,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -78,6 +85,7 @@ import com.example.data.telemetry.HavalH9TerrainAdvisor
 import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.OffRoadCoordinateParser
 import com.example.data.telemetry.OffRoadFuelGuardReport
+import com.example.data.telemetry.OffRoadFuelInputMode
 import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadSosFormatter
 import com.example.data.telemetry.OffRoadSosSituation
@@ -913,12 +921,22 @@ fun OffRoadFuelTurnBackBanner(
 fun OffRoadFuelGuardTabContent(
     report: OffRoadFuelGuardReport,
     isObdLiveFuel: Boolean,
+    selectedInputMode: OffRoadFuelInputMode,
     selectedMultiplier: SandFuelMultiplier,
+    autoDecrementEnabled: Boolean,
+    hasGpsLock: Boolean,
     palette: OffRoadPalette,
+    onChangeInputMode: (OffRoadFuelInputMode) -> Unit,
+    onSetDashboardRangeKm: (Float) -> Unit,
+    onAdjustDashboardRangeKm: (Float) -> Unit,
+    onSetRemainingLiters: (Float) -> Unit,
+    onAdjustRemainingLiters: (Float) -> Unit,
+    onToggleAutoDecrement: (Boolean) -> Unit,
     onChangeFuelPercent: (Int) -> Unit,
     onChangeTankLiters: (Int) -> Unit,
     onChangeMultiplier: (SandFuelMultiplier) -> Unit
 ) {
+    val context = LocalContext.current
     val statusColor = when (report.status) {
         FuelGuardStatus.SAFE -> palette.safe
         FuelGuardStatus.APPROACHING_LIMIT -> palette.caution
@@ -927,6 +945,46 @@ fun OffRoadFuelGuardTabContent(
     val progressRatio = if (report.estimatedSandRangeKm > 0f) {
         (report.requiredForSafeReturnKm / report.estimatedSandRangeKm).coerceIn(0f, 1f)
     } else 1f
+
+    val isDashboardMode = !isObdLiveFuel && selectedInputMode == OffRoadFuelInputMode.DASHBOARD_RANGE_KM
+    val isLitersMode = !isObdLiveFuel && selectedInputMode == OffRoadFuelInputMode.REMAINING_LITERS
+    var dashboardInputText by remember(report.dashboardRangeInitialKm) {
+        mutableStateOf(report.dashboardRangeRemainingKm.roundToInt().toString())
+    }
+    var litersInputText by remember(report.remainingLitersInitial) {
+        mutableStateOf(report.remainingLiters.roundToInt().toString())
+    }
+
+    fun applyTypedDashboardRange() {
+        val normalized = normalizeArabicAndPersianDigits(dashboardInputText).trim()
+        val parsed = normalized.toFloatOrNull()
+        if (parsed != null && parsed in 0f..1500f) {
+            onSetDashboardRangeKm(parsed)
+            Toast.makeText(
+                context,
+                "تم اعتماد مدى الطبلون (${parsed.roundToInt()} كم) ← بالرمل ≈ ${(parsed / selectedMultiplier.factor).roundToInt()} كم ✓",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(context, "أدخل رقم الكيلومترات من الطبلون (مثلاً 420)", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun applyTypedLiters() {
+        val normalized = normalizeArabicAndPersianDigits(litersInputText).trim().replace(',', '.')
+        val parsed = normalized.toFloatOrNull()
+        if (parsed != null && parsed in 0f..250f) {
+            onSetRemainingLiters(parsed)
+            val sandKm = ((parsed / report.sandConsumptionLPer100Km) * 100f).roundToInt()
+            Toast.makeText(
+                context,
+                "تم اعتماد الوقود (${String.format(Locale.US, "%.1f", parsed)} لتر) ← بالرمل ≈ $sandKm كم ✓",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            Toast.makeText(context, "أدخل عدد اللترات المتبقية (مثلاً 50 أو 80)", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Surface(
         modifier = Modifier
@@ -978,7 +1036,11 @@ fun OffRoadFuelGuardTabContent(
                 FuelMetricTile(
                     labelAr = "المدى بالرمل الآن",
                     valueAr = "${report.estimatedSandRangeKm.roundToInt()} كم",
-                    subAr = "${String.format(Locale.US, "%.1f", report.remainingLiters)} لتر متبقي",
+                    subAr = when {
+                        isDashboardMode -> "طبلون ${report.dashboardRangeRemainingKm.roundToInt()} كم • ≈ ${String.format(Locale.US, "%.0f", report.remainingLiters)} لتر"
+                        isLitersMode -> "${String.format(Locale.US, "%.1f", report.remainingLiters)} لتر متبقي"
+                        else -> "${String.format(Locale.US, "%.1f", report.remainingLiters)} لتر متبقي"
+                    },
                     color = palette.accent,
                     palette = palette,
                     modifier = Modifier.weight(1f)
@@ -1013,7 +1075,11 @@ fun OffRoadFuelGuardTabContent(
                         color = palette.textSecondary
                     )
                     Text(
-                        text = "صرفية الرمل ≈ ${String.format(Locale.US, "%.1f", report.sandConsumptionLPer100Km)} لتر/100كم",
+                        text = if (isDashboardMode) {
+                            "معامل الرمل ÷ ${selectedMultiplier.factor} (خصم تلقائي)"
+                        } else {
+                            "صرفية الرمل ≈ ${String.format(Locale.US, "%.1f", report.sandConsumptionLPer100Km)} لتر/100كم"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = palette.accent
                     )
@@ -1066,77 +1132,600 @@ fun OffRoadFuelGuardTabContent(
                 }
             }
 
-            // Fuel Level Control (Live OBD badge or Manual Quick Adjuster) & Tank Size
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            // Fuel Source Selector (Dashboard Range km vs Tank % — or Live OBD badge)
+            if (isObdLiveFuel) {
                 Surface(
-                    color = palette.surfaceElevated,
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.safe.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, palette.border)
+                    border = BorderStroke(1.dp, palette.safe.copy(alpha = 0.65f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Icon(Icons.Rounded.Speed, contentDescription = "قراءة OBD مباشرة", tint = palette.safe, modifier = Modifier.size(20.dp))
                         Text(
-                            text = if (isObdLiveFuel) "البنزين (OBD مباشر): ${report.fuelPercent}%" else "نسبة البنزين: ${report.fuelPercent}%",
+                            text = "البنزين (OBD مباشر من كمبيوتر السيارة): ${report.fuelPercent}% • تانكي ${report.tankLiters} لتر",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = palette.textPrimary
                         )
-                        if (!isObdLiveFuel) {
-                            listOf(-10, -5, +5, +10).forEach { delta ->
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OffRoadFuelInputMode.entries.forEach { mode ->
+                        val active = mode == selectedInputMode
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onChangeInputMode(mode) }
+                                .testTag("offroad_fuel_mode_${mode.id}"),
+                            color = if (active) palette.accentSoft else palette.surfaceElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, if (active) palette.accent else palette.border)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = mode.labelAr,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (active) palette.accent else palette.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isDashboardMode) {
+                // Direct Dashboard Range (km) Entry + Quick Adjusters + GPS Auto-Decrement
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.surfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "أدخل كم كيلو يمشيك البنزين حسب الطبلون:",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "المتبقي: ${report.dashboardRangeRemainingKm.roundToInt()} كم",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = palette.accent
+                            )
+                        }
+
+                        // Numeric Input + Apply + Full-Tank Refuel Reset
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = dashboardInputText,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() || it in '٠'..'٩' || it in '۰'..'۹' }.take(4)
+                                    dashboardInputText = filtered
+                                },
+                                singleLine = true,
+                                label = { Text("مدى الطبلون (كم)", style = MaterialTheme.typography.labelSmall) },
+                                placeholder = { Text("مثلاً 420") },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { applyTypedDashboardRange() }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = palette.accent,
+                                    unfocusedBorderColor = palette.border,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                    focusedLabelColor = palette.accent,
+                                    unfocusedLabelColor = palette.textSecondary,
+                                    cursorColor = palette.accent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("offroad_dashboard_range_input")
+                            )
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { applyTypedDashboardRange() }
+                                    .testTag("offroad_dashboard_range_apply_btn"),
+                                color = palette.accent,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "تطبيق مدى الطبلون", tint = Color(0xFF0A0D12), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "تطبيق",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color(0xFF0A0D12)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val fullKm = 600f
+                                        dashboardInputText = fullKm.roundToInt().toString()
+                                        onSetDashboardRangeKm(fullKm)
+                                        Toast.makeText(context, "تم تصفير العداد على تانكي فُل (600 كم) ✓", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("offroad_dashboard_range_refuel_btn"),
+                                color = palette.safe.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, palette.safe.copy(alpha = 0.7f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "تعبئة بنزين فُل", tint = palette.safe, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "فُل 600",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = palette.safe
+                                    )
+                                }
+                            }
+                        }
+
+                        // Quick +/- km Steppers & Common Dashboard Presets
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(-50f, -20f, +20f, +50f).forEach { delta ->
                                 Surface(
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { onChangeFuelPercent((report.fuelPercent + delta).coerceIn(5, 100)) }
-                                        .testTag("offroad_fuel_step_$delta"),
+                                        .clickable {
+                                            onAdjustDashboardRangeKm(delta)
+                                            val updated = (report.dashboardRangeRemainingKm + delta).coerceIn(0f, 1500f)
+                                            dashboardInputText = updated.roundToInt().toString()
+                                        }
+                                        .testTag("offroad_dash_step_${delta.roundToInt()}"),
                                     color = palette.accentSoft,
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.6f))
+                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.55f))
                                 ) {
                                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                                         Text(
-                                            text = if (delta > 0) "+$delta%" else "$delta%",
+                                            text = if (delta > 0f) "+${delta.roundToInt()} كم" else "${delta.roundToInt()} كم",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
                                             color = palette.accent
                                         )
                                     }
                                 }
                             }
-                        }
-                    }
-                }
 
-                // Tank Capacity Quick Selector (Haval H9 80L default)
-                listOf(80 to "تانكي H9 (80ل)", 70 to "70 لتر", 138 to "تانكيين (138ل)").forEach { (liters, label) ->
-                    val active = report.tankLiters == liters
-                    Surface(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { onChangeTankLiters(liters) }
-                            .testTag("offroad_tank_size_$liters"),
-                        color = if (active) palette.accentSoft else palette.surfaceElevated,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (active) palette.accent else palette.border)
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                            listOf(250f, 400f, 500f).forEach { presetKm ->
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            dashboardInputText = presetKm.roundToInt().toString()
+                                            onSetDashboardRangeKm(presetKm)
+                                        }
+                                        .testTag("offroad_dash_preset_${presetKm.roundToInt()}"),
+                                    color = palette.surface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, palette.border)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = "${presetKm.roundToInt()} كم",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = palette.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // GPS Auto-Decrement Status & Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleAutoDecrement(!autoDecrementEnabled) }
+                                    .testTag("offroad_fuel_auto_decrement_toggle"),
+                                color = if (autoDecrementEnabled) palette.safe.copy(alpha = 0.16f) else palette.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (autoDecrementEnabled) palette.safe else palette.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GpsFixed,
+                                        contentDescription = "الخصم التلقائي بـ GPS",
+                                        tint = if (autoDecrementEnabled) palette.safe else palette.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (autoDecrementEnabled) "خصم GPS تلقائي: شغّال" else "خصم GPS تلقائي: متوقف",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (autoDecrementEnabled) palette.safe else palette.textSecondary
+                                    )
+                                }
+                            }
+
                             Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (active) palette.accent else palette.textSecondary
+                                text = when {
+                                    !autoDecrementEnabled -> "المدى ثابت حتى تعدّله يدوياً"
+                                    report.gpsDrivenSinceResetKm >= 0.1f ->
+                                        "قطعت ${String.format(Locale.US, "%.1f", report.gpsDrivenSinceResetKm)} كم منذ الإدخال (من أصل ${report.dashboardRangeInitialKm.roundToInt()} كم)"
+                                    hasGpsLock -> "جاهز — سينقص المدى تلقائياً بمجرد تحرك السيارة"
+                                    else -> "بانتظار إشارة GPS للخصم التلقائي أثناء القيادة"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
+            } else if (isLitersMode) {
+                // Direct Remaining Liters Entry + Quick Adjusters + GPS Auto-Decrement
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.surfaceElevated,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.45f))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "أدخل كم لتر بنزين متوفر (التانكي / الجراكل):",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = palette.textPrimary
+                            )
+                            Text(
+                                text = "المتبقي: ${String.format(Locale.US, "%.1f", report.remainingLiters)} لتر",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = palette.accent
+                            )
+                        }
+
+                        // Numeric Liters Input + Apply + Full Tank (80L H9) Reset
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = litersInputText,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() || it in '٠'..'٩' || it in '۰'..'۹' || it == '.' || it == ',' }.take(5)
+                                    litersInputText = filtered
+                                },
+                                singleLine = true,
+                                label = { Text("الوقود المتبقي (لتر)", style = MaterialTheme.typography.labelSmall) },
+                                placeholder = { Text("مثلاً 60") },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = { applyTypedLiters() }),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = palette.accent,
+                                    unfocusedBorderColor = palette.border,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                    focusedLabelColor = palette.accent,
+                                    unfocusedLabelColor = palette.textSecondary,
+                                    cursorColor = palette.accent
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("offroad_liters_range_input")
+                            )
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { applyTypedLiters() }
+                                    .testTag("offroad_liters_range_apply_btn"),
+                                color = palette.accent,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "تطبيق اللترات المتبقية", tint = Color(0xFF0A0D12), modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "تطبيق",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = Color(0xFF0A0D12)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val fullLiters = report.tankLiters.toFloat()
+                                        litersInputText = fullLiters.roundToInt().toString()
+                                        onSetRemainingLiters(fullLiters)
+                                        Toast.makeText(context, "تم تصفير العداد على تانكي فُل (${fullLiters.roundToInt()} لتر) ✓", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("offroad_liters_refuel_btn"),
+                                color = palette.safe.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, palette.safe.copy(alpha = 0.7f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "تعبئة تانكي فُل باللتر", tint = palette.safe, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "فُل ${report.tankLiters}ل",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = palette.safe
+                                    )
+                                }
+                            }
+                        }
+
+                        // Quick +/- Liters Steppers & Common Presets
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(-10f, -5f, +5f, +10f).forEach { delta ->
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onAdjustRemainingLiters(delta)
+                                            val updated = (report.remainingLiters + delta).coerceIn(0f, 250f)
+                                            litersInputText = updated.roundToInt().toString()
+                                        }
+                                        .testTag("offroad_liters_step_${delta.roundToInt()}"),
+                                    color = palette.accentSoft,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.55f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = if (delta > 0f) "+${delta.roundToInt()} لتر" else "${delta.roundToInt()} لتر",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = palette.accent
+                                        )
+                                    }
+                                }
+                            }
+
+                            listOf(20f, 40f, 60f, 80f).forEach { presetL ->
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            litersInputText = presetL.roundToInt().toString()
+                                            onSetRemainingLiters(presetL)
+                                        }
+                                        .testTag("offroad_liters_preset_${presetL.roundToInt()}"),
+                                    color = palette.surface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, palette.border)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                        Text(
+                                            text = "${presetL.roundToInt()} لتر",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = palette.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // GPS Auto-Decrement Status & Toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onToggleAutoDecrement(!autoDecrementEnabled) }
+                                    .testTag("offroad_liters_auto_decrement_toggle"),
+                                color = if (autoDecrementEnabled) palette.safe.copy(alpha = 0.16f) else palette.surface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (autoDecrementEnabled) palette.safe else palette.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GpsFixed,
+                                        contentDescription = "الخصم التلقائي باللتر عبر GPS",
+                                        tint = if (autoDecrementEnabled) palette.safe else palette.textSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (autoDecrementEnabled) "خصم GPS تلقائي: شغّال" else "خصم GPS تلقائي: متوقف",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = if (autoDecrementEnabled) palette.safe else palette.textSecondary
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = when {
+                                    !autoDecrementEnabled -> "اللترات ثابتة حتى تعدّلها يدوياً"
+                                    report.gpsDrivenSinceResetKm >= 0.1f ->
+                                        "قطعت ${String.format(Locale.US, "%.1f", report.gpsDrivenSinceResetKm)} كم منذ الإدخال (من أصل ${String.format(Locale.US, "%.0f", report.remainingLitersInitial)} لتر)"
+                                    hasGpsLock -> "جاهز — سينقص عدد اللترات تلقائياً بمجرد تحرك السيارة"
+                                    else -> "بانتظار إشارة GPS للخصم التلقائي أثناء القيادة"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Tank % Control (Manual Quick Adjuster when not live OBD) & Tank Size
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!isObdLiveFuel) {
+                        Surface(
+                            color = palette.surfaceElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, palette.border)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "نسبة البنزين: ${report.fuelPercent}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = palette.textPrimary
+                                )
+                                listOf(-10, -5, +5, +10).forEach { delta ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onChangeFuelPercent((report.fuelPercent + delta).coerceIn(5, 100)) }
+                                            .testTag("offroad_fuel_step_$delta"),
+                                        color = palette.accentSoft,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, palette.accent.copy(alpha = 0.6f))
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                            Text(
+                                                text = if (delta > 0) "+$delta%" else "$delta%",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = palette.accent
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Tank Capacity Quick Selector (Haval H9 80L default)
+                    listOf(80 to "تانكي H9 (80ل)", 70 to "70 لتر", 138 to "تانكيين (138ل)").forEach { (liters, label) ->
+                        val active = report.tankLiters == liters
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onChangeTankLiters(liters) }
+                                .testTag("offroad_tank_size_$liters"),
+                            color = if (active) palette.accentSoft else palette.surfaceElevated,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (active) palette.accent else palette.border)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (active) palette.accent else palette.textSecondary
+                                )
+                            }
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+private fun normalizeArabicAndPersianDigits(input: String): String = buildString(input.length) {
+    input.forEach { ch ->
+        when (ch) {
+            in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+            in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+            else -> append(ch)
         }
     }
 }

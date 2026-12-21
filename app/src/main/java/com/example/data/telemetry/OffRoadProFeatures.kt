@@ -300,8 +300,19 @@ object OffRoadSosFormatter {
 }
 
 // =====================================================================
-// 5) Point of No Return — Desert Fuel Guard Calculator
+// 5) Point of No Return — Desert Fuel Guard Calculator & GPS Tracker
 // =====================================================================
+
+enum class OffRoadFuelInputMode(val id: String, val labelAr: String) {
+    DASHBOARD_RANGE_KM("dashboard_km", "مدى الطبلون (كم)"),
+    REMAINING_LITERS("remaining_liters", "المتبقي (لتر)"),
+    TANK_PERCENT("tank_percent", "نسبة التانكي (%)");
+
+    companion object {
+        fun fromId(id: String): OffRoadFuelInputMode =
+            entries.firstOrNull { it.id == id } ?: DASHBOARD_RANGE_KM
+    }
+}
 
 enum class SandFuelMultiplier(val id: String, val labelAr: String, val factor: Float) {
     LIGHT_SAND("light", "بر مفتوح (×1.5)", 1.5f),
@@ -321,9 +332,15 @@ enum class FuelGuardStatus(val titleAr: String) {
 }
 
 data class OffRoadFuelGuardReport(
+    val inputMode: OffRoadFuelInputMode,
+    val isObdLiveFuel: Boolean,
     val fuelPercent: Int,
     val tankLiters: Int,
     val remainingLiters: Float,
+    val remainingLitersInitial: Float,
+    val dashboardRangeRemainingKm: Float,
+    val dashboardRangeInitialKm: Float,
+    val gpsDrivenSinceResetKm: Float,
     val sandConsumptionLPer100Km: Float,
     val estimatedSandRangeKm: Float,
     val returnDistanceKm: Float,
@@ -335,9 +352,91 @@ data class OffRoadFuelGuardReport(
     val adviceAr: String
 )
 
+data class OffRoadFuelGpsStepResult(
+    val deltaRealKm: Float,
+    val roadEquivalentBurnedKm: Float,
+    val litersBurned: Float,
+    val burnedTankPercent: Float
+)
+
+/**
+ * Stateful GPS distance tracker for automatically decrementing manual fuel range / tank %
+ * as the vehicle moves off-road (ignores GPS jitter < 8m and teleports > 500m).
+ */
+class OffRoadFuelGpsTracker {
+    private var lastLat: Double? = null
+    private var lastLon: Double? = null
+    private var lastTimestampMillis: Long = 0L
+
+    fun reset() {
+        lastLat = null
+        lastLon = null
+        lastTimestampMillis = 0L
+    }
+
+    fun onGpsFix(
+        latitude: Double,
+        longitude: Double,
+        speedKmh: Int,
+        multiplier: SandFuelMultiplier,
+        tankLiters: Int,
+        timestampMillis: Long = System.currentTimeMillis()
+    ): OffRoadFuelGpsStepResult? {
+        if (!latitude.isFinite() || !longitude.isFinite()) return null
+        val prevLat = lastLat
+        val prevLon = lastLon
+        val prevTs = lastTimestampMillis
+        if (prevLat == null || prevLon == null) {
+            lastLat = latitude
+            lastLon = longitude
+            lastTimestampMillis = timestampMillis
+            return null
+        }
+
+        val distMeters = OffRoadNavigationMath.haversineDistanceMeters(prevLat, prevLon, latitude, longitude)
+        // Ignore sub-8m stationary jitter
+        if (distMeters < 8.0) return null
+
+        val dtSec = ((timestampMillis - prevTs).coerceAtLeast(500L)) / 1000.0
+        val impliedKmh = (distMeters / dtSec) * 3.6
+        // Guard against GPS jump/teleport (> 500m single hop or unrealistic > 220 km/h spike)
+        if (distMeters > 500.0 || impliedKmh > 220.0) {
+            lastLat = latitude
+            lastLon = longitude
+            lastTimestampMillis = timestampMillis
+            return null
+        }
+
+        // Require actual vehicle motion (>= 3 km/h reported or >= 20m clear movement)
+        if (speedKmh < 3 && distMeters < 20.0) return null
+
+        lastLat = latitude
+        lastLon = longitude
+        lastTimestampMillis = timestampMillis
+
+        val deltaRealKm = (distMeters / 1000.0).toFloat()
+        val roadEquivalentBurnedKm = deltaRealKm * multiplier.factor
+        val safeTank = tankLiters.coerceIn(40, 180).toFloat()
+        val sandConsumption = OffRoadFuelGuardCalculator.BASE_ROAD_CONSUMPTION_L_PER_100KM * multiplier.factor
+        val litersBurned = deltaRealKm * (sandConsumption / 100f)
+        val burnedTankPercent = (litersBurned / safeTank) * 100f
+
+        return OffRoadFuelGpsStepResult(
+            deltaRealKm = deltaRealKm,
+            roadEquivalentBurnedKm = roadEquivalentBurnedKm,
+            litersBurned = litersBurned,
+            burnedTankPercent = burnedTankPercent
+        )
+    }
+}
+
 object OffRoadFuelGuardCalculator {
     // Haval H9 2022 2.0T highway/normal baseline (~12.0 L/100km)
     const val DEFAULT_HAVAL_H9_TANK_LITERS = 80
+    const val DEFAULT_DASHBOARD_RANGE_KM = 400f
+    const val MAX_DASHBOARD_RANGE_KM = 1500f
+    const val DEFAULT_REMAINING_LITERS = 60f
+    const val MAX_REMAINING_LITERS = 250f
     const val BASE_ROAD_CONSUMPTION_L_PER_100KM = 12.0f
     private const val SAFETY_RESERVE_RATIO = 0.18f // 18% desert reserve margin
     private const val MIN_RESERVE_KM = 15f
@@ -345,6 +444,10 @@ object OffRoadFuelGuardCalculator {
 
     /**
      * Evaluates safe desert fuel range & Point-of-No-Return relative to the closest asphalt/start reference.
+     * Supports:
+     * 1) Live OBD-II tank percentage (automatic when OBD connected)
+     * 2) Direct Dashboard Range in km ("كم كيلو يمشيني حسب الطبلون") divided by sand multiplier
+     * 3) Manual tank percentage + tank liters
      */
     fun evaluate(
         fuelPercent: Int,
@@ -354,13 +457,69 @@ object OffRoadFuelGuardCalculator {
         currentLon: Double?,
         waypoints: List<OffRoadWaypoint>,
         trailPoints: List<OffRoadTrailPoint>,
-        baseRoadConsumptionLPer100Km: Float = BASE_ROAD_CONSUMPTION_L_PER_100KM
+        baseRoadConsumptionLPer100Km: Float = BASE_ROAD_CONSUMPTION_L_PER_100KM,
+        inputMode: OffRoadFuelInputMode = OffRoadFuelInputMode.TANK_PERCENT,
+        isObdLiveFuel: Boolean = false,
+        dashboardRangeRemainingKm: Float = DEFAULT_DASHBOARD_RANGE_KM,
+        dashboardRangeInitialKm: Float = DEFAULT_DASHBOARD_RANGE_KM,
+        remainingLitersInput: Float = DEFAULT_REMAINING_LITERS,
+        remainingLitersInitial: Float = DEFAULT_REMAINING_LITERS,
+        gpsDrivenSinceResetKm: Float = 0f
     ): OffRoadFuelGuardReport {
-        val safeFuelPct = fuelPercent.coerceIn(0, 100)
         val safeTank = tankLiters.coerceIn(40, 180)
-        val remainingLiters = safeTank * (safeFuelPct / 100f)
         val sandConsumption = (baseRoadConsumptionLPer100Km * multiplier.factor).coerceAtLeast(8f)
-        val estimatedSandRangeKm = (remainingLiters / sandConsumption) * 100f
+        val useDashboardRange = !isObdLiveFuel && inputMode == OffRoadFuelInputMode.DASHBOARD_RANGE_KM
+        val useRemainingLiters = !isObdLiveFuel && inputMode == OffRoadFuelInputMode.REMAINING_LITERS
+
+        val safeDashboardRemainingKm = dashboardRangeRemainingKm
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0f, MAX_DASHBOARD_RANGE_KM)
+            ?: DEFAULT_DASHBOARD_RANGE_KM
+        val safeDashboardInitialKm = dashboardRangeInitialKm
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0f, MAX_DASHBOARD_RANGE_KM)
+            ?: safeDashboardRemainingKm
+        val safeRemainingLitersInput = remainingLitersInput
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0f, MAX_REMAINING_LITERS)
+            ?: DEFAULT_REMAINING_LITERS
+        val safeRemainingLitersInitial = remainingLitersInitial
+            .takeIf { it.isFinite() }
+            ?.coerceIn(0f, MAX_REMAINING_LITERS)
+            ?: safeRemainingLitersInput
+        val safeGpsDrivenKm = gpsDrivenSinceResetKm
+            .takeIf { it.isFinite() }
+            ?.coerceAtLeast(0f)
+            ?: 0f
+
+        val estimatedSandRangeKm: Float
+        val remainingLiters: Float
+        val effectiveFuelPct: Int
+
+        when {
+            useDashboardRange -> {
+                // Direct dashboard DTE (km on paved road) converted to actual sand range via multiplier
+                estimatedSandRangeKm = (safeDashboardRemainingKm / multiplier.factor).coerceAtLeast(0f)
+                remainingLiters = ((safeDashboardRemainingKm * baseRoadConsumptionLPer100Km) / 100f)
+                    .coerceIn(0f, MAX_REMAINING_LITERS)
+                effectiveFuelPct = ((remainingLiters / safeTank.toFloat()) * 100f)
+                    .roundToInt()
+                    .coerceIn(0, 100)
+            }
+            useRemainingLiters -> {
+                // Direct remaining liters (tank or tank + jerrycans) divided by sand consumption
+                remainingLiters = safeRemainingLitersInput
+                estimatedSandRangeKm = ((remainingLiters / sandConsumption) * 100f).coerceAtLeast(0f)
+                effectiveFuelPct = ((remainingLiters / safeTank.toFloat()) * 100f)
+                    .roundToInt()
+                    .coerceIn(0, 100)
+            }
+            else -> {
+                effectiveFuelPct = fuelPercent.coerceIn(0, 100)
+                remainingLiters = safeTank * (effectiveFuelPct / 100f)
+                estimatedSandRangeKm = (remainingLiters / sandConsumption) * 100f
+            }
+        }
 
         // Determine best return distance reference:
         // 1. Saved Asphalt Entry waypoint -> 2. Trail Start -> 3. Recorded trail length -> 4. Any saved Camp waypoint
@@ -403,9 +562,21 @@ object OffRoadFuelGuardCalculator {
         val extraOutboundMarginKm = (netRemainingAfterReturn / 2f).coerceAtLeast(0f)
 
         val status = when {
-            safeFuelPct <= 15 || estimatedSandRangeKm <= requiredReturnKm -> FuelGuardStatus.TURN_BACK_NOW
-            safeFuelPct <= 28 || extraOutboundMarginKm <= 12f -> FuelGuardStatus.APPROACHING_LIMIT
-            else -> FuelGuardStatus.SAFE
+            useDashboardRange -> when {
+                estimatedSandRangeKm <= 25f || estimatedSandRangeKm <= requiredReturnKm -> FuelGuardStatus.TURN_BACK_NOW
+                estimatedSandRangeKm <= 45f || extraOutboundMarginKm <= 12f -> FuelGuardStatus.APPROACHING_LIMIT
+                else -> FuelGuardStatus.SAFE
+            }
+            useRemainingLiters -> when {
+                remainingLiters <= 10f || estimatedSandRangeKm <= 25f || estimatedSandRangeKm <= requiredReturnKm -> FuelGuardStatus.TURN_BACK_NOW
+                remainingLiters <= 20f || estimatedSandRangeKm <= 45f || extraOutboundMarginKm <= 12f -> FuelGuardStatus.APPROACHING_LIMIT
+                else -> FuelGuardStatus.SAFE
+            }
+            else -> when {
+                effectiveFuelPct <= 15 || estimatedSandRangeKm <= requiredReturnKm -> FuelGuardStatus.TURN_BACK_NOW
+                effectiveFuelPct <= 28 || extraOutboundMarginKm <= 12f -> FuelGuardStatus.APPROACHING_LIMIT
+                else -> FuelGuardStatus.SAFE
+            }
         }
 
         val adviceAr = when (status) {
@@ -421,9 +592,15 @@ object OffRoadFuelGuardCalculator {
         }
 
         return OffRoadFuelGuardReport(
-            fuelPercent = safeFuelPct,
+            inputMode = if (isObdLiveFuel) OffRoadFuelInputMode.TANK_PERCENT else inputMode,
+            isObdLiveFuel = isObdLiveFuel,
+            fuelPercent = effectiveFuelPct,
             tankLiters = safeTank,
             remainingLiters = remainingLiters,
+            remainingLitersInitial = if (useRemainingLiters) safeRemainingLitersInitial else remainingLiters,
+            dashboardRangeRemainingKm = if (useDashboardRange) safeDashboardRemainingKm else (estimatedSandRangeKm * multiplier.factor),
+            dashboardRangeInitialKm = safeDashboardInitialKm,
+            gpsDrivenSinceResetKm = safeGpsDrivenKm,
             sandConsumptionLPer100Km = sandConsumption,
             estimatedSandRangeKm = estimatedSandRangeKm,
             returnDistanceKm = returnDistKm,

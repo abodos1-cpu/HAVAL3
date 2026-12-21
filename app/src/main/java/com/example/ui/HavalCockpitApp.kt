@@ -1270,6 +1270,13 @@ private fun OffRoadFullScreenHost(
     val checkedChecklistIds by viewModel.offRoadCheckedChecklistIds.collectAsStateWithLifecycle()
     val showSandExitReminder by viewModel.showSandExitReminderBanner.collectAsStateWithLifecycle()
     val selectedTerrain by viewModel.offRoadSelectedTerrain.collectAsStateWithLifecycle()
+    val fuelInputMode by viewModel.offRoadFuelInputMode.collectAsStateWithLifecycle()
+    val dashboardRangeInitialKm by viewModel.offRoadDashboardRangeInitialKm.collectAsStateWithLifecycle()
+    val dashboardRangeRemainingKm by viewModel.offRoadDashboardRangeRemainingKm.collectAsStateWithLifecycle()
+    val remainingLitersInitial by viewModel.offRoadRemainingLitersInitial.collectAsStateWithLifecycle()
+    val remainingLiters by viewModel.offRoadRemainingLiters.collectAsStateWithLifecycle()
+    val fuelAutoDecrementEnabled by viewModel.offRoadFuelAutoDecrementEnabled.collectAsStateWithLifecycle()
+    val fuelGpsDrivenKm by viewModel.offRoadFuelGpsDrivenKm.collectAsStateWithLifecycle()
     val manualFuelPercent by viewModel.offRoadManualFuelPercent.collectAsStateWithLifecycle()
     val tankLiters by viewModel.offRoadTankLiters.collectAsStateWithLifecycle()
     val fuelMultiplier by viewModel.offRoadFuelMultiplier.collectAsStateWithLifecycle()
@@ -1293,6 +1300,13 @@ private fun OffRoadFullScreenHost(
         checkedChecklistIds = checkedChecklistIds,
         showSandExitReminderBanner = showSandExitReminder,
         selectedTerrain = selectedTerrain,
+        fuelInputMode = fuelInputMode,
+        dashboardRangeInitialKm = dashboardRangeInitialKm,
+        dashboardRangeRemainingKm = dashboardRangeRemainingKm,
+        remainingLitersInitial = remainingLitersInitial,
+        remainingLiters = remainingLiters,
+        fuelAutoDecrementEnabled = fuelAutoDecrementEnabled,
+        fuelGpsDrivenKm = fuelGpsDrivenKm,
         manualFuelPercent = manualFuelPercent,
         tankLiters = tankLiters,
         fuelMultiplier = fuelMultiplier,
@@ -1330,6 +1344,12 @@ private fun OffRoadFullScreenHost(
         onResetChecklist = viewModel::resetOffRoadChecklist,
         onDismissSandExitReminder = viewModel::dismissSandExitReminderBanner,
         onSelectTerrain = viewModel::setOffRoadSelectedTerrain,
+        onChangeFuelInputMode = viewModel::setOffRoadFuelInputMode,
+        onSetDashboardRangeKm = { km -> viewModel.setOffRoadDashboardRangeKm(km, resetGpsCounter = true) },
+        onAdjustDashboardRangeKm = viewModel::adjustOffRoadDashboardRangeKm,
+        onSetRemainingLiters = { liters -> viewModel.setOffRoadRemainingLiters(liters, resetGpsCounter = true) },
+        onAdjustRemainingLiters = viewModel::adjustOffRoadRemainingLiters,
+        onToggleFuelAutoDecrement = viewModel::setOffRoadFuelAutoDecrementEnabled,
         onChangeManualFuelPercent = viewModel::setOffRoadManualFuelPercent,
         onChangeTankLiters = viewModel::setOffRoadTankLiters,
         onChangeFuelMultiplier = viewModel::setOffRoadFuelMultiplier,
