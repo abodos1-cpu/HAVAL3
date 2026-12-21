@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
@@ -242,6 +243,12 @@ enum class SettingsSubTab(
         section = CustomizationSection.SYSTEM_UPDATES,
         titleAr = "التحديثات",
         icon = Icons.Rounded.SystemUpdate
+    ),
+    INTERACTIVE_GUIDE(
+        id = "interactive_guide",
+        section = CustomizationSection.SYSTEM_UPDATES,
+        titleAr = "الشرح التفاعلي (?)",
+        icon = Icons.AutoMirrored.Rounded.Help
     );
 
     companion object {
@@ -396,12 +403,19 @@ enum class SettingsCardKey(
         subTab = SettingsSubTab.APP_UPDATES,
         titleAr = "التحديثات التلقائية وتنزيل أحدث نسخة",
         searchKeywords = "تحديث تحديثات نسخة جديدة اصدار تنزيل تثبيت apk update version"
+    ),
+    INTERACTIVE_GUIDE(
+        section = CustomizationSection.SYSTEM_UPDATES,
+        subTab = SettingsSubTab.INTERACTIVE_GUIDE,
+        titleAr = "الدليل التفاعلي وأيقونة الاستعلام (?)",
+        searchKeywords = "شرح استعلام مساعدة دليل جولة تفاعلي التبويبات اول مرة علامة استفهام help guide tour inquiry ?"
     )
 }
 
 object SettingsSearchHelper {
 
     val QUICK_SEARCH_SUGGESTIONS: List<String> = listOf(
+        "الشرح التفاعلي",
         "ليلي تلقائي",
         "الاستمارة",
         "نسخ احتياطي",

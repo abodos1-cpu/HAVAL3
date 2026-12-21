@@ -31,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -64,6 +65,9 @@ import com.example.ui.components.BottomDockRenderState
 import com.example.ui.components.CockpitLayoutEditorDialog
 import com.example.ui.components.FloatingMiniMapOverlay
 import com.example.ui.components.HomeCockpitStage
+import com.example.ui.components.InteractiveAppTourOverlay
+import com.example.ui.components.InteractiveHelpInquiryFab
+import com.example.ui.components.InteractiveTourCatalog
 import com.example.ui.components.MediaScreen
 import com.example.ui.components.NavigationScreen
 import com.example.ui.components.Obd2DevicePickerDialog
@@ -102,6 +106,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val roadHazards by viewModel.roadHazards.collectAsStateWithLifecycle()
     val activeRoadHazardAlert by viewModel.activeRoadHazardAlert.collectAsStateWithLifecycle()
     val pendingQuickHazardCapture by viewModel.pendingQuickHazardCapture.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
     var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.DEFAULT) }
@@ -113,14 +118,88 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var showObdDtcDialog by remember { mutableStateOf(false) }
     var showRoadHazardsManagerDialog by remember { mutableStateOf(false) }
     var isOffRoadModeOpen by rememberSaveable { mutableStateOf(false) }
+    var isInteractiveTourOpen by rememberSaveable { mutableStateOf(false) }
+    var interactiveTourStepIndex by rememberSaveable { mutableIntStateOf(0) }
+    var isFirstRunTourSession by rememberSaveable { mutableStateOf(false) }
+    var hasEvaluatedFirstRunTour by rememberSaveable { mutableStateOf(false) }
     var showVehicleSelectorDialog by remember { mutableStateOf(false) }
     var showNavAppPickerDialog by remember { mutableStateOf(false) }
     var isChromeReady by remember { mutableStateOf(false) }
     var isPostFirstFrame by remember { mutableStateOf(false) }
     var isAmbientEffectsReady by remember { mutableStateOf(false) }
 
+    fun openInteractiveTourAtStep(targetIndex: Int, firstRun: Boolean) {
+        val safeIdx = targetIndex.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+        val step = InteractiveTourCatalog.steps[safeIdx]
+        showMiniMapOverlay = false
+        isEditLayoutMode = false
+        isFirstRunTourSession = firstRun
+        interactiveTourStepIndex = safeIdx
+        currentDestination = step.destination
+        isOffRoadModeOpen = step.opensOffRoadContext
+        isInteractiveTourOpen = true
+    }
+
     LaunchedEffect(isOffRoadModeOpen) {
         viewModel.setOffRoadModeActive(isOffRoadModeOpen)
+    }
+
+    val isSafeSpeedForFirstRunTour =
+        state.telemetry.speedKmh < InteractiveTourCatalog.AUTO_LAUNCH_MAX_SAFE_SPEED_KMH
+
+    LaunchedEffect(
+        isSettingsLoaded,
+        isPostFirstFrame,
+        state.settings.interactiveTourCompleted,
+        isSafeSpeedForFirstRunTour,
+        hasEvaluatedFirstRunTour
+    ) {
+        if (isSettingsLoaded && isPostFirstFrame && !hasEvaluatedFirstRunTour) {
+            if (state.settings.interactiveTourCompleted) {
+                hasEvaluatedFirstRunTour = true
+            } else if (
+                InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                    tourCompleted = state.settings.interactiveTourCompleted,
+                    speedKmh = state.telemetry.speedKmh,
+                    isPostFirstFrame = isPostFirstFrame
+                )
+            ) {
+                kotlinx.coroutines.delay(500L)
+                val latestState = viewModel.uiState.value
+                if (
+                    !isInteractiveTourOpen &&
+                    InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                        tourCompleted = latestState.settings.interactiveTourCompleted,
+                        speedKmh = latestState.telemetry.speedKmh,
+                        isPostFirstFrame = true
+                    )
+                ) {
+                    hasEvaluatedFirstRunTour = true
+                    openInteractiveTourAtStep(targetIndex = 0, firstRun = true)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isInteractiveTourOpen, state.telemetry.speedKmh) {
+        if (
+            isInteractiveTourOpen &&
+            InteractiveTourCatalog.shouldAutoCloseForDriving(state.telemetry.speedKmh)
+        ) {
+            val wasFirstRun = isFirstRunTourSession
+            isInteractiveTourOpen = false
+            isFirstRunTourSession = false
+            if (wasFirstRun) {
+                viewModel.markInteractiveTourCompleted(true)
+                isOffRoadModeOpen = false
+                currentDestination = CockpitDestination.COCKPIT
+            }
+            Toast.makeText(
+                context,
+                "تم إغلاق الشرح التفاعلي تلقائياً لسلامتك أثناء القيادة",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -701,6 +780,24 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onImportBackup = {
                                                 viewModel.clearBackupRestoreStatus()
                                                 importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                            },
+                                            onToggleHelpInquiryBadge = { enabled ->
+                                                viewModel.setHelpInquiryBadgeEnabled(enabled)
+                                                if (enabled) {
+                                                    openInteractiveTourAtStep(targetIndex = 0, firstRun = false)
+                                                } else {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "تم إيقاف أيقونة الاستعلام التفاعلي",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            },
+                                            onStartFullInteractiveTour = {
+                                                openInteractiveTourAtStep(targetIndex = 0, firstRun = false)
+                                            },
+                                            onOpenGuideAtStep = { stepIdx ->
+                                                openInteractiveTourAtStep(targetIndex = stepIdx, firstRun = false)
                                             }
                                         )
                                     }
@@ -1008,6 +1105,58 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 onDismiss = { showRoadHazardsManagerDialog = false }
                             )
                         }
+
+                        AnimatedVisibility(
+                            visible = state.settings.helpInquiryBadgeEnabled &&
+                                !isInteractiveTourOpen &&
+                                !isEditLayoutMode,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(bottom = 86.dp, end = 14.dp)
+                                .zIndex(92f)
+                        ) {
+                            InteractiveHelpInquiryFab(
+                                onClick = {
+                                    val contextualStep = InteractiveTourCatalog.resolveStepIndexForContext(
+                                        destination = currentDestination,
+                                        isOffRoadOpen = isOffRoadModeOpen
+                                    )
+                                    openInteractiveTourAtStep(targetIndex = contextualStep, firstRun = false)
+                                }
+                            )
+                        }
+
+                        InteractiveAppTourOverlay(
+                            visible = isInteractiveTourOpen,
+                            stepIndex = interactiveTourStepIndex,
+                            isFirstRunMode = isFirstRunTourSession,
+                            speedKmh = state.telemetry.speedKmh,
+                            helpInquiryBadgeEnabled = state.settings.helpInquiryBadgeEnabled,
+                            onSelectStepIndex = { nextIdx ->
+                                val safeIdx = nextIdx.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+                                interactiveTourStepIndex = safeIdx
+                                val step = InteractiveTourCatalog.steps[safeIdx]
+                                isEditLayoutMode = false
+                                currentDestination = step.destination
+                                isOffRoadModeOpen = step.opensOffRoadContext
+                            },
+                            onToggleHelpInquiryBadge = viewModel::setHelpInquiryBadgeEnabled,
+                            onFinishOrDismiss = {
+                                val wasFirstRun = isFirstRunTourSession
+                                isInteractiveTourOpen = false
+                                isFirstRunTourSession = false
+                                viewModel.markInteractiveTourCompleted(true)
+                                if (wasFirstRun) {
+                                    isOffRoadModeOpen = false
+                                    currentDestination = CockpitDestination.COCKPIT
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(120f)
+                        )
                     }
                 }
 
@@ -1045,7 +1194,10 @@ private fun CockpitCustomizationTabHost(
     onRequestLocationPermission: () -> Unit,
     backupRestoreState: com.example.data.backup.BackupRestoreUiState,
     onExportBackup: () -> Unit,
-    onImportBackup: () -> Unit
+    onImportBackup: () -> Unit,
+    onToggleHelpInquiryBadge: (Boolean) -> Unit,
+    onStartFullInteractiveTour: () -> Unit,
+    onOpenGuideAtStep: (Int) -> Unit
 ) {
     CustomizationScreen(
         settings = state.settings,
@@ -1171,6 +1323,9 @@ private fun CockpitCustomizationTabHost(
         backupRestoreState = backupRestoreState,
         onExportBackup = onExportBackup,
         onImportBackup = onImportBackup,
+        onToggleHelpInquiryBadge = onToggleHelpInquiryBadge,
+        onStartFullInteractiveTour = onStartFullInteractiveTour,
+        onOpenGuideAtStep = onOpenGuideAtStep,
         modifier = Modifier.fillMaxSize()
     )
 }

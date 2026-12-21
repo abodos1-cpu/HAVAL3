@@ -2554,4 +2554,81 @@ class ExampleUnitTest {
         assertEquals(1, addedCount)
         assertEquals(2, merged.size)
     }
+
+    @Test
+    fun interactiveAppTourGuideCatalogSafetyGuardAndSettingsSearchWork() {
+        val steps = com.example.ui.components.InteractiveTourCatalog.steps
+        assertEquals(10, steps.size)
+        assertEquals(steps.size, steps.map { it.id }.toSet().size)
+        assertTrue(steps.all { it.titleAr.isNotBlank() && it.summaryAr.isNotBlank() && it.bulletsAr.isNotEmpty() })
+
+        // Contextual step resolution maps every tab and Off-Road 4x4 mode accurately
+        assertEquals(
+            com.example.ui.components.InteractiveTourStepId.COCKPIT_HOME,
+            steps[com.example.ui.components.InteractiveTourCatalog.resolveStepIndexForContext(
+                destination = com.example.ui.CockpitDestination.COCKPIT,
+                isOffRoadOpen = false
+            )].id
+        )
+        assertEquals(
+            com.example.ui.components.InteractiveTourStepId.OFFROAD_4X4,
+            steps[com.example.ui.components.InteractiveTourCatalog.resolveStepIndexForContext(
+                destination = com.example.ui.CockpitDestination.COCKPIT,
+                isOffRoadOpen = true
+            )].id
+        )
+        assertEquals(
+            com.example.ui.components.InteractiveTourStepId.MAINTENANCE,
+            steps[com.example.ui.components.InteractiveTourCatalog.resolveStepIndexForContext(
+                destination = com.example.ui.CockpitDestination.MAINTENANCE,
+                isOffRoadOpen = false
+            )].id
+        )
+        assertEquals(
+            com.example.ui.components.InteractiveTourStepId.SETTINGS,
+            steps[com.example.ui.components.InteractiveTourCatalog.resolveStepIndexForContext(
+                destination = com.example.ui.CockpitDestination.CUSTOMIZE,
+                isOffRoadOpen = false
+            )].id
+        )
+
+        // Driving Safety Guard (Suggestion #3): suppress auto-launch >= 15 km/h, auto-close >= 25 km/h
+        assertTrue(
+            com.example.ui.components.InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                tourCompleted = false,
+                speedKmh = 0,
+                isPostFirstFrame = true
+            )
+        )
+        assertTrue(
+            com.example.ui.components.InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                tourCompleted = false,
+                speedKmh = 14,
+                isPostFirstFrame = true
+            )
+        )
+        assertFalse(
+            com.example.ui.components.InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                tourCompleted = false,
+                speedKmh = 15,
+                isPostFirstFrame = true
+            )
+        )
+        assertFalse(
+            com.example.ui.components.InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
+                tourCompleted = true,
+                speedKmh = 0,
+                isPostFirstFrame = true
+            )
+        )
+        assertFalse(com.example.ui.components.InteractiveTourCatalog.isDrivingWarningActive(14))
+        assertTrue(com.example.ui.components.InteractiveTourCatalog.isDrivingWarningActive(15))
+        assertFalse(com.example.ui.components.InteractiveTourCatalog.shouldAutoCloseForDriving(24))
+        assertTrue(com.example.ui.components.InteractiveTourCatalog.shouldAutoCloseForDriving(25))
+
+        // Settings search discovers the Interactive Guide / Inquiry card
+        assertTrue(SettingsSearchHelper.matchingCardKeys("الشرح التفاعلي").contains(SettingsCardKey.INTERACTIVE_GUIDE))
+        assertTrue(SettingsSearchHelper.matchingCardKeys("استعلام").contains(SettingsCardKey.INTERACTIVE_GUIDE))
+    }
 }
+

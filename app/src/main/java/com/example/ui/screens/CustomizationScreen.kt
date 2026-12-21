@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ExitToApp
+import androidx.compose.material.icons.automirrored.rounded.Help
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
@@ -271,6 +272,9 @@ fun CustomizationScreen(
     backupRestoreState: BackupRestoreUiState = BackupRestoreUiState.Idle,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {},
+    onToggleHelpInquiryBadge: (Boolean) -> Unit = {},
+    onStartFullInteractiveTour: () -> Unit = {},
+    onOpenGuideAtStep: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -360,57 +364,104 @@ fun CustomizationScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Live Search Input across all Settings tabs & sub-tabs
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "بحث في الإعدادات",
-                            tint = accent.primary
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("settings_search_clear_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "مسح البحث",
-                                    tint = textColors.secondary
-                                )
+                // Live Search Input + Dedicated Inquiry (?) Toggle Icon
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "بحث في الإعدادات",
+                                tint = accent.primary
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("settings_search_clear_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "مسح البحث",
+                                        tint = textColors.secondary
+                                    )
+                                }
                             }
-                        }
-                    },
-                    placeholder = {
-                        Text(
-                            text = "ابحث في الإعدادات (الشاصي، الأذكار، الثيم، الخط، الشفافية، OBD...)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = textColors.secondary
+                        },
+                        placeholder = {
+                            Text(
+                                text = "ابحث في الإعدادات (الشرح، الشاصي، الأذكار، الثيم، OBD...)",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColors.secondary
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = accent.primary,
+                            unfocusedBorderColor = CockpitOutline,
+                            focusedTextColor = textColors.heading,
+                            unfocusedTextColor = textColors.primary,
+                            focusedContainerColor = CockpitCardElevated.copy(alpha = 0.72f),
+                            unfocusedContainerColor = CockpitCardElevated.copy(alpha = 0.56f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 50.dp)
+                            .testTag("settings_search_input")
+                    )
+
+                    // Special Inquiry (?) Icon in Settings: activating turns ON all-tabs inquiry & starts explaining all tabs
+                    val inquiryActive = settings.helpInquiryBadgeEnabled
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 50.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                val next = !inquiryActive
+                                onToggleHelpInquiryBadge(next)
+                                if (next) {
+                                    onStartFullInteractiveTour()
+                                }
+                            }
+                            .testTag("settings_header_inquiry_button"),
+                        color = if (inquiryActive) StatusOptimal.copy(alpha = 0.22f) else accent.primary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = 1.4.dp,
+                            color = if (inquiryActive) StatusOptimal else accent.primary
                         )
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accent.primary,
-                        unfocusedBorderColor = CockpitOutline,
-                        focusedTextColor = textColors.heading,
-                        unfocusedTextColor = textColors.primary,
-                        focusedContainerColor = CockpitCardElevated.copy(alpha = 0.72f),
-                        unfocusedContainerColor = CockpitCardElevated.copy(alpha = 0.56f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 50.dp)
-                        .testTag("settings_search_input")
-                )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Help,
+                                contentDescription = "تفعيل أيقونة الاستعلام وشرح جميع التبويبات",
+                                tint = if (inquiryActive) StatusOptimal else accent.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = if (inquiryActive) "استعلام: مفعّل" else "استعلام (?)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = if (inquiryActive) StatusOptimal else textColors.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
 
                 // Level 1: Main 6 Category Tabs
                 Row(
@@ -929,6 +980,24 @@ fun CustomizationScreen(
             )
         }
         } // end APP_UPDATES
+
+        // TAB 6: Interactive App Guide & All-Tabs Inquiry (?) Icon
+        if (showCard(SettingsCardKey.INTERACTIVE_GUIDE)) {
+        item(key = "interactive_guide_card") {
+            com.example.ui.components.InteractiveGuideSettingsCard(
+                helpInquiryBadgeEnabled = settings.helpInquiryBadgeEnabled,
+                cardGlassColor = cardGlassColor,
+                onToggleHelpInquiryBadge = { enabled ->
+                    onToggleHelpInquiryBadge(enabled)
+                    if (enabled) {
+                        onStartFullInteractiveTour()
+                    }
+                },
+                onStartFullInteractiveTour = onStartFullInteractiveTour,
+                onOpenGuideAtStep = onOpenGuideAtStep
+            )
+        }
+        } // end INTERACTIVE_GUIDE
 
         // TAB 1: OBD-II Multi-Adapter Connection (Auto-Connect)
         if (showCard(SettingsCardKey.OBD2_CONNECTION)) {

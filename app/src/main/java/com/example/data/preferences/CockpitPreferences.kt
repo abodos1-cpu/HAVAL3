@@ -603,6 +603,8 @@ data class CockpitSettings(
     val roadHazardRadarEnabled: Boolean = true,
     val roadHazardVoiceEnabled: Boolean = true,
     val roadHazardBackOffsetEnabled: Boolean = true,
+    val interactiveTourCompleted: Boolean = false,
+    val helpInquiryBadgeEnabled: Boolean = false,
     val periodicTipsLastRefreshMillis: Long = 0L,
     val periodicTipsVehicleKey: String = "",
     val periodicTipsModelUsed: String = ""
@@ -799,6 +801,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ROAD_HAZARD_RADAR_ENABLED = booleanPreferencesKey("road_hazard_radar_enabled")
         val ROAD_HAZARD_VOICE_ENABLED = booleanPreferencesKey("road_hazard_voice_enabled")
         val ROAD_HAZARD_BACK_OFFSET_ENABLED = booleanPreferencesKey("road_hazard_back_offset_enabled")
+        val INTERACTIVE_TOUR_COMPLETED = booleanPreferencesKey("interactive_tour_completed")
+        val HELP_INQUIRY_BADGE_ENABLED = booleanPreferencesKey("help_inquiry_badge_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1108,7 +1112,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             roadHazardsJson = prefs[Keys.ROAD_HAZARDS_JSON].orEmpty().take(65_536),
             roadHazardRadarEnabled = prefs[Keys.ROAD_HAZARD_RADAR_ENABLED] ?: true,
             roadHazardVoiceEnabled = prefs[Keys.ROAD_HAZARD_VOICE_ENABLED] ?: true,
-            roadHazardBackOffsetEnabled = prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] ?: true
+            roadHazardBackOffsetEnabled = prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] ?: true,
+            interactiveTourCompleted = prefs[Keys.INTERACTIVE_TOUR_COMPLETED] ?: false,
+            helpInquiryBadgeEnabled = prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] ?: false
         )
     }
 
@@ -2188,6 +2194,14 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setInteractiveTourCompleted(completed: Boolean) {
+        updatePrefs { it[Keys.INTERACTIVE_TOUR_COMPLETED] = completed }
+    }
+
+    suspend fun setHelpInquiryBadgeEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.HELP_INQUIRY_BADGE_ENABLED] = enabled }
+    }
+
     suspend fun setAutoDayNightEnabled(enabled: Boolean) {
         updatePrefs { it[Keys.AUTO_DAY_NIGHT_ENABLED] = enabled }
     }
@@ -2364,6 +2378,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.ROAD_HAZARD_RADAR_ENABLED] = restored.roadHazardRadarEnabled
             prefs[Keys.ROAD_HAZARD_VOICE_ENABLED] = restored.roadHazardVoiceEnabled
             prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] = restored.roadHazardBackOffsetEnabled
+            prefs[Keys.INTERACTIVE_TOUR_COMPLETED] = restored.interactiveTourCompleted
+            prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] = restored.helpInquiryBadgeEnabled
         }
     }
 }

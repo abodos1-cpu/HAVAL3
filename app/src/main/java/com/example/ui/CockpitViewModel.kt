@@ -317,6 +317,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val isSmartLibraryOpenFlow = MutableStateFlow(false)
 
     // Kept separate from CockpitUiState so VIN modal/specs refreshes never trigger Home/Dock recompositions
+    private val settingsLoadedFlow = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = settingsLoadedFlow.asStateFlow()
     private val isVinDialogOpenFlow = MutableStateFlow(false)
     val isVinDialogOpen: StateFlow<Boolean> = isVinDialogOpenFlow.asStateFlow()
     private val vinDecodeUiStateFlow = MutableStateFlow<VinDecodeUiState>(VinDecodeUiState.Idle)
@@ -588,6 +590,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         smartCoachBundleFlow
     ) { values ->
         val settings = values[0] as CockpitSettings
+        if (!settingsLoadedFlow.value) {
+            settingsLoadedFlow.value = true
+        }
         val telemetry = values[1] as VehicleTelemetryState
         val connectivity = values[2] as SystemConnectivityState
         val music = values[3] as MusicPlayerState
@@ -3206,6 +3211,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setOffRoadSelectedTerrain(terrain: HavalTerrainId) {
         offRoadSelectedTerrainFlow.value = terrain
+    }
+
+    fun markInteractiveTourCompleted(completed: Boolean = true) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.setInteractiveTourCompleted(completed)
+        }
+    }
+
+    fun setHelpInquiryBadgeEnabled(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.setHelpInquiryBadgeEnabled(enabled)
+        }
     }
 
     fun setOffRoadFuelInputMode(mode: OffRoadFuelInputMode) {
