@@ -88,6 +88,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -214,6 +215,7 @@ fun HomeCockpitStage(
     onRequestLocationPermission: () -> Unit,
     onUpdateVehicleName: (String) -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit = { _, _ -> },
+    onToggleHazardFlasher: () -> Unit = {},
     onSelectWeatherCity: (String) -> Unit = {},
     onRefreshWeather: () -> Unit = {},
     onSelectWeatherIconStyle: (WeatherIconStyle) -> Unit = {},
@@ -441,6 +443,7 @@ fun HomeCockpitStage(
                                                 enableCarDragRotation = !isEditLayoutMode,
                                                 onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                                 onSetCarOrientation = onSetCarOrientation,
+                                                onToggleHazardFlasher = onToggleHazardFlasher,
                                                 modifier = Modifier.fillMaxSize()
                                             )
 
@@ -1650,12 +1653,22 @@ private fun VehicleHeroPanel(
     enableCarDragRotation: Boolean = true,
     onOpenCar3D: () -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit,
+    onToggleHazardFlasher: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
     val middleAccent = accent.middleIconColor
     val heroUiStyle = LocalCockpitUiStyle.current
     val heroBtnShape = heroUiStyle.cardShape(compact = true)
+    val isHazardOn = state.telemetry.isHazardFlasherActive
+    val drivingVisualState = ReactiveDrivingVisualState(
+        speedKmh = state.telemetry.speedKmh,
+        isBraking = state.telemetry.isBraking,
+        brakeIntensity = state.telemetry.brakeIntensity,
+        turnSignal = state.telemetry.turnSignal,
+        headlightsOn = state.prayerTimes.isNightTimeNow,
+        effectsEnabled = state.settings.carReactiveDrivingEffectsEnabled
+    )
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
@@ -1670,33 +1683,76 @@ private fun VehicleHeroPanel(
                 contentDescription = "سيارتي ${state.settings.vehicleName}",
                 vehicleModelId = state.settings.selectedVehicleModelId,
                 vehicleColorId = state.settings.selectedVehicleColorId,
+                drivingState = drivingVisualState,
                 enableDragRotation = enableCarDragRotation,
                 showTurntableRing = true,
                 onOrientationChanged = onSetCarOrientation,
                 modifier = Modifier.fillMaxSize()
             )
 
-            Surface(
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .heightIn(min = 28.dp)
-                    .clip(heroBtnShape)
-                    .clickable(onClick = onOpenCar3D)
-                    .testTag("open_car_3d_studio_button"),
-                color = glassColor.copy(alpha = (glassColor.alpha + 0.12f).coerceAtMost(0.80f)),
-                shape = heroBtnShape,
-                border = BorderStroke(0.9.dp, middleAccent.copy(alpha = 0.48f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "3D",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = ChakraPetchFontFamily,
-                        fontWeight = FontWeight.ExtraBold
-                    ),
-                    color = middleAccent,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                )
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(heroBtnShape)
+                        .clickable(onClick = onToggleHazardFlasher)
+                        .testTag("home_hazard_flasher_button"),
+                    color = if (isHazardOn) {
+                        Color(0xFFD50000).copy(alpha = 0.90f)
+                    } else {
+                        glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.84f))
+                    },
+                    shape = heroBtnShape,
+                    border = BorderStroke(
+                        width = if (isHazardOn) 1.4.dp else 0.9.dp,
+                        color = if (isHazardOn) Color(0xFFFFAB00) else Color(0xFFFF5252).copy(alpha = 0.65f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = "فلشر الخطر والوقوف",
+                            tint = if (isHazardOn) Color(0xFFFFE57F) else Color(0xFFFF5252),
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isHazardOn) "فلشر شغال" else "فلشر",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = if (isHazardOn) Color.White else Color(0xFFFFCDD2)
+                        )
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(heroBtnShape)
+                        .clickable(onClick = onOpenCar3D)
+                        .testTag("open_car_3d_studio_button"),
+                    color = glassColor.copy(alpha = (glassColor.alpha + 0.12f).coerceAtMost(0.80f)),
+                    shape = heroBtnShape,
+                    border = BorderStroke(0.9.dp, middleAccent.copy(alpha = 0.48f))
+                ) {
+                    Text(
+                        text = "360°",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = middleAccent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }

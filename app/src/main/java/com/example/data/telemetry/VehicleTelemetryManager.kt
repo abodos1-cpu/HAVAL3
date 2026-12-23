@@ -57,6 +57,72 @@ data class TireInfo(
     val isWarning: Boolean get() = isLow || isHigh
 }
 
+enum class TurnSignalState(val id: String, val labelAr: String) {
+    NONE("none", "متوقف"),
+    LEFT("left", "إشارة يسار"),
+    RIGHT("right", "إشارة يمين"),
+    HAZARD("hazard", "فلشر الخطر")
+}
+
+object DrivingDynamicsDetector {
+    /**
+     * Evaluates whether the vehicle is actively decelerating/braking from GPS speed delta
+     * and optional linear accelerometer magnitude (m/s^2). Returns (isBraking, intensity 0..1).
+     */
+    fun evaluateBraking(
+        prevSpeedKmh: Int,
+        currentSpeedKmh: Int,
+        dtSec: Double,
+        linearAccelMagnitudeMs2: Float = 0f
+    ): Pair<Boolean, Float> {
+        val safeDt = if (dtSec.isFinite() && dtSec in 0.2..4.5) dtSec else 0.0
+        val gpsDecelKmhPerSec = if (safeDt > 0.0 && prevSpeedKmh > currentSpeedKmh) {
+            ((prevSpeedKmh - currentSpeedKmh) / safeDt).toFloat()
+        } else {
+            0f
+        }
+        val gpsBrakeIntensity = if (gpsDecelKmhPerSec >= 3.2f && prevSpeedKmh >= 5) {
+            ((gpsDecelKmhPerSec - 2.5f) / 14.0f).coerceIn(0.35f, 1f)
+        } else {
+            0f
+        }
+        val sensorBrakeIntensity = if (
+            currentSpeedKmh >= 4 &&
+            linearAccelMagnitudeMs2.isFinite() &&
+            linearAccelMagnitudeMs2 >= 1.55f
+        ) {
+            ((linearAccelMagnitudeMs2 - 1.2f) / 3.5f).coerceIn(0.35f, 1f)
+        } else {
+            0f
+        }
+        val intensity = maxOf(gpsBrakeIntensity, sensorBrakeIntensity)
+        return (intensity > 0f) to intensity
+    }
+
+    /**
+     * Detects left/right turning from GPS course bearing rate (deg/sec) while moving.
+     */
+    fun evaluateTurnSignal(
+        prevBearingDeg: Float?,
+        currentBearingDeg: Float?,
+        dtSec: Double,
+        speedKmh: Int
+    ): TurnSignalState {
+        if (prevBearingDeg == null || currentBearingDeg == null) return TurnSignalState.NONE
+        if (!prevBearingDeg.isFinite() || !currentBearingDeg.isFinite()) return TurnSignalState.NONE
+        if (speedKmh < 6 || !dtSec.isFinite() || dtSec !in 0.25..4.0) return TurnSignalState.NONE
+        var diff = (currentBearingDeg - prevBearingDeg) % 360f
+        if (diff > 180f) diff -= 360f
+        if (diff < -180f) diff += 360f
+        val rateDegPerSec = diff / dtSec.toFloat()
+        return when {
+            rateDegPerSec >= 7.5f -> TurnSignalState.RIGHT
+            rateDegPerSec <= -7.5f -> TurnSignalState.LEFT
+            else -> TurnSignalState.NONE
+        }
+    }
+}
+
 data class VehicleTelemetryState(
     val speedKmh: Int = 0,
     val rpm: Int = 750,
@@ -77,6 +143,10 @@ data class VehicleTelemetryState(
     val longitude: Double? = null,
     val hasGpsLock: Boolean = false,
     val isDemoSimulationActive: Boolean = false,
+    val isBraking: Boolean = false,
+    val brakeIntensity: Float = 0f,
+    val turnSignal: TurnSignalState = TurnSignalState.NONE,
+    val isHazardFlasherActive: Boolean = false,
     val frontLeftTire: TireInfo = TireInfo("FL", "أمامي يسار", 35, 33),
     val frontRightTire: TireInfo = TireInfo("FR", "أمامي يمين", 35, 34),
     val rearLeftTire: TireInfo = TireInfo("RL", "خلفي يسار", 34, 32),
@@ -164,6 +234,34 @@ class VehicleTelemetryManager(
     private var lastCompassUiEmitMillis = 0L
     private var lastTiltUiEmitMillis = 0L
     private var lastBarometerUiEmitMillis = 0L
+    @Volatile
+    private var lastLinearDecelPeakMs2 = 0f
+    @Volatile
+    private var lastLinearDecelMillis = 0L
+    private var lastGpsDynamicsSpeedKmh = 0
+    private var lastGpsDynamicsBearingDeg: Float? = null
+    private var lastGpsDynamicsTimeMillis = 0L
+    private var lastBrakeActiveUntilMillis = 0L
+    private var lastTurnActiveUntilMillis = 0L
+    private var heldTurnSignal: TurnSignalState = TurnSignalState.NONE
+    @Volatile
+    private var isManualHazardOn = false
+
+    fun toggleHazardFlasher(): Boolean {
+        val next = !isManualHazardOn
+        setHazardFlasher(next)
+        return next
+    }
+
+    fun setHazardFlasher(enabled: Boolean) {
+        isManualHazardOn = enabled
+        _state.update { current ->
+            current.copy(
+                isHazardFlasherActive = enabled,
+                turnSignal = if (enabled) TurnSignalState.HAZARD else heldTurnSignal
+            )
+        }
+    }
 
     private val fusedLocationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -217,6 +315,30 @@ class VehicleTelemetryManager(
                     geomagnetic[2] = alpha * event.values[2] + (1f - alpha) * geomagnetic[2]
                     hasMagnetic = true
                     rawAzimuthDeg = computeFallbackAzimuth()
+                }
+
+                Sensor.TYPE_LINEAR_ACCELERATION -> {
+                    // Track sustained horizontal deceleration peaks on background sensor thread (zero main-thread cost)
+                    val ax = event.values.getOrNull(0) ?: 0f
+                    val ay = event.values.getOrNull(1) ?: 0f
+                    val az = event.values.getOrNull(2) ?: 0f
+                    val mag = kotlin.math.sqrt((ax * ax + ay * ay + az * az).toDouble()).toFloat()
+                    if (mag.isFinite() && mag in 0f..25f) {
+                        val nowLin = System.currentTimeMillis()
+                        if (mag >= 1.55f) {
+                            lastLinearDecelPeakMs2 = maxOf(lastLinearDecelPeakMs2 * 0.65f, mag)
+                            lastLinearDecelMillis = nowLin
+                            val curSpeed = _state.value.speedKmh
+                            if (curSpeed >= 6 && !_state.value.isBraking && lastGpsDynamicsSpeedKmh >= curSpeed) {
+                                lastBrakeActiveUntilMillis = nowLin + 1_100L
+                                val intensity = ((mag - 1.2f) / 3.5f).coerceIn(0.35f, 1f)
+                                _state.update { it.copy(isBraking = true, brakeIntensity = intensity) }
+                            }
+                        } else if (nowLin - lastLinearDecelMillis > 1_200L) {
+                            lastLinearDecelPeakMs2 = 0f
+                        }
+                    }
+                    return
                 }
 
                 Sensor.TYPE_PRESSURE -> {
@@ -396,6 +518,49 @@ class VehicleTelemetryManager(
             null
         }
 
+        val dynamicsDtSec = if (lastGpsDynamicsTimeMillis > 0L && now > lastGpsDynamicsTimeMillis) {
+            (now - lastGpsDynamicsTimeMillis) / 1000.0
+        } else {
+            dtSec
+        }
+        val recentLinearDecel = if (now - lastLinearDecelMillis <= 1_300L) lastLinearDecelPeakMs2 else 0f
+        val (detectedBrake, detectedBrakeIntensity) = DrivingDynamicsDetector.evaluateBraking(
+            prevSpeedKmh = lastGpsDynamicsSpeedKmh,
+            currentSpeedKmh = stabilizedSpeedKmh,
+            dtSec = dynamicsDtSec,
+            linearAccelMagnitudeMs2 = recentLinearDecel
+        )
+        if (detectedBrake) {
+            lastBrakeActiveUntilMillis = now + 1_200L
+        }
+        val effectiveBraking = detectedBrake || (now < lastBrakeActiveUntilMillis && stabilizedSpeedKmh <= lastGpsDynamicsSpeedKmh)
+        val effectiveBrakeIntensity = when {
+            detectedBrake -> detectedBrakeIntensity
+            effectiveBraking -> 0.55f
+            else -> 0f
+        }
+
+        val detectedTurn = DrivingDynamicsDetector.evaluateTurnSignal(
+            prevBearingDeg = lastGpsDynamicsBearingDeg,
+            currentBearingDeg = movementBearing,
+            dtSec = dynamicsDtSec,
+            speedKmh = stabilizedSpeedKmh
+        )
+        if (detectedTurn != TurnSignalState.NONE) {
+            heldTurnSignal = detectedTurn
+            lastTurnActiveUntilMillis = now + 2_300L
+        } else if (now >= lastTurnActiveUntilMillis || stabilizedSpeedKmh < 3) {
+            heldTurnSignal = TurnSignalState.NONE
+        }
+
+        if (isPrecisionProvider) {
+            lastGpsDynamicsSpeedKmh = stabilizedSpeedKmh
+            if (movementBearing != null) {
+                lastGpsDynamicsBearingDeg = movementBearing
+            }
+            lastGpsDynamicsTimeMillis = now
+        }
+
         _state.update { current ->
             val updatedBearing = if (movementBearing != null && !current.isDemoSimulationActive) {
                 smoothAngle(movementBearing)
@@ -420,7 +585,11 @@ class VehicleTelemetryManager(
                     altitudeMeters = updatedAlt,
                     latitude = location.latitude,
                     longitude = location.longitude,
-                    hasGpsLock = true
+                    hasGpsLock = true,
+                    isBraking = effectiveBraking,
+                    brakeIntensity = effectiveBrakeIntensity,
+                    turnSignal = if (isManualHazardOn) TurnSignalState.HAZARD else heldTurnSignal,
+                    isHazardFlasherActive = isManualHazardOn
                 )
             }
         }
@@ -651,6 +820,10 @@ class VehicleTelemetryManager(
                     sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
                 }
             }
+            val linearAccel = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+            if (linearAccel != null) {
+                sm.registerListener(compassSensorListener, linearAccel, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+            }
             val pressureSensor = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
             if (pressureSensor != null) {
                 sm.registerListener(compassSensorListener, pressureSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
@@ -750,6 +923,7 @@ class VehicleTelemetryManager(
             var tick = 0
             var simLat = _state.value.latitude ?: 24.7136
             var simLon = _state.value.longitude ?: 46.6753
+            var prevDemoSpeed = 0
             while (isActive && _state.value.isDemoSimulationActive) {
                 val phase = tick * 0.14
                 val speed = (68.0 + 48.0 * sin(phase) + 12.0 * sin(phase * 0.45)).roundToInt().coerceIn(0, 168)
@@ -757,6 +931,16 @@ class VehicleTelemetryManager(
                 val engineTemp = (89 + (6.0 * sin(phase * 0.25)).roundToInt()).coerceIn(82, 104)
                 val gearboxTemp = (78 + (8.0 * sin(phase * 0.2 + 0.8)).roundToInt()).coerceIn(70, 98)
                 val bearing = ((_state.value.compassBearingDeg + 3.0f) % 360f)
+
+                val demoDecel = prevDemoSpeed - speed
+                val demoBraking = tick > 0 && demoDecel >= 3
+                val demoBrakeIntensity = if (demoBraking) (demoDecel / 12f).coerceIn(0.45f, 1f) else 0f
+                val demoTurnSignal = when (tick % 28) {
+                    in 6..11 -> TurnSignalState.RIGHT
+                    in 19..24 -> TurnSignalState.LEFT
+                    else -> TurnSignalState.NONE
+                }
+                prevDemoSpeed = speed
 
                 val rad = Math.toRadians(bearing.toDouble())
                 val stepDeg = (speed / 3600.0) * 0.0045
@@ -774,7 +958,11 @@ class VehicleTelemetryManager(
                         rollDeg = (12.0 * cos(phase * 0.55)).toFloat(),
                         altitudeMeters = current.altitudeMeters ?: (612.0 + 18.0 * sin(phase * 0.3)),
                         latitude = if (current.hasGpsLock) current.latitude else simLat,
-                        longitude = if (current.hasGpsLock) current.longitude else simLon
+                        longitude = if (current.hasGpsLock) current.longitude else simLon,
+                        isBraking = demoBraking,
+                        brakeIntensity = demoBrakeIntensity,
+                        turnSignal = if (isManualHazardOn) TurnSignalState.HAZARD else demoTurnSignal,
+                        isHazardFlasherActive = isManualHazardOn
                     )
                 }
                 val activeLat = _state.value.latitude ?: simLat
@@ -801,6 +989,10 @@ class VehicleTelemetryManager(
                 engineTempC = 88,
                 gearboxTempC = 78,
                 gear = DriveGear.PARK,
+                isBraking = false,
+                brakeIntensity = 0f,
+                turnSignal = if (isManualHazardOn) TurnSignalState.HAZARD else TurnSignalState.NONE,
+                isHazardFlasherActive = isManualHazardOn,
                 latitude = if (current.hasGpsLock) current.latitude else null,
                 longitude = if (current.hasGpsLock) current.longitude else null
             )

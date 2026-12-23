@@ -530,6 +530,7 @@ data class CockpitSettings(
     val tirePressureAlertPsi: Int = 25,
     val carYawDeg: Float = 135f,
     val carPitchDeg: Float = 0f,
+    val carReactiveDrivingEffectsEnabled: Boolean = true,
     val customAccentColorArgb: Long? = null,
     val topIconsColorArgb: Long? = null,
     val middleIconsColorArgb: Long? = null,
@@ -730,6 +731,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val TIRE_PRESSURE_ALERT_PSI = intPreferencesKey("tire_pressure_alert_psi")
         val CAR_YAW_DEG = floatPreferencesKey("car_yaw_deg")
         val CAR_PITCH_DEG = floatPreferencesKey("car_pitch_deg")
+        val CAR_REACTIVE_DRIVING_EFFECTS_ENABLED = booleanPreferencesKey("car_reactive_driving_effects_enabled")
         val CUSTOM_ACCENT_COLOR_ARGB = longPreferencesKey("custom_accent_color_argb")
         val TOP_ICONS_COLOR_ARGB = longPreferencesKey("top_icons_color_argb")
         val MIDDLE_ICONS_COLOR_ARGB = longPreferencesKey("middle_icons_color_argb")
@@ -1020,6 +1022,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             tirePressureAlertPsi = (prefs[Keys.TIRE_PRESSURE_ALERT_PSI] ?: 25).coerceIn(18, 29),
             carYawDeg = (((finiteFloat(prefs[Keys.CAR_YAW_DEG] ?: 135f, 135f)) % 360f) + 360f) % 360f,
             carPitchDeg = finiteFloat(prefs[Keys.CAR_PITCH_DEG] ?: 0f, 0f).coerceIn(-12f, 14f),
+            carReactiveDrivingEffectsEnabled = prefs[Keys.CAR_REACTIVE_DRIVING_EFFECTS_ENABLED] ?: true,
             customAccentColorArgb = customAccentArgb,
             topIconsColorArgb = topIconsColorArgb,
             middleIconsColorArgb = middleIconsColorArgb,
@@ -1598,6 +1601,10 @@ class CockpitPreferencesRepository(private val context: Context) {
             it[Keys.CAR_YAW_DEG] = normYaw
             it[Keys.CAR_PITCH_DEG] = clampedPitch
         }
+    }
+
+    suspend fun setCarReactiveDrivingEffectsEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.CAR_REACTIVE_DRIVING_EFFECTS_ENABLED] = enabled }
     }
 
     suspend fun setCustomAccentColor(color: Color?) {
@@ -2321,6 +2328,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SELECTED_VEHICLE_MODEL_ID] = resolveVehicleModel(restored.selectedVehicleModelId).id
             prefs[Keys.SELECTED_VEHICLE_VARIANT_AR] = restored.selectedVehicleVariantAr.trim().take(48).ifBlank { "بلاك إيديشن" }
             prefs[Keys.SELECTED_VEHICLE_COLOR_ID] = VehicleColorOption.fromId(restored.selectedVehicleColorId).id
+            prefs[Keys.CAR_REACTIVE_DRIVING_EFFECTS_ENABLED] = restored.carReactiveDrivingEffectsEnabled
             prefs[Keys.WEATHER_ICON_STYLE] = restored.weatherIconStyle.id
             prefs[Keys.WEATHER_SCREEN_EFFECT_STYLE] = restored.weatherScreenEffectStyle.id
             prefs[Keys.SMART_TIPS_ENABLED] = restored.smartTipsEnabled

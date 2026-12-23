@@ -2738,7 +2738,96 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun reactiveCarDrivingDynamicsAndDisplayModesWorkAccurately() {
+        // Braking detection from GPS deceleration
+        val (gpsBrake, gpsIntensity) = com.example.data.telemetry.DrivingDynamicsDetector.evaluateBraking(
+            prevSpeedKmh = 90,
+            currentSpeedKmh = 76,
+            dtSec = 1.0,
+            linearAccelMagnitudeMs2 = 0f
+        )
+        assertTrue(gpsBrake)
+        assertTrue(gpsIntensity >= 0.35f)
+
+        // Braking detection from linear accelerometer while moving
+        val (sensorBrake, sensorIntensity) = com.example.data.telemetry.DrivingDynamicsDetector.evaluateBraking(
+            prevSpeedKmh = 60,
+            currentSpeedKmh = 60,
+            dtSec = 1.0,
+            linearAccelMagnitudeMs2 = 2.6f
+        )
+        assertTrue(sensorBrake)
+        assertTrue(sensorIntensity >= 0.35f)
+
+        // Accelerating or cruising should NOT trigger brake lights
+        val (accelBrake, _) = com.example.data.telemetry.DrivingDynamicsDetector.evaluateBraking(
+            prevSpeedKmh = 60,
+            currentSpeedKmh = 72,
+            dtSec = 1.0,
+            linearAccelMagnitudeMs2 = 0.4f
+        )
+        assertFalse(accelBrake)
+
+        // Turn signal detection (right, left, 360-degree wrap-around, straight, and stationary)
+        assertEquals(
+            com.example.data.telemetry.TurnSignalState.RIGHT,
+            com.example.data.telemetry.DrivingDynamicsDetector.evaluateTurnSignal(10f, 25f, 1.0, 35)
+        )
+        assertEquals(
+            com.example.data.telemetry.TurnSignalState.LEFT,
+            com.example.data.telemetry.DrivingDynamicsDetector.evaluateTurnSignal(25f, 10f, 1.0, 35)
+        )
+        assertEquals(
+            com.example.data.telemetry.TurnSignalState.RIGHT,
+            com.example.data.telemetry.DrivingDynamicsDetector.evaluateTurnSignal(352f, 8f, 1.0, 30)
+        )
+        assertEquals(
+            com.example.data.telemetry.TurnSignalState.NONE,
+            com.example.data.telemetry.DrivingDynamicsDetector.evaluateTurnSignal(100f, 102f, 1.0, 60)
+        )
+        assertEquals(
+            com.example.data.telemetry.TurnSignalState.NONE,
+            com.example.data.telemetry.DrivingDynamicsDetector.evaluateTurnSignal(10f, 40f, 1.0, 0)
+        )
+
+        // Wheel angular speed scales cleanly with speed and stops at 0
+        assertEquals(0f, com.example.ui.components.computeWheelAngularSpeedRadPerSec(0), 0.001f)
+        val slowWheel = com.example.ui.components.computeWheelAngularSpeedRadPerSec(30)
+        val fastWheel = com.example.ui.components.computeWheelAngularSpeedRadPerSec(120)
+        assertTrue(slowWheel > 0f && fastWheel > slowWheel)
+
+        // Hazard flasher turn signal enum & default telemetry state
+        assertEquals("hazard", com.example.data.telemetry.TurnSignalState.HAZARD.id)
+        assertEquals("فلشر الخطر", com.example.data.telemetry.TurnSignalState.HAZARD.labelAr)
+        assertFalse(com.example.data.telemetry.VehicleTelemetryState().isHazardFlasherActive)
+
+        // Photo 360° fitted ContentScale.Fit + Alignment.BottomCenter bounds stay locked on car bitmap
+        val wideHeadUnitRear = com.example.ui.components.computeFittedBottomCenterBounds(
+            containerWidth = 1000f,
+            containerHeight = 240f,
+            intrinsicWidth = 600f,
+            intrinsicHeight = 600f
+        )
+        assertEquals(240f, wideHeadUnitRear.width, 0.01f)
+        assertEquals(240f, wideHeadUnitRear.height, 0.01f)
+        assertEquals(380f, wideHeadUnitRear.left, 0.01f)
+        assertEquals(0f, wideHeadUnitRear.top, 0.01f)
+
+        val tallPortraitSide = com.example.ui.components.computeFittedBottomCenterBounds(
+            containerWidth = 300f,
+            containerHeight = 500f,
+            intrinsicWidth = 600f,
+            intrinsicHeight = 300f
+        )
+        assertEquals(300f, tallPortraitSide.width, 0.01f)
+        assertEquals(150f, tallPortraitSide.height, 0.01f)
+        assertEquals(0f, tallPortraitSide.left, 0.01f)
+        assertEquals(350f, tallPortraitSide.top, 0.01f)
+    }
 }
+
 
 
 

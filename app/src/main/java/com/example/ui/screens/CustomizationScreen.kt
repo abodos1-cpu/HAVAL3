@@ -197,6 +197,7 @@ fun CustomizationScreen(
     onCompassScaleChange: (Float) -> Unit,
     onUpdateVehicleName: (String) -> Unit,
     onOpenVehicleSelector: () -> Unit = {},
+    onToggleReactiveDrivingEffects: (Boolean) -> Unit = {},
     onSelectSpeedometerStyle: (SpeedometerStyle) -> Unit,
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onSpeedometerCustomScaleChange: (Float) -> Unit,
@@ -804,6 +805,59 @@ fun CustomizationScreen(
                 }
             }
         }
+        }
+        item(key = "vehicle_display_mode_and_reactive_card") {
+            Surface(
+                color = cardGlassColor,
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.42f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_car_display_mode_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "التفاعل الحي لإضاءة وحركة السيارة",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = textColors.heading
+                    )
+                    Text(
+                        text = "تشغيل الأنوار الليلية تلقائياً عند الغروب مع الإنارة الخلفية والفرامل والإشارات ودوران الجنوط على صور سيارتك",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = textColors.secondary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "تفاعل السيارة مع القيادة",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = textColors.heading
+                            )
+                            Text(
+                                text = "لمبات الفرامل عند التهدئة • إشارات الانعطاف • الأنوار الليلية • حركة الكفرات مع المشي",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColors.secondary
+                            )
+                        }
+                        Switch(
+                            checked = settings.carReactiveDrivingEffectsEnabled,
+                            onCheckedChange = onToggleReactiveDrivingEffects,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ObsidianBlack,
+                                checkedTrackColor = accent.primary
+                            ),
+                            modifier = Modifier.testTag("settings_car_reactive_switch")
+                        )
+                    }
+                }
+            }
         }
         } // end VEHICLE_HERO
 

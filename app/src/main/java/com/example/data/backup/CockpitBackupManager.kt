@@ -275,6 +275,7 @@ object CockpitBackupManager {
         put("selectedVehicleModelId", s.selectedVehicleModelId)
         put("selectedVehicleVariantAr", s.selectedVehicleVariantAr)
         put("selectedVehicleColorId", s.selectedVehicleColorId)
+        put("carReactiveDrivingEffectsEnabled", s.carReactiveDrivingEffectsEnabled)
         put("weatherIconStyle", s.weatherIconStyle.id)
         put("weatherScreenEffectStyle", s.weatherScreenEffectStyle.id)
         put("smartTipsEnabled", s.smartTipsEnabled)
@@ -386,6 +387,10 @@ object CockpitBackupManager {
             selectedVehicleModelId = resolveVehicleModel(o.optString("selectedVehicleModelId", defaults.selectedVehicleModelId)).id,
             selectedVehicleVariantAr = o.optString("selectedVehicleVariantAr", defaults.selectedVehicleVariantAr).trim().take(48).ifBlank { defaults.selectedVehicleVariantAr },
             selectedVehicleColorId = VehicleColorOption.fromId(o.optString("selectedVehicleColorId", defaults.selectedVehicleColorId)).id,
+            carReactiveDrivingEffectsEnabled = o.optBoolean(
+                "carReactiveDrivingEffectsEnabled",
+                defaults.carReactiveDrivingEffectsEnabled
+            ),
             weatherIconStyle = WeatherIconStyle.fromId(o.optString("weatherIconStyle", defaults.weatherIconStyle.id)),
             weatherScreenEffectStyle = WeatherScreenEffectStyle.fromId(o.optString("weatherScreenEffectStyle", defaults.weatherScreenEffectStyle.id)),
             smartTipsEnabled = o.optBoolean("smartTipsEnabled", defaults.smartTipsEnabled),

@@ -1449,6 +1449,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setCarOrientation(yawDeg, pitchDeg) }
     }
 
+    fun toggleHazardFlasher() {
+        telemetryManager.toggleHazardFlasher()
+    }
+
+    fun setHazardFlasher(enabled: Boolean) {
+        telemetryManager.setHazardFlasher(enabled)
+    }
+
+    fun setCarReactiveDrivingEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setCarReactiveDrivingEffectsEnabled(enabled) }
+    }
+
     fun setCustomAccentColor(color: Color?) {
         viewModelScope.launch { prefsRepo.setCustomAccentColor(color) }
     }

@@ -32,6 +32,8 @@ fun VehicleTelemetryScreen(
     onSelectSpeedometerSize: (SpeedometerSize) -> Unit,
     onToggleTireTest: () -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit = { _, _ -> },
+    onToggleHazardFlasher: () -> Unit = {},
+    onToggleReactiveDrivingEffects: (Boolean) -> Unit = {},
     onToggleObdAutoConnect: (Boolean) -> Unit = {},
     onSelectObdAdapterType: (ObdAdapterType) -> Unit = {},
     onOpenObdDevicePicker: () -> Unit = {},
@@ -62,6 +64,18 @@ fun VehicleTelemetryScreen(
                 isWide = isWide,
                 vehicleModelId = state.settings.selectedVehicleModelId,
                 vehicleColorId = state.settings.selectedVehicleColorId,
+                reactiveDrivingEffectsEnabled = state.settings.carReactiveDrivingEffectsEnabled,
+                isHazardFlasherActive = state.telemetry.isHazardFlasherActive,
+                liveDrivingState = com.example.ui.components.ReactiveDrivingVisualState(
+                    speedKmh = state.telemetry.speedKmh,
+                    isBraking = state.telemetry.isBraking,
+                    brakeIntensity = state.telemetry.brakeIntensity,
+                    turnSignal = state.telemetry.turnSignal,
+                    headlightsOn = state.prayerTimes.isNightTimeNow,
+                    effectsEnabled = state.settings.carReactiveDrivingEffectsEnabled
+                ),
+                onToggleHazardFlasher = onToggleHazardFlasher,
+                onToggleReactiveDrivingEffects = onToggleReactiveDrivingEffects,
                 onOrientationChange = onSetCarOrientation
             )
         }

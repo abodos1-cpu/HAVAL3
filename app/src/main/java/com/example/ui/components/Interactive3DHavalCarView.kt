@@ -35,6 +35,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -77,9 +78,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import com.example.data.preferences.VehicleColorOption
 import com.example.data.preferences.resolveVehicleModel
 import com.example.data.preferences.resolveVehicleTurntableDrawables
+import com.example.data.telemetry.TurnSignalState
 import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
@@ -112,7 +116,8 @@ private data class CarKeyframeSpec(
     @DrawableRes val drawableRes: Int,
     val flipX: Boolean,
     val labelAr: String,
-    val baseScale: Float
+    val baseScale: Float,
+    val basePose: CarPhotoBasePose
 )
 
 private fun buildKeyframesFor(
@@ -121,14 +126,14 @@ private fun buildKeyframesFor(
 ): List<CarKeyframeSpec> {
     val drawables = resolveVehicleTurntableDrawables(modelId, color)
     return listOf(
-        CarKeyframeSpec(0f, drawables.front, false, "أمامي مباشر", 0.90f),
-        CarKeyframeSpec(45f, drawables.frontSide, true, "أمامي مائل يمين", 0.95f),
-        CarKeyframeSpec(90f, drawables.side, false, "الجانب الأيمن", 0.98f),
-        CarKeyframeSpec(135f, drawables.rearSide, false, "خلفي مائل يمين", 0.96f),
-        CarKeyframeSpec(180f, drawables.rear, false, "خلفي مباشر", 0.90f),
-        CarKeyframeSpec(225f, drawables.rearSide, true, "خلفي مائل يسار", 0.96f),
-        CarKeyframeSpec(270f, drawables.side, true, "الجانب الأيسر", 0.98f),
-        CarKeyframeSpec(315f, drawables.frontSide, false, "أمامي مائل يسار", 0.95f)
+        CarKeyframeSpec(0f, drawables.front, false, "أمامي مباشر", 0.90f, CarPhotoBasePose.FRONT),
+        CarKeyframeSpec(45f, drawables.frontSide, true, "أمامي مائل يمين", 0.95f, CarPhotoBasePose.FRONT_SIDE),
+        CarKeyframeSpec(90f, drawables.side, false, "الجانب الأيمن", 0.98f, CarPhotoBasePose.SIDE),
+        CarKeyframeSpec(135f, drawables.rearSide, false, "خلفي مائل يمين", 0.96f, CarPhotoBasePose.REAR_SIDE),
+        CarKeyframeSpec(180f, drawables.rear, false, "خلفي مباشر", 0.90f, CarPhotoBasePose.REAR),
+        CarKeyframeSpec(225f, drawables.rearSide, true, "خلفي مائل يسار", 0.96f, CarPhotoBasePose.REAR_SIDE),
+        CarKeyframeSpec(270f, drawables.side, true, "الجانب الأيسر", 0.98f, CarPhotoBasePose.SIDE),
+        CarKeyframeSpec(315f, drawables.frontSide, false, "أمامي مائل يسار", 0.95f, CarPhotoBasePose.FRONT_SIDE)
     )
 }
 
@@ -318,6 +323,7 @@ fun Interactive3DHavalCarView(
     modifier: Modifier = Modifier,
     vehicleModelId: String = "haval_h9_2022",
     vehicleColorId: String = "black",
+    drivingState: ReactiveDrivingVisualState = ReactiveDrivingVisualState(effectsEnabled = false),
     enableDragRotation: Boolean = true,
     showTurntableRing: Boolean = true,
     autoSpinActive: Boolean = false,
@@ -342,6 +348,7 @@ fun Interactive3DHavalCarView(
             priorityResId = initialPriorityResId
         )
     }
+    val motionClock = rememberReactiveCarMotionClock(drivingState)
 
     val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
     val pitchState = remember { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
@@ -550,13 +557,11 @@ fun Interactive3DHavalCarView(
             }
         }
 
-        // Single crisp opaque vehicle frame with continuous 3D RenderNode perspective rotation
+        // Authentic 360° studio photo keyframe + pixel-calibrated reactive driving overlay
+        // Both layers share the exact same graphicsLayer transform so lamps, signals, hazard
+        // flashers, and spinning wheel rims stay locked onto the car bitmap on every screen size.
         if (activePainter != null) {
-            Image(
-                painter = activePainter,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Fit,
-                alignment = Alignment.BottomCenter,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 4.dp, vertical = 2.dp)
@@ -573,8 +578,27 @@ fun Interactive3DHavalCarView(
                         translationX = sectorFrac * size.width * 0.024f
                         rotationY = (-sectorFrac * 13.5f).coerceIn(-13.5f, 13.5f)
                         rotationX = (pitchState.floatValue * 0.75f).coerceIn(-10f, 10f)
-                    }
-            )
+                    },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Image(
+                    painter = activePainter,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomCenter,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Photo360ReactiveOverlayCanvas(
+                    basePose = activeSpec.basePose,
+                    isFlippedX = activeSpec.flipX,
+                    intrinsicSize = activePainter.intrinsicSize,
+                    vehicleModelId = modelSpec.id,
+                    accentColor = accentColor,
+                    drivingState = drivingState,
+                    motionClock = motionClock,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -607,6 +631,11 @@ fun Car3DStudioCard(
     isWide: Boolean,
     vehicleModelId: String = "haval_h9_2022",
     vehicleColorId: String = "black",
+    reactiveDrivingEffectsEnabled: Boolean = true,
+    isHazardFlasherActive: Boolean = false,
+    liveDrivingState: ReactiveDrivingVisualState = ReactiveDrivingVisualState(effectsEnabled = true),
+    onToggleHazardFlasher: () -> Unit = {},
+    onToggleReactiveDrivingEffects: (Boolean) -> Unit = {},
     onOrientationChange: (Float, Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -619,6 +648,26 @@ fun Car3DStudioCard(
     val livePreviewYaw = remember(yawDeg) { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
     val livePreviewPitch = remember(pitchDeg) { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
     var autoSpinEnabled by remember { mutableStateOf(false) }
+
+    // Studio-only interactive test overrides so the user can test wheels/brakes/signals/night lights while parked
+    var testDriving by remember { mutableStateOf(false) }
+    var testBraking by remember { mutableStateOf(false) }
+    var testNightLights by remember { mutableStateOf(false) }
+    var testTurnSignal by remember { mutableStateOf(TurnSignalState.NONE) }
+
+    val resolvedTurnSignal = when {
+        isHazardFlasherActive -> TurnSignalState.HAZARD
+        testTurnSignal != TurnSignalState.NONE -> testTurnSignal
+        else -> liveDrivingState.turnSignal
+    }
+    val effectiveStudioDrivingState = ReactiveDrivingVisualState(
+        speedKmh = if (testDriving) 85 else liveDrivingState.speedKmh,
+        isBraking = testBraking || liveDrivingState.isBraking,
+        brakeIntensity = if (testBraking) 1f else liveDrivingState.brakeIntensity,
+        turnSignal = resolvedTurnSignal,
+        headlightsOn = testNightLights || liveDrivingState.headlightsOn,
+        effectsEnabled = reactiveDrivingEffectsEnabled
+    )
 
     DisposableEffect(Unit) {
         onDispose {
@@ -667,7 +716,7 @@ fun Car3DStudioCard(
                         }
                         Column {
                             Text(
-                                text = "عرض السيارة ثلاثي الأبعاد 3D • $vehicleName",
+                                text = "عرض السيارة 360° • $vehicleName",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = textColors.heading
                             )
@@ -773,6 +822,7 @@ fun Car3DStudioCard(
                             contentDescription = vehicleName,
                             vehicleModelId = vehicleModelId,
                             vehicleColorId = vehicleColorId,
+                            drivingState = effectiveStudioDrivingState,
                             enableDragRotation = true,
                             showTurntableRing = true,
                             autoSpinActive = autoSpinEnabled,
@@ -813,10 +863,144 @@ fun Car3DStudioCard(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = "اسحب يميناً أو يساراً بسلاسة لتدوير السيارة وحفظ الزاوية",
+                                    text = "اسحب يميناً أو يساراً لتدوير السيارة وحفظ الزاوية",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = textColors.primary
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Reactive Driving Master Switch + Parked Live-Test & Hazard Flasher Buttons
+                Surface(
+                    color = ObsidianBlack.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CockpitOutline.copy(alpha = 0.65f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "التفاعل الحي مع القيادة",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = textColors.heading
+                                )
+                                Text(
+                                    text = "لمبات الفرامل • إشارات الانعطاف • الأنوار الليلية • دوران الكفرات",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = textColors.secondary
+                                )
+                            }
+                            Switch(
+                                checked = reactiveDrivingEffectsEnabled,
+                                onCheckedChange = onToggleReactiveDrivingEffects,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = ObsidianBlack,
+                                    checkedTrackColor = accent.primary
+                                ),
+                                modifier = Modifier.testTag("car_reactive_effects_switch")
+                            )
+                        }
+
+                        if (reactiveDrivingEffectsEnabled) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                @Composable
+                                fun TestChip(
+                                    label: String,
+                                    active: Boolean,
+                                    tag: String,
+                                    onClick: () -> Unit
+                                ) {
+                                    Surface(
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClick = onClick)
+                                            .testTag(tag),
+                                        color = if (active) accent.primary else CockpitCardElevated,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, if (active) accent.primary else CockpitOutline)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (active) ObsidianBlack else textColors.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (!isHazardFlasherActive) {
+                                                testTurnSignal = TurnSignalState.NONE
+                                            }
+                                            onToggleHazardFlasher()
+                                        }
+                                        .testTag("car_test_hazard_chip"),
+                                    color = if (isHazardFlasherActive) Color(0xFFD50000) else CockpitCardElevated,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        width = if (isHazardFlasherActive) 1.4.dp else 1.dp,
+                                        color = if (isHazardFlasherActive) Color(0xFFFFAB00) else Color(0xFFFF5252).copy(alpha = 0.65f)
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Warning,
+                                            contentDescription = "فلشر الخطر والوقوف",
+                                            tint = if (isHazardFlasherActive) Color(0xFFFFE57F) else Color(0xFFFF5252),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (isHazardFlasherActive) "إيقاف الفلشر" else "فلشر الخطر",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = if (isHazardFlasherActive) Color.White else Color(0xFFFFCDD2)
+                                        )
+                                    }
+                                }
+                                TestChip("تجربة المشي", testDriving, "car_test_drive_chip") {
+                                    testDriving = !testDriving
+                                }
+                                TestChip("تجربة الفرامل", testBraking, "car_test_brake_chip") {
+                                    testBraking = !testBraking
+                                }
+                                TestChip("إشارة يمين", !isHazardFlasherActive && testTurnSignal == TurnSignalState.RIGHT, "car_test_right_signal_chip") {
+                                    if (isHazardFlasherActive) onToggleHazardFlasher()
+                                    testTurnSignal = if (testTurnSignal == TurnSignalState.RIGHT) TurnSignalState.NONE else TurnSignalState.RIGHT
+                                }
+                                TestChip("إشارة يسار", !isHazardFlasherActive && testTurnSignal == TurnSignalState.LEFT, "car_test_left_signal_chip") {
+                                    if (isHazardFlasherActive) onToggleHazardFlasher()
+                                    testTurnSignal = if (testTurnSignal == TurnSignalState.LEFT) TurnSignalState.NONE else TurnSignalState.LEFT
+                                }
+                                TestChip("أنوار ليلية", testNightLights, "car_test_night_chip") {
+                                    testNightLights = !testNightLights
+                                }
                             }
                         }
                     }
