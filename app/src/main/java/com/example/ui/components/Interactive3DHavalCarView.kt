@@ -125,15 +125,16 @@ private fun buildKeyframesFor(
     color: VehicleColorOption
 ): List<CarKeyframeSpec> {
     val drawables = resolveVehicleTurntableDrawables(modelId, color)
+    val frontSideRawFacesRight = isFrontSideRawFacingRight(modelId, color.id)
     return listOf(
         CarKeyframeSpec(0f, drawables.front, false, "أمامي مباشر", 0.90f, CarPhotoBasePose.FRONT),
-        CarKeyframeSpec(45f, drawables.frontSide, true, "أمامي مائل يمين", 0.95f, CarPhotoBasePose.FRONT_SIDE),
+        CarKeyframeSpec(45f, drawables.frontSide, !frontSideRawFacesRight, "أمامي مائل يمين", 0.95f, CarPhotoBasePose.FRONT_SIDE),
         CarKeyframeSpec(90f, drawables.side, false, "الجانب الأيمن", 0.98f, CarPhotoBasePose.SIDE),
         CarKeyframeSpec(135f, drawables.rearSide, false, "خلفي مائل يمين", 0.96f, CarPhotoBasePose.REAR_SIDE),
         CarKeyframeSpec(180f, drawables.rear, false, "خلفي مباشر", 0.90f, CarPhotoBasePose.REAR),
         CarKeyframeSpec(225f, drawables.rearSide, true, "خلفي مائل يسار", 0.96f, CarPhotoBasePose.REAR_SIDE),
         CarKeyframeSpec(270f, drawables.side, true, "الجانب الأيسر", 0.98f, CarPhotoBasePose.SIDE),
-        CarKeyframeSpec(315f, drawables.frontSide, false, "أمامي مائل يسار", 0.95f, CarPhotoBasePose.FRONT_SIDE)
+        CarKeyframeSpec(315f, drawables.frontSide, frontSideRawFacesRight, "أمامي مائل يسار", 0.95f, CarPhotoBasePose.FRONT_SIDE)
     )
 }
 
@@ -593,6 +594,7 @@ fun Interactive3DHavalCarView(
                     isFlippedX = activeSpec.flipX,
                     intrinsicSize = activePainter.intrinsicSize,
                     vehicleModelId = modelSpec.id,
+                    vehicleColorId = targetColorOption.id,
                     accentColor = accentColor,
                     drivingState = drivingState,
                     motionClock = motionClock,

@@ -2826,8 +2826,78 @@ class ExampleUnitTest {
         assertEquals(0f, tallPortraitSide.left, 0.01f)
         assertEquals(350f, tallPortraitSide.top, 0.01f)
     }
+
+    @Test
+    fun allCatalogVehicleModelsHaveValidLightingAndWheelCalibrations() {
+        fun assertUnit(value: Float) {
+            assertTrue("Expected $value in 0..1", value in 0f..1f)
+        }
+
+        fun assertLamp(lamp: com.example.ui.components.LampRect) {
+            assertUnit(lamp.u)
+            assertUnit(lamp.v)
+            assertTrue(lamp.wFrac in 0.01f..0.40f)
+            assertTrue(lamp.hFrac in 0.01f..0.35f)
+        }
+
+        for (model in VEHICLE_CATALOG_MODELS) {
+            for (color in VehicleColorOption.entries) {
+                val cal = com.example.ui.components.resolveVehicleLightingCalibration(model.id, color.id)
+                assertEquals(model.id, cal.modelId)
+
+                // Front lamps & signals symmetric around 0.5
+                assertLamp(cal.frontHeadLeft)
+                assertLamp(cal.frontHeadRight)
+                assertEquals(1f, cal.frontHeadLeft.u + cal.frontHeadRight.u, 0.01f)
+                assertLamp(cal.frontFogLeft)
+                assertLamp(cal.frontFogRight)
+                assertLamp(cal.frontSignalLeft)
+                assertLamp(cal.frontSignalRight)
+                assertEquals(1f, cal.frontSignalLeft.u + cal.frontSignalRight.u, 0.01f)
+
+                // Front-side & rear-side & side lamps and wheels
+                assertLamp(cal.frontSideNearHead)
+                assertLamp(cal.frontSideFarHead)
+                assertLamp(cal.frontSideNearFog)
+                assertLamp(cal.frontSideNearSignal)
+                assertLamp(cal.frontSideFarSignal)
+                assertTrue(cal.frontSideWheels.size >= 2)
+                assertLamp(cal.sideHead)
+                assertLamp(cal.sideTail)
+                assertLamp(cal.sideFrontSignal)
+                assertLamp(cal.sideRearSignal)
+                assertTrue(cal.sideWheels.rearU < cal.sideWheels.frontU)
+                assertTrue(cal.rearSideNearTails.isNotEmpty())
+                assertTrue(cal.rearSideFarTails.isNotEmpty())
+                assertTrue(cal.rearSideWheels.size >= 2)
+                assertTrue(cal.rearLeftTails.isNotEmpty())
+                assertTrue(cal.rearRightTails.isNotEmpty())
+                assertLamp(cal.rearLeftSignal)
+                assertLamp(cal.rearRightSignal)
+                assertEquals(1f, cal.rearLeftSignal.u + cal.rearRightSignal.u, 0.01f)
+            }
+        }
+
+        // Verify color-specific front_side wheel/lamp calibration differs where cutouts differ
+        val prado2014Black = com.example.ui.components.resolveVehicleLightingCalibration("toyota_prado_2014", "black")
+        val prado2014White = com.example.ui.components.resolveVehicleLightingCalibration("toyota_prado_2014", "white")
+        assertTrue(prado2014White.frontSideWheels.first().u < prado2014Black.frontSideWheels.first().u)
+        assertTrue(prado2014White.frontSideNearHead.u < prado2014Black.frontSideNearHead.u)
+
+        val h92026Grey = com.example.ui.components.resolveVehicleLightingCalibration("haval_h9_2026", "grey")
+        val h92026White = com.example.ui.components.resolveVehicleLightingCalibration("haval_h9_2026", "white")
+        assertTrue(h92026Grey.frontSideWheels[1].v > 0.75f)
+        assertTrue(h92026White.frontSideWheels[0].u > h92026Grey.frontSideWheels[0].u)
+
+        // Haval H9 2026 black front_side faces right natively while white/grey face left
+        assertTrue(com.example.ui.components.isFrontSideRawFacingRight("haval_h9_2026", "black"))
+        assertFalse(com.example.ui.components.isFrontSideRawFacingRight("haval_h9_2026", "white"))
+        assertFalse(com.example.ui.components.isFrontSideRawFacingRight("haval_h9_2026", "grey"))
+        assertFalse(com.example.ui.components.isFrontSideRawFacingRight("haval_h9_2022", "black"))
+
+        val h92026BlackFrontRight = resolveNearestCarKeyframe(45f, "haval_h9_2026", "black")
+        val h92026WhiteFrontRight = resolveNearestCarKeyframe(45f, "haval_h9_2026", "white")
+        assertFalse(h92026BlackFrontRight.flipX)
+        assertTrue(h92026WhiteFrontRight.flipX)
+    }
 }
-
-
-
-

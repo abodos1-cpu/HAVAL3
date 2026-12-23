@@ -273,30 +273,27 @@ private object OemHavalRimBitmapCache {
     }
 }
 
-private data class WheelOverlaySpec(
-    val u: Float,
-    val v: Float,
-    val rxFracOfW: Float,
-    val ryFracOfH: Float,
-    val isSpareWheel: Boolean = false
-)
 
 /**
- * Renders the genuine factory OEM Haval H9 2022 alloy rim photo (img_h9_2022_oem_rim.png)
- * in perspective-matched elliptical coordinates (rx, ry):
+ * Renders a brand-accurate opaque spinning alloy wheel in perspective-matched elliptical
+ * coordinates (rx, ry):
+ * - Subtle rotating tire-sidewall tread ticks outside the rim while rolling
  * - Deep charcoal inner barrel + stationary ventilated steel brake disc & caliper visible through
- *   the transparent spoke windows (rolling road wheels)
- * - True 3D perspective rotation (rotates in circular plane first, then foreshortens to rx/ry)
- * - Natural tire-bead edge contact shadow & subtle wheel-arch ambient shading
+ *   the spoke openings (completely replaces the static photo rim so motion looks genuinely real)
+ * - Authentic brand-specific rotating alloy spokes (real OEM photo for Haval H9 2022, 6-blade
+ *   turbine for H9 2026, 12-spoke bright silver for Toyota Prado, 5-Y-spoke for Jeep Cherokee,
+ *   10-spoke gunmetal/diamond-cut sport for Kia Optima)
+ * - Natural tire-bead edge contact shadow & subtle speed-synced metallic sheen
  * Zero per-frame Path allocations via caller-supplied scratchPath.
  */
-private fun DrawScope.drawOemHavalH9AlloyRim(
+private fun DrawScope.drawRealisticSpinningAlloyWheel(
     center: Offset,
     rx: Float,
     ry: Float,
     rotationRad: Float,
-    is2026TurbineStyle: Boolean,
+    rimStyle: VehicleWheelRimStyle,
     isSpareWheel: Boolean,
+    isRolling: Boolean,
     motionBlurFrac: Float,
     oemRimPhoto: ImageBitmap?,
     scratchPath: Path
@@ -308,7 +305,30 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         y = center.y + sin(angleRad) * ry * rNorm
     )
 
-    // 1. Deep gloss-black / charcoal inner wheel barrel (cleanly replaces aftermarket dark rim)
+    // 0. Subtle rotating rubber tire-sidewall tread cues outside the rim when driving
+    if (isRolling && !isSpareWheel) {
+        val treadTickCount = 12
+        val treadStep = (2.0 * PI / treadTickCount).toFloat()
+        val treadStroke = (minR * 0.055f).coerceIn(1.0f, 2.6f)
+        for (t in 0 until treadTickCount) {
+            val a = rotationRad + t * treadStep
+            val pInner = rimPt(1.05f, a)
+            val pOuter = rimPt(1.22f, a)
+            drawLine(
+                color = if (t % 2 == 0) {
+                    Color(0xFF94A3B8).copy(alpha = 0.22f)
+                } else {
+                    Color(0xFF0A0D12).copy(alpha = 0.36f)
+                },
+                start = pInner,
+                end = pOuter,
+                strokeWidth = treadStroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+
+    // 1. Deep gloss-black / charcoal inner wheel barrel (cleanly covers static photo rim)
     drawOval(
         brush = Brush.radialGradient(
             colors = listOf(
@@ -365,7 +385,7 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
     }
 
     // 3. Authentic Factory OEM Haval H9 2022 Real Photo Rim (with true 3D perspective rotation)
-    if (!is2026TurbineStyle && oemRimPhoto != null) {
+    if (rimStyle == VehicleWheelRimStyle.HAVAL_H9_2022_OEM_PHOTO && oemRimPhoto != null) {
         val safeRy = ry.coerceAtLeast(3f)
         val scaleXRatio = (rx / safeRy).coerceIn(0.16f, 4f)
         val diameter = (safeRy * 2.02f).roundToInt().coerceAtLeast(6)
@@ -425,9 +445,7 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         return
     }
 
-    // Fallback / H9 2026 Factory OEM Dual-Tone Diamond-Cut Spokes (6 symmetric pairs)
-    val spokeCount = 6
-    val stepRad = (2.0 * PI / spokeCount).toFloat()
+    // Brand-Specific Rotating Metallic Alloy Spokes
     val silverFaceBrush = Brush.linearGradient(
         colors = listOf(
             Color(0xFFF8FAFC),
@@ -438,77 +456,183 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         start = Offset(center.x - rx, center.y - ry),
         end = Offset(center.x + rx, center.y + ry)
     )
+    val brightSilverBrush = Brush.linearGradient(
+        colors = listOf(
+            Color(0xFFFFFFFF),
+            Color(0xFFE2E8F0),
+            Color(0xFFB6C2D1),
+            Color(0xFFF1F5F9)
+        ),
+        start = Offset(center.x - rx, center.y - ry),
+        end = Offset(center.x + rx, center.y + ry)
+    )
     val gunmetalPocketColor = Color(0xFF28313E)
     val edgeHighlightStroke = Stroke(width = (minR * 0.025f).coerceIn(0.55f, 1.35f))
 
-    for (i in 0 until spokeCount) {
-        val baseAngle = rotationRad + i * stepRad
+    val lugCount = when (rimStyle) {
+        VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE,
+        VehicleWheelRimStyle.KIA_OPTIMA_10_SPOKE_SPORT -> 5
+        else -> 6
+    }
 
-        if (is2026TurbineStyle) {
-            // Haval H9 2026 OEM 6-blade swept diamond-cut turbine spoke
-            scratchPath.reset()
-            val aInnerLead = baseAngle - 0.14f
-            val aInnerTrail = baseAngle + 0.24f
-            val aOuterLead = baseAngle + 0.18f
-            val aOuterTrail = baseAngle + 0.42f
-            val b0 = rimPt(0.28f, aInnerLead)
-            val b1 = rimPt(0.91f, aOuterLead)
-            val b2 = rimPt(0.91f, aOuterTrail)
-            val b3 = rimPt(0.28f, aInnerTrail)
-            scratchPath.moveTo(b0.x, b0.y)
-            scratchPath.lineTo(b1.x, b1.y)
-            scratchPath.lineTo(b2.x, b2.y)
-            scratchPath.lineTo(b3.x, b3.y)
-            scratchPath.close()
-            drawPath(path = scratchPath, color = gunmetalPocketColor)
-
-            // Machined silver leading turbine facet
-            scratchPath.reset()
-            val s0 = rimPt(0.29f, aInnerLead)
-            val s1 = rimPt(0.91f, aOuterLead)
-            val s2 = rimPt(0.91f, aOuterLead + 0.13f)
-            val s3 = rimPt(0.30f, aInnerLead + 0.12f)
-            scratchPath.moveTo(s0.x, s0.y)
-            scratchPath.lineTo(s1.x, s1.y)
-            scratchPath.lineTo(s2.x, s2.y)
-            scratchPath.lineTo(s3.x, s3.y)
-            scratchPath.close()
-            drawPath(path = scratchPath, brush = silverFaceBrush)
-            drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.45f), style = edgeHighlightStroke)
-        } else {
-            // Haval H9 2022–2024 Iconic Factory OEM 18" 6-Twin-Spoke (Split-V) Machined Alloy
-            // 3a. Dark gunmetal recessed structural backing cradle behind the V-pair
-            scratchPath.reset()
-            val c0 = rimPt(0.26f, baseAngle - 0.24f)
-            val c1 = rimPt(0.90f, baseAngle - 0.27f)
-            val c2 = rimPt(0.90f, baseAngle + 0.27f)
-            val c3 = rimPt(0.26f, baseAngle + 0.24f)
-            scratchPath.moveTo(c0.x, c0.y)
-            scratchPath.lineTo(c1.x, c1.y)
-            scratchPath.lineTo(c2.x, c2.y)
-            scratchPath.lineTo(c3.x, c3.y)
-            scratchPath.close()
-            drawPath(path = scratchPath, color = gunmetalPocketColor.copy(alpha = 0.90f))
-
-            // 3b. Twin diamond-cut machined-aluminum split-V blades fanning out to the rim lip
-            for (side in -1..1 step 2) {
-                val s = side.toFloat()
+    when (rimStyle) {
+        VehicleWheelRimStyle.HAVAL_H9_2026_TURBINE -> {
+            val spokeCount = 6
+            val stepRad = (2.0 * PI / spokeCount).toFloat()
+            for (i in 0 until spokeCount) {
+                val baseAngle = rotationRad + i * stepRad
+                // Haval H9 2026 OEM 6-blade swept diamond-cut turbine spoke
                 scratchPath.reset()
-                val pInnerNear = rimPt(0.28f, baseAngle + s * 0.065f)
-                val pOuterNear = rimPt(0.91f, baseAngle + s * 0.125f)
-                val pOuterFar = rimPt(0.91f, baseAngle + s * 0.245f)
-                val pInnerFar = rimPt(0.30f, baseAngle + s * 0.205f)
-                scratchPath.moveTo(pInnerNear.x, pInnerNear.y)
-                scratchPath.lineTo(pOuterNear.x, pOuterNear.y)
-                scratchPath.lineTo(pOuterFar.x, pOuterFar.y)
-                scratchPath.lineTo(pInnerFar.x, pInnerFar.y)
+                val aInnerLead = baseAngle - 0.14f
+                val aInnerTrail = baseAngle + 0.24f
+                val aOuterLead = baseAngle + 0.18f
+                val aOuterTrail = baseAngle + 0.42f
+                val b0 = rimPt(0.28f, aInnerLead)
+                val b1 = rimPt(0.91f, aOuterLead)
+                val b2 = rimPt(0.91f, aOuterTrail)
+                val b3 = rimPt(0.28f, aInnerTrail)
+                scratchPath.moveTo(b0.x, b0.y)
+                scratchPath.lineTo(b1.x, b1.y)
+                scratchPath.lineTo(b2.x, b2.y)
+                scratchPath.lineTo(b3.x, b3.y)
+                scratchPath.close()
+                drawPath(path = scratchPath, color = gunmetalPocketColor)
+
+                scratchPath.reset()
+                val s0 = rimPt(0.29f, aInnerLead)
+                val s1 = rimPt(0.91f, aOuterLead)
+                val s2 = rimPt(0.91f, aOuterLead + 0.13f)
+                val s3 = rimPt(0.30f, aInnerLead + 0.12f)
+                scratchPath.moveTo(s0.x, s0.y)
+                scratchPath.lineTo(s1.x, s1.y)
+                scratchPath.lineTo(s2.x, s2.y)
+                scratchPath.lineTo(s3.x, s3.y)
                 scratchPath.close()
                 drawPath(path = scratchPath, brush = silverFaceBrush)
-                drawPath(
-                    path = scratchPath,
-                    color = Color.White.copy(alpha = 0.48f),
-                    style = edgeHighlightStroke
-                )
+                drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.45f), style = edgeHighlightStroke)
+            }
+        }
+        VehicleWheelRimStyle.TOYOTA_PRADO_12_SPOKE -> {
+            // Toyota Prado iconic 6-pair (12-spoke) bright machined-silver SUV alloy wheel
+            val pairCount = 6
+            val stepRad = (2.0 * PI / pairCount).toFloat()
+            for (i in 0 until pairCount) {
+                val baseAngle = rotationRad + i * stepRad
+                for (side in -1..1 step 2) {
+                    val s = side.toFloat()
+                    scratchPath.reset()
+                    val p0 = rimPt(0.26f, baseAngle + s * 0.05f)
+                    val p1 = rimPt(0.92f, baseAngle + s * 0.08f)
+                    val p2 = rimPt(0.92f, baseAngle + s * 0.22f)
+                    val p3 = rimPt(0.28f, baseAngle + s * 0.21f)
+                    scratchPath.moveTo(p0.x, p0.y)
+                    scratchPath.lineTo(p1.x, p1.y)
+                    scratchPath.lineTo(p2.x, p2.y)
+                    scratchPath.lineTo(p3.x, p3.y)
+                    scratchPath.close()
+                    drawPath(path = scratchPath, brush = brightSilverBrush)
+                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.55f), style = edgeHighlightStroke)
+                }
+            }
+        }
+        VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE -> {
+            // Jeep Cherokee 5-split-Y-spoke bright silver SUV alloy wheel
+            val spokeCount = 5
+            val stepRad = (2.0 * PI / spokeCount).toFloat()
+            for (i in 0 until spokeCount) {
+                val baseAngle = rotationRad + i * stepRad
+                // Stem from hub to mid-radius
+                scratchPath.reset()
+                val st0 = rimPt(0.25f, baseAngle - 0.14f)
+                val st1 = rimPt(0.54f, baseAngle - 0.12f)
+                val st2 = rimPt(0.54f, baseAngle + 0.12f)
+                val st3 = rimPt(0.25f, baseAngle + 0.14f)
+                scratchPath.moveTo(st0.x, st0.y)
+                scratchPath.lineTo(st1.x, st1.y)
+                scratchPath.lineTo(st2.x, st2.y)
+                scratchPath.lineTo(st3.x, st3.y)
+                scratchPath.close()
+                drawPath(path = scratchPath, brush = brightSilverBrush)
+
+                // Twin Y-branches flaring out to rim lip
+                for (side in -1..1 step 2) {
+                    val s = side.toFloat()
+                    scratchPath.reset()
+                    val y0 = rimPt(0.46f, baseAngle + s * 0.03f)
+                    val y1 = rimPt(0.92f, baseAngle + s * 0.17f)
+                    val y2 = rimPt(0.92f, baseAngle + s * 0.30f)
+                    val y3 = rimPt(0.48f, baseAngle + s * 0.15f)
+                    scratchPath.moveTo(y0.x, y0.y)
+                    scratchPath.lineTo(y1.x, y1.y)
+                    scratchPath.lineTo(y2.x, y2.y)
+                    scratchPath.lineTo(y3.x, y3.y)
+                    scratchPath.close()
+                    drawPath(path = scratchPath, brush = brightSilverBrush)
+                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.50f), style = edgeHighlightStroke)
+                }
+            }
+        }
+        VehicleWheelRimStyle.KIA_OPTIMA_10_SPOKE_SPORT -> {
+            // Kia Optima 10-spoke gunmetal & machined-silver sport sedan alloy wheel
+            val spokeCount = 10
+            val stepRad = (2.0 * PI / spokeCount).toFloat()
+            for (i in 0 until spokeCount) {
+                val baseAngle = rotationRad + i * stepRad
+                scratchPath.reset()
+                val k0 = rimPt(0.26f, baseAngle - 0.09f)
+                val k1 = rimPt(0.92f, baseAngle - 0.06f)
+                val k2 = rimPt(0.92f, baseAngle + 0.07f)
+                val k3 = rimPt(0.26f, baseAngle + 0.09f)
+                scratchPath.moveTo(k0.x, k0.y)
+                scratchPath.lineTo(k1.x, k1.y)
+                scratchPath.lineTo(k2.x, k2.y)
+                scratchPath.lineTo(k3.x, k3.y)
+                scratchPath.close()
+                if (i % 2 == 0) {
+                    drawPath(path = scratchPath, brush = silverFaceBrush)
+                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.45f), style = edgeHighlightStroke)
+                } else {
+                    drawPath(path = scratchPath, color = Color(0xFF64748B))
+                }
+            }
+        }
+        VehicleWheelRimStyle.HAVAL_H9_2022_OEM_PHOTO -> {
+            // Fallback for Haval H9 2022 while bitmap loads: 6-Twin-Spoke (Split-V) Machined Alloy
+            val spokeCount = 6
+            val stepRad = (2.0 * PI / spokeCount).toFloat()
+            for (i in 0 until spokeCount) {
+                val baseAngle = rotationRad + i * stepRad
+                scratchPath.reset()
+                val c0 = rimPt(0.26f, baseAngle - 0.24f)
+                val c1 = rimPt(0.90f, baseAngle - 0.27f)
+                val c2 = rimPt(0.90f, baseAngle + 0.27f)
+                val c3 = rimPt(0.26f, baseAngle + 0.24f)
+                scratchPath.moveTo(c0.x, c0.y)
+                scratchPath.lineTo(c1.x, c1.y)
+                scratchPath.lineTo(c2.x, c2.y)
+                scratchPath.lineTo(c3.x, c3.y)
+                scratchPath.close()
+                drawPath(path = scratchPath, color = gunmetalPocketColor.copy(alpha = 0.90f))
+
+                for (side in -1..1 step 2) {
+                    val s = side.toFloat()
+                    scratchPath.reset()
+                    val pInnerNear = rimPt(0.28f, baseAngle + s * 0.065f)
+                    val pOuterNear = rimPt(0.91f, baseAngle + s * 0.125f)
+                    val pOuterFar = rimPt(0.91f, baseAngle + s * 0.245f)
+                    val pInnerFar = rimPt(0.30f, baseAngle + s * 0.205f)
+                    scratchPath.moveTo(pInnerNear.x, pInnerNear.y)
+                    scratchPath.lineTo(pOuterNear.x, pOuterNear.y)
+                    scratchPath.lineTo(pOuterFar.x, pOuterFar.y)
+                    scratchPath.lineTo(pInnerFar.x, pInnerFar.y)
+                    scratchPath.close()
+                    drawPath(path = scratchPath, brush = silverFaceBrush)
+                    drawPath(
+                        path = scratchPath,
+                        color = Color.White.copy(alpha = 0.48f),
+                        style = edgeHighlightStroke
+                    )
+                }
             }
         }
     }
@@ -540,16 +664,7 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         style = Stroke(width = (lipStrokeW * 0.7f).coerceAtLeast(1f))
     )
     drawOval(
-        brush = Brush.linearGradient(
-            colors = listOf(
-                Color(0xFFF8FAFC),
-                Color(0xFFCBD5E1),
-                Color(0xFF94A3B8),
-                Color(0xFFE2E8F0)
-            ),
-            start = Offset(center.x - rx, center.y - ry),
-            end = Offset(center.x + rx, center.y + ry)
-        ),
+        brush = silverFaceBrush,
         topLeft = Offset(center.x - rx * 0.955f, center.y - ry * 0.955f),
         size = Size(rx * 1.91f, ry * 1.91f),
         style = Stroke(width = lipStrokeW)
@@ -561,12 +676,18 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         style = Stroke(width = (minR * 0.045f).coerceIn(0.9f, 2.2f))
     )
 
-    // 6. Authentic 6-Lug Center Bowl (Haval H9 6x139.7 Factory Bolt Circle)
-    val bowlRx = rx * 0.31f
-    val bowlRy = ry * 0.31f
+    // 6. Center Lug Bowl (5-lug or 6-lug matched to vehicle brand)
+    val bowlRx = rx * 0.30f
+    val bowlRy = ry * 0.30f
+    val isLightSilverHub = rimStyle == VehicleWheelRimStyle.TOYOTA_PRADO_12_SPOKE ||
+        rimStyle == VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE
     drawOval(
         brush = Brush.radialGradient(
-            colors = listOf(Color(0xFF1B222C), Color(0xFF2D3748)),
+            colors = if (isLightSilverHub) {
+                listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8))
+            } else {
+                listOf(Color(0xFF1B222C), Color(0xFF2D3748))
+            },
             center = center,
             radius = maxOf(bowlRx, bowlRy).coerceAtLeast(2f)
         ),
@@ -579,20 +700,21 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         size = Size(bowlRx * 2f, bowlRy * 2f),
         style = Stroke(width = (minR * 0.032f).coerceIn(0.7f, 1.8f))
     )
-    val lugOuterR = (minR * 0.056f).coerceIn(1.0f, 3.0f)
-    val lugCoreR = (minR * 0.036f).coerceIn(0.7f, 2.0f)
-    for (i in 0 until 6) {
-        val lugAngle = rotationRad + i * stepRad + (stepRad * 0.5f)
-        val lugCenter = rimPt(0.228f, lugAngle)
+    val lugOuterR = (minR * 0.054f).coerceIn(1.0f, 2.9f)
+    val lugCoreR = (minR * 0.034f).coerceIn(0.7f, 1.9f)
+    val lugStep = (2.0 * PI / lugCount).toFloat()
+    for (i in 0 until lugCount) {
+        val lugAngle = rotationRad + i * lugStep + (lugStep * 0.5f)
+        val lugCenter = rimPt(0.222f, lugAngle)
         drawCircle(color = Color(0xFF0B0F14), radius = lugOuterR, center = lugCenter)
         drawCircle(color = Color(0xFFE2E8F0), radius = lugCoreR, center = lugCenter)
     }
 
-    // 7. Genuine Haval Factory Center Hub Cap (gloss-black disc + chrome bezel + HAVAL badge bar)
+    // 7. Center Hub Cap (rotates cleanly with wheel)
     val capRx = rx * 0.145f
     val capRy = ry * 0.145f
     drawOval(
-        color = Color(0xFF090C11),
+        color = if (isLightSilverHub) Color(0xFF64748B) else Color(0xFF090C11),
         topLeft = Offset(center.x - capRx, center.y - capRy),
         size = Size(capRx * 2f, capRy * 2f)
     )
@@ -602,15 +724,14 @@ private fun DrawScope.drawOemHavalH9AlloyRim(
         size = Size(capRx * 2f, capRy * 2f),
         style = Stroke(width = (minR * 0.030f).coerceIn(0.7f, 1.7f))
     )
-    // Signature horizontal Haval center emblem bar (rotates cleanly with hub)
-    val badgeHalf = 0.095f
+    val badgeHalf = 0.092f
     val bLeft = rimPt(badgeHalf, rotationRad + PI.toFloat())
     val bRight = rimPt(badgeHalf, rotationRad)
     drawLine(
         color = Color(0xFFF8FAFC),
         start = bLeft,
         end = bRight,
-        strokeWidth = (minR * 0.042f).coerceIn(0.9f, 2.4f),
+        strokeWidth = (minR * 0.040f).coerceIn(0.9f, 2.3f),
         cap = StrokeCap.Round
     )
 }
@@ -628,6 +749,7 @@ internal fun Photo360ReactiveOverlayCanvas(
     isFlippedX: Boolean,
     intrinsicSize: Size,
     vehicleModelId: String,
+    vehicleColorId: String = "black",
     accentColor: Color,
     drivingState: ReactiveDrivingVisualState,
     motionClock: ReactiveCarMotionClock,
@@ -635,6 +757,11 @@ internal fun Photo360ReactiveOverlayCanvas(
 ) {
     val isHavalH9 = vehicleModelId == "haval_h9_2022" || vehicleModelId == "haval_h9_2026"
     if (!drivingState.effectsEnabled && !isHavalH9) return
+
+    val cal = remember(vehicleModelId, vehicleColorId) {
+        resolveVehicleLightingCalibration(vehicleModelId, vehicleColorId)
+    }
+    val frontSideFacesRight = isFrontSideRawFacingRight(vehicleModelId, vehicleColorId)
 
     val context = LocalContext.current
     LaunchedEffect(vehicleModelId) {
@@ -667,6 +794,33 @@ internal fun Photo360ReactiveOverlayCanvas(
             y = bounds.top + bounds.height * v
         )
 
+        fun fsU(u: Float): Float = if (frontSideFacesRight) 1f - u else u
+        fun fsPt(u: Float, v: Float): Offset = imgPt(fsU(u), v)
+
+        fun drawCalibratedLamp(
+            lamp: LampRect,
+            haloRadius: Float,
+            haloColor: Color,
+            bodyColor: Color,
+            coreColor: Color,
+            hotCenterColor: Color? = null,
+            alphaMultiplier: Float = 1f,
+            mirrorX: Boolean = false
+        ) {
+            val u = if (mirrorX) 1f - lamp.u else lamp.u
+            drawSquareLampCluster(
+                center = imgPt(u, lamp.v),
+                width = bounds.width * lamp.wFrac,
+                height = bounds.height * lamp.hFrac,
+                haloRadius = haloRadius,
+                haloColor = haloColor,
+                bodyColor = bodyColor,
+                coreColor = coreColor,
+                hotCenterColor = hotCenterColor,
+                alphaMultiplier = alphaMultiplier
+            )
+        }
+
         val unitScale = minOf(bounds.width, bounds.height)
         val effectsOn = drivingState.effectsEnabled
         val wheelAngle = if (effectsOn) motionClock.wheelPhaseRad.floatValue else 0f
@@ -684,15 +838,16 @@ internal fun Photo360ReactiveOverlayCanvas(
         val isH9New2026 = vehicleModelId == "haval_h9_2026"
         val isH9Classic2022 = vehicleModelId == "haval_h9_2022"
 
-        // Determine whether the near side (facing viewer in unflipped base image) or far side is blinking
+        // Determine whether the near side (facing viewer in raw image) or far side is blinking
+        val frontSideEffectivelyFlipped = isFlippedX xor frontSideFacesRight
         val nearSideBlinking = when (basePose) {
-            CarPhotoBasePose.FRONT_SIDE -> if (isFlippedX) rightBlink else leftBlink
+            CarPhotoBasePose.FRONT_SIDE -> if (frontSideEffectivelyFlipped) rightBlink else leftBlink
             CarPhotoBasePose.SIDE -> if (isFlippedX) leftBlink else rightBlink
             CarPhotoBasePose.REAR_SIDE -> if (isFlippedX) leftBlink else rightBlink
             CarPhotoBasePose.FRONT, CarPhotoBasePose.REAR -> false
         }
         val farSideBlinking = when (basePose) {
-            CarPhotoBasePose.FRONT_SIDE -> if (isFlippedX) leftBlink else rightBlink
+            CarPhotoBasePose.FRONT_SIDE -> if (frontSideEffectivelyFlipped) leftBlink else rightBlink
             CarPhotoBasePose.REAR_SIDE -> if (isFlippedX) rightBlink else leftBlink
             CarPhotoBasePose.SIDE, CarPhotoBasePose.FRONT, CarPhotoBasePose.REAR -> false
         }
@@ -702,7 +857,7 @@ internal fun Photo360ReactiveOverlayCanvas(
             val groundY = bounds.top + bounds.height * 0.96f
             val horizontalDir = when (basePose) {
                 CarPhotoBasePose.SIDE, CarPhotoBasePose.REAR_SIDE -> -1f
-                CarPhotoBasePose.FRONT_SIDE -> 1f
+                CarPhotoBasePose.FRONT_SIDE -> if (frontSideFacesRight) -1f else 1f
                 CarPhotoBasePose.FRONT, CarPhotoBasePose.REAR -> 0f
             }
             for (i in 0..3) {
@@ -733,48 +888,33 @@ internal fun Photo360ReactiveOverlayCanvas(
             }
         }
 
-        // 2. Authentic Factory OEM Haval H9 Alloy Wheels (always visible on Haval H9 + spins smoothly when moving)
-        //    For other catalog models (Toyota/Kia/Jeep), show subtle translucent spinning alloy spokes only while driving.
-        val shouldDrawOemHavalRims = isH9Classic2022 || (isH9New2026 && isMoving)
-        if (shouldDrawOemHavalRims || isMoving) {
+        // 2. Realistic Opaque Spinning Alloy Wheels (always visible on Haval H9 2022 with factory OEM rim;
+        //    brand-matched opaque spinning rims replace static rims cleanly on ALL catalog models when moving)
+        val shouldDrawWheels = isH9Classic2022 || isMoving
+        if (shouldDrawWheels) {
             val wheelSpecs: List<WheelOverlaySpec> = when (basePose) {
                 CarPhotoBasePose.SIDE -> {
-                    val rearU = if (isH9New2026) 0.232f else 0.258f
-                    val frontU = if (isH9New2026) 0.816f else 0.822f
-                    val vHub = if (isH9New2026) 0.768f else 0.774f
-                    val rimH = if (isH9New2026) 0.122f else 0.118f
-                    val rimW = (rimH * bounds.height) / bounds.width
+                    val sw = cal.sideWheels
+                    val rimW = (sw.rimH * bounds.height) / bounds.width
                     listOf(
-                        WheelOverlaySpec(rearU, vHub, rimW, rimH),
-                        WheelOverlaySpec(frontU, vHub, rimW, rimH)
+                        WheelOverlaySpec(sw.rearU, sw.hubV, rimW, sw.rimH),
+                        WheelOverlaySpec(sw.frontU, sw.hubV, rimW, sw.rimH)
                     )
                 }
-                CarPhotoBasePose.FRONT_SIDE -> listOf(
-                    WheelOverlaySpec(u = 0.556f, v = 0.774f, rxFracOfW = 0.044f, ryFracOfH = 0.120f),
-                    WheelOverlaySpec(u = 0.922f, v = 0.692f, rxFracOfW = 0.027f, ryFracOfH = 0.090f)
-                )
-                CarPhotoBasePose.REAR_SIDE -> buildList {
-                    add(WheelOverlaySpec(u = 0.552f, v = 0.785f, rxFracOfW = 0.044f, ryFracOfH = 0.118f))
-                    add(WheelOverlaySpec(u = 0.928f, v = 0.735f, rxFracOfW = 0.027f, ryFracOfH = 0.094f))
-                    if (isH9Classic2022) {
-                        // Matching stationary OEM factory rim on the tailgate-mounted spare tire
-                        add(WheelOverlaySpec(u = 0.146f, v = 0.398f, rxFracOfW = 0.052f, ryFracOfH = 0.124f, isSpareWheel = true))
-                    }
+                CarPhotoBasePose.FRONT_SIDE -> cal.frontSideWheels.map { ws ->
+                    if (frontSideFacesRight) ws.copy(u = 1f - ws.u) else ws
                 }
-                CarPhotoBasePose.REAR -> if (isH9Classic2022) {
-                    // Matching stationary OEM factory rim inside rear-mounted spare tire
-                    val rimH = 0.132f
-                    val rimW = (rimH * bounds.height) / bounds.width
-                    listOf(
-                        WheelOverlaySpec(u = 0.542f, v = 0.452f, rxFracOfW = rimW, ryFracOfH = rimH, isSpareWheel = true)
-                    )
-                } else {
-                    emptyList()
-                }
+                CarPhotoBasePose.REAR_SIDE -> cal.rearSideWheels
+                CarPhotoBasePose.REAR -> cal.rearSpareWheel?.let { spare ->
+                    val rimW = (spare.ryFracOfH * bounds.height) / bounds.width
+                    listOf(spare.copy(rxFracOfW = rimW))
+                } ?: emptyList()
                 CarPhotoBasePose.FRONT -> emptyList()
             }
-            // In unflipped base image: SIDE & REAR_SIDE face RIGHT (clockwise = +1), FRONT_SIDE faces LEFT (-1)
-            val spinDir = if (basePose == CarPhotoBasePose.FRONT_SIDE) -1f else 1f
+            val spinDir = when (basePose) {
+                CarPhotoBasePose.FRONT_SIDE -> if (frontSideFacesRight) 1f else -1f
+                else -> 1f
+            }
             val motionBlurFrac = if (isMoving) ((drivingState.speedKmh - 42) / 120f).coerceIn(0f, 0.85f) else 0f
 
             for (ws in wheelSpecs) {
@@ -783,111 +923,69 @@ internal fun Photo360ReactiveOverlayCanvas(
                 val ry = (bounds.height * ws.ryFracOfH).coerceAtLeast(3f)
                 val effectiveRot = if (ws.isSpareWheel) 0f else wheelAngle * spinDir
 
-                if (shouldDrawOemHavalRims) {
-                    drawOemHavalH9AlloyRim(
-                        center = center,
-                        rx = rx,
-                        ry = ry,
-                        rotationRad = effectiveRot,
-                        is2026TurbineStyle = isH9New2026,
-                        isSpareWheel = ws.isSpareWheel,
-                        motionBlurFrac = if (ws.isSpareWheel) 0f else motionBlurFrac,
-                        oemRimPhoto = oemRimPhoto,
-                        scratchPath = reusableRimPath
-                    )
-                } else if (!ws.isSpareWheel) {
-                    // Non-Haval models: subtle translucent alloy motion overlay while driving
-                    drawOval(
-                        color = Color(0xFFE2E8F0).copy(alpha = 0.30f),
-                        topLeft = Offset(center.x - rx, center.y - ry),
-                        size = Size(rx * 2f, ry * 2f),
-                        style = Stroke(width = (unitScale * 0.009f).coerceIn(1.2f, 2.4f))
-                    )
-                    val spokeCount = 6
-                    val spokeWidth = (unitScale * 0.011f).coerceIn(1.3f, 2.8f)
-                    for (s in 0 until spokeCount) {
-                        val a = effectiveRot + s * ((2.0 * PI).toFloat() / spokeCount)
-                        val end = Offset(
-                            x = center.x + cos(a) * rx * 0.92f,
-                            y = center.y + sin(a) * ry * 0.92f
-                        )
-                        drawLine(
-                            color = Color(0xFFF1F5F9).copy(alpha = if (s % 2 == 0) 0.58f else 0.36f),
-                            start = center,
-                            end = end,
-                            strokeWidth = spokeWidth,
-                            cap = StrokeCap.Round
-                        )
-                    }
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.48f),
-                        radius = (minOf(rx, ry) * 0.16f).coerceIn(1.5f, 3.8f),
-                        center = center
-                    )
-                }
+                drawRealisticSpinningAlloyWheel(
+                    center = center,
+                    rx = rx,
+                    ry = ry,
+                    rotationRad = effectiveRot,
+                    rimStyle = cal.wheelRimStyle,
+                    isSpareWheel = ws.isSpareWheel,
+                    isRolling = isMoving,
+                    motionBlurFrac = if (ws.isSpareWheel) 0f else motionBlurFrac,
+                    oemRimPhoto = oemRimPhoto,
+                    scratchPath = reusableRimPath
+                )
             }
         }
 
-        // 3. High-Intensity Night LED Headlights + DRL + Fog Lamps + Forward Beam Cone
+        // 3. High-Intensity Night LED Headlights + DRL + Fog Lamps + Forward Beam Cone (active automatically at Maghrib)
         if (headlightsOn) {
             val headHaloR = (unitScale * 0.195f).coerceIn(22f, 58f)
             val fogHaloR = (unitScale * 0.105f).coerceIn(12f, 32f)
+            val drlGlowW = (unitScale * 0.030f).coerceIn(3.5f, 8.5f)
+            val drlCoreW = (unitScale * 0.015f).coerceIn(2.0f, 4.4f)
+
+            fun drawDrlLine(line: LineAnchor, mirrorX: Boolean = false) {
+                val p1 = imgPt(if (mirrorX) 1f - line.u1 else line.u1, line.v1)
+                val p2 = imgPt(if (mirrorX) 1f - line.u2 else line.u2, line.v2)
+                drawLine(Color(0xFF93C5FD).copy(alpha = 0.74f), p1, p2, drlGlowW, StrokeCap.Round)
+                drawLine(Color.White, p1, p2, drlCoreW, StrokeCap.Round)
+            }
+
             when (basePose) {
                 CarPhotoBasePose.FRONT -> {
-                    val lampW = bounds.width * 0.118f
-                    val lampH = bounds.height * 0.072f
-                    drawSquareLampCluster(
-                        center = imgPt(0.115f, 0.388f),
-                        width = lampW,
-                        height = lampH,
+                    drawCalibratedLamp(
+                        lamp = cal.frontHeadLeft,
                         haloRadius = headHaloR,
                         haloColor = Color(0xFF93C5FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White,
                         hotCenterColor = Color.White
                     )
-                    drawSquareLampCluster(
-                        center = imgPt(0.885f, 0.388f),
-                        width = lampW,
-                        height = lampH,
+                    drawCalibratedLamp(
+                        lamp = cal.frontHeadRight,
                         haloRadius = headHaloR,
                         haloColor = Color(0xFF93C5FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White,
                         hotCenterColor = Color.White
                     )
-                    // High-intensity LED DRL signature strips
-                    val drlGlowW = (unitScale * 0.030f).coerceIn(3.5f, 8.5f)
-                    val drlCoreW = (unitScale * 0.015f).coerceIn(2.0f, 4.4f)
-                    for (pair in listOf(
-                        imgPt(0.064f, 0.436f) to imgPt(0.200f, 0.448f),
-                        imgPt(0.936f, 0.436f) to imgPt(0.800f, 0.448f)
-                    )) {
-                        drawLine(Color(0xFF93C5FD).copy(alpha = 0.72f), pair.first, pair.second, drlGlowW, StrokeCap.Round)
-                        drawLine(Color.White, pair.first, pair.second, drlCoreW, StrokeCap.Round)
-                    }
-                    // Bright rounded-square fog lamps
-                    val fogW = bounds.width * 0.056f
-                    val fogH = bounds.height * 0.044f
-                    drawSquareLampCluster(
-                        center = imgPt(0.088f, 0.625f),
-                        width = fogW,
-                        height = fogH,
+                    cal.frontDrlLeft?.let { drawDrlLine(it) }
+                    cal.frontDrlRight?.let { drawDrlLine(it) }
+                    drawCalibratedLamp(
+                        lamp = cal.frontFogLeft,
                         haloRadius = fogHaloR,
                         haloColor = Color(0xFFBAE6FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White
                     )
-                    drawSquareLampCluster(
-                        center = imgPt(0.912f, 0.625f),
-                        width = fogW,
-                        height = fogH,
+                    drawCalibratedLamp(
+                        lamp = cal.frontFogRight,
                         haloRadius = fogHaloR,
                         haloColor = Color(0xFFBAE6FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White
                     )
-                    // Luminous ground light pool in front of bumper
                     val floorCenter = imgPt(0.50f, 0.96f)
                     val floorRx = bounds.width * 0.68f
                     val floorRy = bounds.height * 0.10f
@@ -906,58 +1004,68 @@ internal fun Photo360ReactiveOverlayCanvas(
                     )
                 }
                 CarPhotoBasePose.FRONT_SIDE -> {
-                    val nearOrigin = imgPt(0.385f, 0.405f)
-                    // Strong forward-left headlight light pool on the ground
+                    val nearOrigin = fsPt(cal.frontSideNearHead.u, cal.frontSideNearHead.v)
+                    val beamDir = if (frontSideFacesRight) 1f else -1f
+                    val farTipX = if (frontSideFacesRight) {
+                        bounds.left + bounds.width * 1.22f
+                    } else {
+                        bounds.left - bounds.width * 0.22f
+                    }
+                    val outerFloorX = if (frontSideFacesRight) {
+                        bounds.left + bounds.width * 1.16f
+                    } else {
+                        bounds.left - bounds.width * 0.16f
+                    }
+                    val innerFloorX = bounds.left + bounds.width * fsU(0.36f)
                     val beamPath = Path().apply {
                         moveTo(nearOrigin.x, nearOrigin.y)
-                        lineTo(bounds.left - bounds.width * 0.22f, bounds.top + bounds.height * 0.62f)
-                        lineTo(bounds.left - bounds.width * 0.16f, bounds.top + bounds.height * 0.99f)
-                        lineTo(bounds.left + bounds.width * 0.36f, bounds.top + bounds.height * 0.96f)
+                        lineTo(farTipX, bounds.top + bounds.height * 0.62f)
+                        lineTo(outerFloorX, bounds.top + bounds.height * 0.99f)
+                        lineTo(innerFloorX, bounds.top + bounds.height * 0.96f)
                         close()
                     }
                     drawPath(
                         path = beamPath,
                         brush = Brush.horizontalGradient(
-                            colors = listOf(Color.Transparent, Color(0xFFE0F2FE).copy(alpha = 0.44f)),
-                            startX = bounds.left - bounds.width * 0.22f,
-                            endX = nearOrigin.x
+                            colors = if (beamDir > 0f) {
+                                listOf(Color(0xFFE0F2FE).copy(alpha = 0.44f), Color.Transparent)
+                            } else {
+                                listOf(Color.Transparent, Color(0xFFE0F2FE).copy(alpha = 0.44f))
+                            },
+                            startX = minOf(nearOrigin.x, farTipX),
+                            endX = maxOf(nearOrigin.x, farTipX)
                         )
                     )
-                    drawSquareLampCluster(
-                        center = nearOrigin,
-                        width = bounds.width * 0.082f,
-                        height = bounds.height * 0.068f,
+                    drawCalibratedLamp(
+                        lamp = cal.frontSideNearHead,
                         haloRadius = headHaloR,
                         haloColor = Color(0xFF93C5FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White,
-                        hotCenterColor = Color.White
+                        hotCenterColor = Color.White,
+                        mirrorX = frontSideFacesRight
                     )
-                    drawSquareLampCluster(
-                        center = imgPt(0.042f, 0.400f),
-                        width = bounds.width * 0.048f,
-                        height = bounds.height * 0.056f,
+                    cal.frontSideNearDrl?.let { drawDrlLine(it, mirrorX = frontSideFacesRight) }
+                    drawCalibratedLamp(
+                        lamp = cal.frontSideFarHead,
                         haloRadius = headHaloR * 0.80f,
                         haloColor = Color(0xFF93C5FD),
                         bodyColor = Color(0xFFE0F2FE),
-                        coreColor = Color.White
+                        coreColor = Color.White,
+                        mirrorX = frontSideFacesRight
                     )
-                    drawSquareLampCluster(
-                        center = imgPt(0.382f, 0.620f),
-                        width = bounds.width * 0.044f,
-                        height = bounds.height * 0.040f,
+                    drawCalibratedLamp(
+                        lamp = cal.frontSideNearFog,
                         haloRadius = fogHaloR,
                         haloColor = Color(0xFFBAE6FD),
                         bodyColor = Color(0xFFE0F2FE),
-                        coreColor = Color.White
+                        coreColor = Color.White,
+                        mirrorX = frontSideFacesRight
                     )
                 }
                 CarPhotoBasePose.SIDE -> {
-                    val headU = if (isH9New2026) 0.948f else 0.936f
-                    val headV = if (isH9New2026) 0.490f else 0.428f
-                    val origin = imgPt(headU, headV)
+                    val origin = imgPt(cal.sideHead.u, cal.sideHead.v)
                     val beamLen = bounds.width * 0.34f
-                    // Wide soft outer LED beam cone
                     val outerBeam = Path().apply {
                         moveTo(origin.x, origin.y - unitScale * 0.032f)
                         lineTo(origin.x + beamLen, origin.y - unitScale * 0.20f)
@@ -977,7 +1085,6 @@ internal fun Photo360ReactiveOverlayCanvas(
                             endX = origin.x + beamLen
                         )
                     )
-                    // Bright inner focused beam core
                     val innerBeam = Path().apply {
                         moveTo(origin.x, origin.y - unitScale * 0.014f)
                         lineTo(origin.x + beamLen * 0.78f, origin.y - unitScale * 0.06f)
@@ -993,25 +1100,24 @@ internal fun Photo360ReactiveOverlayCanvas(
                             endX = origin.x + beamLen * 0.78f
                         )
                     )
-                    drawSquareLampCluster(
-                        center = origin,
-                        width = bounds.width * 0.044f,
-                        height = bounds.height * 0.072f,
+                    drawCalibratedLamp(
+                        lamp = cal.sideHead,
                         haloRadius = headHaloR * 0.92f,
                         haloColor = Color(0xFF93C5FD),
                         bodyColor = Color(0xFFE0F2FE),
                         coreColor = Color.White,
                         hotCenterColor = Color.White
                     )
+                    cal.sideHeadDrl?.let { drawDrlLine(it) }
                 }
                 CarPhotoBasePose.REAR_SIDE, CarPhotoBasePose.REAR -> Unit
             }
         }
 
-        // 4. Rear Taillights: Active with Night Headlights (running lights) AND Blazing Maximum-Brightness Brakes
+        // 4. Rear Taillights: Active with Night Headlights (running lights at Maghrib) AND Blazing Maximum-Brightness Brakes
         if (headlightsOn || brakeActive) {
             val isFullBrake = brakeActive
-            val tailAlpha = if (isFullBrake) 1.0f else 0.80f
+            val tailAlpha = if (isFullBrake) 1.0f else 0.82f
             val tailHaloColor = if (isFullBrake) Color(0xFFFF0033) else Color(0xFFFF1744)
             val tailBodyColor = if (isFullBrake) Color(0xFFFF1744) else Color(0xFFE10028)
             val tailCoreColor = if (isFullBrake) Color(0xFFFF7A8A) else Color(0xFFFF5252)
@@ -1020,7 +1126,9 @@ internal fun Photo360ReactiveOverlayCanvas(
             val tailHaloR = (unitScale * tailHaloScale).coerceIn(16f, 54f)
             val pillarStroke = (unitScale * if (isFullBrake) 0.028f else 0.020f).coerceIn(2.6f, 8.2f)
 
-            fun drawUpperTailPillar(topPt: Offset, botPt: Offset) {
+            fun drawUpperTailPillar(pillar: LineAnchor) {
+                val topPt = imgPt(pillar.u1, pillar.v1)
+                val botPt = imgPt(pillar.u2, pillar.v2)
                 drawLine(
                     color = tailHaloColor.copy(alpha = (if (isFullBrake) 0.72f else 0.45f) * tailAlpha),
                     start = topPt,
@@ -1046,57 +1154,22 @@ internal fun Photo360ReactiveOverlayCanvas(
                 }
             }
 
+            fun drawThirdBrakeBar(bar: LineAnchor, strokeFrac: Float) {
+                val hmStart = imgPt(bar.u1, bar.v1)
+                val hmEnd = imgPt(bar.u2, bar.v2)
+                val hmW = (unitScale * strokeFrac).coerceIn(2.2f, 6.2f)
+                drawLine(Color(0xFFFF0033).copy(alpha = 0.65f), hmStart, hmEnd, hmW * 2.6f, StrokeCap.Round)
+                drawLine(Color(0xFFFF1744), hmStart, hmEnd, hmW, StrokeCap.Round)
+                drawLine(Color(0xFFFFCDD2), hmStart, hmEnd, hmW * 0.42f, StrokeCap.Round)
+            }
+
             when (basePose) {
                 CarPhotoBasePose.REAR -> {
-                    if (isH9New2026) {
-                        // H9 2026: Twin stacked rounded-square LED taillight cubes per side
-                        val cubeW = bounds.width * 0.064f
-                        val cubeH = bounds.height * 0.074f
-                        for (sideU in listOf(0.094f, 0.906f)) {
-                            drawSquareLampCluster(
-                                center = imgPt(sideU, 0.402f),
-                                width = cubeW,
-                                height = cubeH,
-                                haloRadius = tailHaloR,
-                                haloColor = tailHaloColor,
-                                bodyColor = tailBodyColor,
-                                coreColor = tailCoreColor,
-                                hotCenterColor = tailHotColor,
-                                alphaMultiplier = tailAlpha
-                            )
-                            drawSquareLampCluster(
-                                center = imgPt(sideU, 0.502f),
-                                width = cubeW,
-                                height = cubeH,
-                                haloRadius = tailHaloR * 0.92f,
-                                haloColor = tailHaloColor,
-                                bodyColor = tailBodyColor,
-                                coreColor = tailCoreColor,
-                                hotCenterColor = tailHotColor,
-                                alphaMultiplier = tailAlpha
-                            )
-                        }
-                    } else {
-                        // H9 2022: Boxy rounded-square lower/mid taillight housing + upper red LED pillar
-                        val sqW = bounds.width * 0.072f
-                        val sqH = bounds.height * 0.118f
-                        drawUpperTailPillar(imgPt(0.142f, 0.195f), imgPt(0.106f, 0.345f))
-                        drawUpperTailPillar(imgPt(0.858f, 0.195f), imgPt(0.894f, 0.345f))
-                        drawSquareLampCluster(
-                            center = imgPt(0.096f, 0.415f),
-                            width = sqW,
-                            height = sqH,
-                            haloRadius = tailHaloR,
-                            haloColor = tailHaloColor,
-                            bodyColor = tailBodyColor,
-                            coreColor = tailCoreColor,
-                            hotCenterColor = tailHotColor,
-                            alphaMultiplier = tailAlpha
-                        )
-                        drawSquareLampCluster(
-                            center = imgPt(0.904f, 0.415f),
-                            width = sqW,
-                            height = sqH,
+                    cal.rearLeftPillar?.let { drawUpperTailPillar(it) }
+                    cal.rearRightPillar?.let { drawUpperTailPillar(it) }
+                    for (lamp in cal.rearLeftTails) {
+                        drawCalibratedLamp(
+                            lamp = lamp,
                             haloRadius = tailHaloR,
                             haloColor = tailHaloColor,
                             bodyColor = tailBodyColor,
@@ -1105,16 +1178,20 @@ internal fun Photo360ReactiveOverlayCanvas(
                             alphaMultiplier = tailAlpha
                         )
                     }
-                    // Blazing 3rd high-mount brake light under rear spoiler (only on braking)
+                    for (lamp in cal.rearRightTails) {
+                        drawCalibratedLamp(
+                            lamp = lamp,
+                            haloRadius = tailHaloR,
+                            haloColor = tailHaloColor,
+                            bodyColor = tailBodyColor,
+                            coreColor = tailCoreColor,
+                            hotCenterColor = tailHotColor,
+                            alphaMultiplier = tailAlpha
+                        )
+                    }
                     if (isFullBrake) {
-                        val hmStart = imgPt(0.395f, 0.084f)
-                        val hmEnd = imgPt(0.605f, 0.084f)
-                        val hmW = (unitScale * 0.022f).coerceIn(2.6f, 6.2f)
-                        drawLine(Color(0xFFFF0033).copy(alpha = 0.65f), hmStart, hmEnd, hmW * 2.6f, StrokeCap.Round)
-                        drawLine(Color(0xFFFF1744), hmStart, hmEnd, hmW, StrokeCap.Round)
-                        drawLine(Color(0xFFFFCDD2), hmStart, hmEnd, hmW * 0.42f, StrokeCap.Round)
+                        drawThirdBrakeBar(cal.rearThirdBrake, 0.022f)
                     }
-                    // Crimson light reflection directly beneath rear bumper (matched to car width)
                     val rx = bounds.width * if (isFullBrake) 0.68f else 0.56f
                     val ry = bounds.height * if (isFullBrake) 0.105f else 0.075f
                     val floorPt = imgPt(0.50f, 0.96f)
@@ -1133,40 +1210,32 @@ internal fun Photo360ReactiveOverlayCanvas(
                     )
                 }
                 CarPhotoBasePose.REAR_SIDE -> {
-                    // Near-side boxy taillight block + upper pillar + far-side boxy taillight block
-                    if (!isH9New2026) {
-                        drawUpperTailPillar(imgPt(0.362f, 0.165f), imgPt(0.354f, 0.315f))
-                        drawUpperTailPillar(imgPt(0.076f, 0.205f), imgPt(0.044f, 0.325f))
+                    cal.rearSideNearPillar?.let { drawUpperTailPillar(it) }
+                    cal.rearSideFarPillar?.let { drawUpperTailPillar(it) }
+                    for (lamp in cal.rearSideNearTails) {
+                        drawCalibratedLamp(
+                            lamp = lamp,
+                            haloRadius = tailHaloR,
+                            haloColor = tailHaloColor,
+                            bodyColor = tailBodyColor,
+                            coreColor = tailCoreColor,
+                            hotCenterColor = tailHotColor,
+                            alphaMultiplier = tailAlpha
+                        )
                     }
-                    drawSquareLampCluster(
-                        center = imgPt(0.348f, 0.382f),
-                        width = bounds.width * 0.056f,
-                        height = bounds.height * 0.114f,
-                        haloRadius = tailHaloR,
-                        haloColor = tailHaloColor,
-                        bodyColor = tailBodyColor,
-                        coreColor = tailCoreColor,
-                        hotCenterColor = tailHotColor,
-                        alphaMultiplier = tailAlpha
-                    )
-                    drawSquareLampCluster(
-                        center = imgPt(0.038f, 0.390f),
-                        width = bounds.width * 0.042f,
-                        height = bounds.height * 0.105f,
-                        haloRadius = tailHaloR * 0.88f,
-                        haloColor = tailHaloColor,
-                        bodyColor = tailBodyColor,
-                        coreColor = tailCoreColor,
-                        hotCenterColor = tailHotColor,
-                        alphaMultiplier = tailAlpha
-                    )
+                    for (lamp in cal.rearSideFarTails) {
+                        drawCalibratedLamp(
+                            lamp = lamp,
+                            haloRadius = tailHaloR * 0.88f,
+                            haloColor = tailHaloColor,
+                            bodyColor = tailBodyColor,
+                            coreColor = tailCoreColor,
+                            hotCenterColor = tailHotColor,
+                            alphaMultiplier = tailAlpha
+                        )
+                    }
                     if (isFullBrake) {
-                        val hmStart = imgPt(0.158f, 0.072f)
-                        val hmEnd = imgPt(0.248f, 0.062f)
-                        val hmW = (unitScale * 0.019f).coerceIn(2.2f, 5.2f)
-                        drawLine(Color(0xFFFF0033).copy(alpha = 0.60f), hmStart, hmEnd, hmW * 2.5f, StrokeCap.Round)
-                        drawLine(Color(0xFFFF1744), hmStart, hmEnd, hmW, StrokeCap.Round)
-                        drawLine(Color(0xFFFFCDD2), hmStart, hmEnd, hmW * 0.42f, StrokeCap.Round)
+                        drawThirdBrakeBar(cal.rearSideThirdBrake, 0.019f)
                     }
                     val rx = bounds.width * if (isFullBrake) 0.36f else 0.28f
                     val ry = bounds.height * if (isFullBrake) 0.095f else 0.070f
@@ -1185,15 +1254,9 @@ internal fun Photo360ReactiveOverlayCanvas(
                     )
                 }
                 CarPhotoBasePose.SIDE -> {
-                    val midU = if (isH9New2026) 0.066f else 0.082f
-                    val midV = if (isH9New2026) 0.435f else 0.382f
-                    if (!isH9New2026) {
-                        drawUpperTailPillar(imgPt(0.114f, 0.188f), imgPt(0.090f, 0.315f))
-                    }
-                    drawSquareLampCluster(
-                        center = imgPt(midU, midV),
-                        width = bounds.width * 0.042f,
-                        height = bounds.height * 0.112f,
+                    cal.sideTailPillar?.let { drawUpperTailPillar(it) }
+                    drawCalibratedLamp(
+                        lamp = cal.sideTail,
                         haloRadius = tailHaloR * 0.90f,
                         haloColor = tailHaloColor,
                         bodyColor = tailBodyColor,
@@ -1203,16 +1266,15 @@ internal fun Photo360ReactiveOverlayCanvas(
                     )
                 }
                 CarPhotoBasePose.FRONT_SIDE -> {
-                    drawSquareLampCluster(
-                        center = imgPt(0.968f, 0.290f),
-                        width = bounds.width * 0.028f,
-                        height = bounds.height * 0.068f,
-                        haloRadius = tailHaloR * 0.58f,
+                    drawCalibratedLamp(
+                        lamp = cal.frontSideTailPeek,
+                        haloRadius = tailHaloR * 0.48f,
                         haloColor = tailHaloColor,
                         bodyColor = tailBodyColor,
                         coreColor = tailCoreColor,
                         hotCenterColor = tailHotColor,
-                        alphaMultiplier = tailAlpha * 0.85f
+                        alphaMultiplier = tailAlpha * 0.68f,
+                        mirrorX = frontSideFacesRight
                     )
                 }
                 CarPhotoBasePose.FRONT -> Unit
@@ -1228,22 +1290,22 @@ internal fun Photo360ReactiveOverlayCanvas(
             val amberCore = Color(0xFFFFD54F)
             val amberHot = Color(0xFFFFF8E1)
 
-            fun drawLampTurnSignal(pt: Offset, wPx: Float, hPx: Float, haloPx: Float = sigHaloR) {
-                drawSquareLampCluster(
-                    center = pt,
-                    width = wPx,
-                    height = hPx,
+            fun drawLampTurnSignal(lamp: LampRect, haloPx: Float = sigHaloR, mirrorX: Boolean = false) {
+                drawCalibratedLamp(
+                    lamp = lamp,
                     haloRadius = haloPx,
                     haloColor = amberHalo,
                     bodyColor = amberBody,
                     coreColor = amberCore,
-                    hotCenterColor = amberHot
+                    hotCenterColor = amberHot,
+                    mirrorX = mirrorX
                 )
             }
 
-            fun drawMirrorRepeater(pt: Offset) {
+            fun drawMirrorRepeater(anchor: PointAnchor, mirrorX: Boolean = false) {
+                val u = if (mirrorX) 1f - anchor.u else anchor.u
                 drawSquareLampCluster(
-                    center = pt,
+                    center = imgPt(u, anchor.v),
                     width = (unitScale * 0.056f).coerceIn(6f, 16f),
                     height = (unitScale * 0.026f).coerceIn(3f, 8f),
                     haloRadius = mirrorHaloR,
@@ -1256,57 +1318,46 @@ internal fun Photo360ReactiveOverlayCanvas(
 
             when (basePose) {
                 CarPhotoBasePose.FRONT -> {
-                    val lampW = bounds.width * 0.078f
-                    val lampH = bounds.height * 0.058f
                     if (rightBlink) {
-                        drawLampTurnSignal(imgPt(0.158f, 0.395f), lampW, lampH)
-                        drawMirrorRepeater(imgPt(0.045f, 0.252f))
+                        drawLampTurnSignal(cal.frontSignalLeft)
+                        drawMirrorRepeater(cal.frontMirrorLeft)
                     }
                     if (leftBlink) {
-                        drawLampTurnSignal(imgPt(0.842f, 0.395f), lampW, lampH)
-                        drawMirrorRepeater(imgPt(0.955f, 0.252f))
+                        drawLampTurnSignal(cal.frontSignalRight)
+                        drawMirrorRepeater(cal.frontMirrorRight)
                     }
                 }
                 CarPhotoBasePose.REAR -> {
-                    val lampW = bounds.width * 0.068f
-                    val lampH = bounds.height * 0.074f
-                    val sigV = if (isH9New2026) 0.495f else 0.454f
                     if (leftBlink) {
-                        drawLampTurnSignal(imgPt(0.096f, sigV), lampW, lampH)
+                        drawLampTurnSignal(cal.rearLeftSignal)
                     }
                     if (rightBlink) {
-                        drawLampTurnSignal(imgPt(0.904f, sigV), lampW, lampH)
+                        drawLampTurnSignal(cal.rearRightSignal)
                     }
                 }
                 CarPhotoBasePose.FRONT_SIDE -> {
                     if (nearSideBlinking) {
-                        drawLampTurnSignal(imgPt(0.355f, 0.412f), bounds.width * 0.068f, bounds.height * 0.058f)
-                        drawMirrorRepeater(imgPt(0.708f, 0.258f))
+                        drawLampTurnSignal(cal.frontSideNearSignal, mirrorX = frontSideFacesRight)
+                        drawMirrorRepeater(cal.frontSideNearMirror, mirrorX = frontSideFacesRight)
                     }
                     if (farSideBlinking) {
-                        drawLampTurnSignal(imgPt(0.042f, 0.402f), bounds.width * 0.044f, bounds.height * 0.052f, sigHaloR * 0.85f)
+                        drawLampTurnSignal(cal.frontSideFarSignal, sigHaloR * 0.85f, mirrorX = frontSideFacesRight)
                     }
                 }
                 CarPhotoBasePose.SIDE -> {
                     if (nearSideBlinking) {
-                        val headU = if (isH9New2026) 0.946f else 0.930f
-                        val headV = if (isH9New2026) 0.505f else 0.445f
-                        val mirrorU = if (isH9New2026) 0.648f else 0.675f
-                        val mirrorV = if (isH9New2026) 0.315f else 0.305f
-                        val tailU = if (isH9New2026) 0.066f else 0.078f
-                        val tailV = if (isH9New2026) 0.475f else 0.432f
-                        drawLampTurnSignal(imgPt(headU, headV), bounds.width * 0.040f, bounds.height * 0.062f, sigHaloR * 0.90f)
-                        drawMirrorRepeater(imgPt(mirrorU, mirrorV))
-                        drawLampTurnSignal(imgPt(tailU, tailV), bounds.width * 0.038f, bounds.height * 0.068f, sigHaloR * 0.90f)
+                        drawLampTurnSignal(cal.sideFrontSignal, sigHaloR * 0.90f)
+                        drawMirrorRepeater(cal.sideMirror)
+                        drawLampTurnSignal(cal.sideRearSignal, sigHaloR * 0.90f)
                     }
                 }
                 CarPhotoBasePose.REAR_SIDE -> {
                     if (nearSideBlinking) {
-                        drawLampTurnSignal(imgPt(0.344f, 0.432f), bounds.width * 0.054f, bounds.height * 0.072f)
-                        drawMirrorRepeater(imgPt(0.858f, 0.338f))
+                        drawLampTurnSignal(cal.rearSideNearSignal)
+                        drawMirrorRepeater(cal.rearSideNearMirror)
                     }
                     if (farSideBlinking) {
-                        drawLampTurnSignal(imgPt(0.036f, 0.432f), bounds.width * 0.040f, bounds.height * 0.068f, sigHaloR * 0.85f)
+                        drawLampTurnSignal(cal.rearSideFarSignal, sigHaloR * 0.85f)
                     }
                 }
             }

@@ -1669,56 +1669,11 @@ private fun VehicleHeroPanel(
     )
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Column(
+        Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(heroBtnShape)
-                        .clickable(onClick = onToggleHazardFlasher)
-                        .testTag("home_hazard_flasher_button"),
-                    color = if (isHazardOn) {
-                        Color(0xFFD50000).copy(alpha = 0.90f)
-                    } else {
-                        glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.84f))
-                    },
-                    shape = heroBtnShape,
-                    border = BorderStroke(
-                        width = if (isHazardOn) 1.4.dp else 0.9.dp,
-                        color = if (isHazardOn) Color(0xFFFFAB00) else Color(0xFFFF5252).copy(alpha = 0.65f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Warning,
-                            contentDescription = "فلشر الخطر والوقوف",
-                            tint = if (isHazardOn) Color(0xFFFFE57F) else Color(0xFFFF5252),
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (isHazardOn) "فلشر شغال" else "فلشر",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = if (isHazardOn) Color.White else Color(0xFFFFCDD2)
-                        )
-                    }
-                }
-            }
-
             Interactive3DHavalCarView(
                 yawDeg = state.settings.carYawDeg,
                 pitchDeg = state.settings.carPitchDeg,
@@ -1731,9 +1686,47 @@ private fun VehicleHeroPanel(
                 showTurntableRing = true,
                 onOrientationChanged = onSetCarOrientation,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .padding(top = 14.dp)
             )
+
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 6.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(heroBtnShape)
+                    .clickable(onClick = onToggleHazardFlasher)
+                    .testTag("home_hazard_flasher_button"),
+                color = if (isHazardOn) {
+                    Color(0xFFD50000).copy(alpha = 0.90f)
+                } else {
+                    glassColor.copy(alpha = (glassColor.alpha + 0.14f).coerceAtMost(0.84f))
+                },
+                shape = heroBtnShape,
+                border = BorderStroke(
+                    width = if (isHazardOn) 1.4.dp else 0.9.dp,
+                    color = if (isHazardOn) Color(0xFFFFAB00) else Color(0xFFFF5252).copy(alpha = 0.65f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Warning,
+                        contentDescription = "فلشر الخطر والوقوف",
+                        tint = if (isHazardOn) Color(0xFFFFE57F) else Color(0xFFFF5252),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isHazardOn) "فلشر شغال" else "فلشر",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (isHazardOn) Color.White else Color(0xFFFFCDD2)
+                    )
+                }
+            }
         }
     }
 }
