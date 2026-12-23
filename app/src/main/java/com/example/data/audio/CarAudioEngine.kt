@@ -54,7 +54,15 @@ data class AudioTrackItem(
     val isLiveStream: Boolean = true,
     val streamUrl: String? = null,
     val durationSeconds: Int = 0,
-    val uri: Uri? = null
+    val uri: Uri? = null,
+    val isSeriesChannel: Boolean = false,
+    val fallbackUrls: List<String> = emptyList(),
+    val mp3quranReciterQuery: String? = null,
+    val archiveOrgIdentifiers: List<String> = emptyList(),
+    val archiveOrgSearchQuery: String? = null,
+    val archiveOrgFilenameKeywords: List<String> = emptyList(),
+    val preferDynamicArchiveFirst: Boolean = false,
+    val preferArchiveSearchFirst: Boolean = false
 )
 
 data class MusicPlayerState(
@@ -139,6 +147,87 @@ val defaultQuranStations = listOf(
         streamUrl = "https://backup.qurango.net/radio/sahabah"
     ),
     AudioTrackItem(
+        id = "nabil_awadi_seerah",
+        title = "الشيخ نبيل العوضي - السيرة النبوية",
+        artist = "سلسلة السيرة النبوية الشريفة - حلقات متواصلة",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        isSeriesChannel = true,
+        streamUrl = "https://backup.qurango.net/radio/fi_zilal_alsiyra",
+        archiveOrgIdentifiers = listOf(
+            "seera_nabawiya_al3awadi",
+            "syra-nabawyya-owadhy",
+            "Nabil-3awadi_Mawsoa-mp3"
+        ),
+        archiveOrgSearchQuery = "نبيل العوضي السيرة النبوية",
+        preferDynamicArchiveFirst = true
+    ),
+    AudioTrackItem(
+        id = "nabil_awadi_sahaba",
+        title = "الشيخ نبيل العوضي - قصص الصحابة والأنبياء",
+        artist = "قصص الصحابة والأنبياء والعبر - حلقات متواصلة",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        isSeriesChannel = true,
+        streamUrl = "https://backup.qurango.net/radio/sahabah",
+        archiveOrgIdentifiers = listOf(
+            "prophets_stories_Nabel-ElAwadde",
+            "qasas-anbiya",
+            "up-by_ayoub-islam",
+            "way_12_20160523"
+        ),
+        archiveOrgSearchQuery = "نبيل العوضي قصص الصحابة",
+        preferDynamicArchiveFirst = true
+    ),
+    AudioTrackItem(
+        id = "badr_mishari_seerah",
+        title = "الشيخ بدر المشاري - السيرة النبوية المطهرة",
+        artist = "سيرة النبي ﷺ والغزوات - حلقات متواصلة",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        isSeriesChannel = true,
+        streamUrl = "https://backup.qurango.net/radio/almukhtasar_fi_alsiyra",
+        archiveOrgIdentifiers = listOf(
+            "serat_alrasoul",
+            "way2sona_20160410"
+        ),
+        archiveOrgSearchQuery = "بدر المشاري السيرة النبوية",
+        preferDynamicArchiveFirst = true
+    ),
+    AudioTrackItem(
+        id = "badr_mishari_sahaba",
+        title = "الشيخ بدر المشاري - قصص الصحابة والأعلام",
+        artist = "سير أعلام النبلاء وقصص الصحابة - حلقات متواصلة",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        isSeriesChannel = true,
+        streamUrl = "https://backup.qurango.net/radio/sahabah",
+        archiveOrgIdentifiers = listOf(
+            "Siyar_alam_nobala",
+            "way2sona_20160410"
+        ),
+        archiveOrgSearchQuery = "بدر المشاري قصص الصحابة",
+        preferDynamicArchiveFirst = true
+    ),
+    AudioTrackItem(
+        id = "sulaiman_jubailan_stories",
+        title = "الشيخ سليمان الجبيلان - قصص ومواعظ",
+        artist = "قصص هادفة ومواعظ دعوية - حلقات متواصلة",
+        category = QuranStationCategory.SEERAH,
+        isLiveStream = true,
+        isSeriesChannel = true,
+        streamUrl = "https://backup.qurango.net/radio/sahabah",
+        archiveOrgIdentifiers = listOf(
+            "durwas_da3wa",
+            "Khotab-100-Mo3a-1",
+            "719___khotab-moassera-almawso3a-alsawteyya-mp3"
+        ),
+        archiveOrgSearchQuery = "سليمان الجبيلان",
+        archiveOrgFilenameKeywords = listOf("الجبيلان", "جبيلان", "jubailan", "jubilan"),
+        preferDynamicArchiveFirst = true,
+        preferArchiveSearchFirst = true
+    ),
+    AudioTrackItem(
         id = "saud_shuraim",
         title = "الشيخ سعود الشريم",
         artist = "تلاوات الحرم المكي - بث مباشر",
@@ -169,6 +258,21 @@ val defaultQuranStations = listOf(
         category = QuranStationCategory.HARAMAIN,
         isLiveStream = true,
         streamUrl = "https://backup.qurango.net/radio/yasser_aldosari"
+    ),
+    AudioTrackItem(
+        id = "mohammed_luhaidan",
+        title = "الشيخ محمد اللحيدان",
+        artist = "تلاوات خاشعة ومميزة - بث مباشر",
+        category = QuranStationCategory.RECITERS,
+        isLiveStream = true,
+        streamUrl = "https://backup.qurango.net/radio/mohammed_allohaidan",
+        fallbackUrls = listOf(
+            "https://qurango.net/radio/mohammed_allohaidan",
+            "https://server8.mp3quran.net/lhdan/018.mp3",
+            "https://server8.mp3quran.net/lhdan/019.mp3",
+            "https://server8.mp3quran.net/lhdan/036.mp3"
+        ),
+        mp3quranReciterQuery = "محمد اللحيدان"
     ),
     AudioTrackItem(
         id = "mishary_afasy",
@@ -213,10 +317,24 @@ val defaultQuranStations = listOf(
     AudioTrackItem(
         id = "islam_sobhi",
         title = "القارئ إسلام صبحي",
-        artist = "تلاوات هادئة ومريحة",
+        artist = "تلاوات هادئة ومريحة - سور متواصلة",
         category = QuranStationCategory.RECITERS,
         isLiveStream = true,
-        streamUrl = "https://backup.qurango.net/radio/islam_sobhi"
+        isSeriesChannel = true,
+        streamUrl = "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/018.mp3",
+        fallbackUrls = listOf(
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/019.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/036.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/055.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/056.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/067.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/078.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/012.mp3",
+            "https://server14.mp3quran.net/islam/Rewayat-Hafs-A-n-Assem/001.mp3",
+            "https://cdn.mp3quran.net/audio/islam-sobhi/r1/018.mp3",
+            "https://cdn.mp3quran.net/audio/islam-sobhi/r1/019.mp3"
+        ),
+        mp3quranReciterQuery = "إسلام صبحي"
     )
 )
 
@@ -237,8 +355,10 @@ class CarAudioEngine(
     private val localTrackSeq = AtomicLong(0L)
     private val isReleased = AtomicBoolean(false)
 
+    private val streamResolver = QuranAudioStreamResolver()
     private var tickerJob: Job? = null
     private var bufferingWatchdogJob: Job? = null
+    private var streamResolveJob: Job? = null
     @Volatile
     private var mediaPlayer: MediaPlayer? = null
     @Volatile
@@ -450,11 +570,13 @@ class CarAudioEngine(
         val reqId = playbackRequestSeq.incrementAndGet()
         tickerJob?.cancel()
         bufferingWatchdogJob?.cancel()
+        streamResolveJob?.cancel()
         _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
 
         val validUri = isSafeLocalAudioUri(track.uri)
-        val validUrl = isSafeAudioStreamUrl(track.streamUrl)
-        if (!validUri && !validUrl) {
+        val staticCandidates = streamResolver.staticFallbackUrlsFor(track)
+        val hasDynamicLookup = track.preferDynamicArchiveFirst || !track.mp3quranReciterQuery.isNullOrBlank()
+        if (!validUri && staticCandidates.isEmpty() && !hasDynamicLookup) {
             stopPlaybackResources(bumpSeq = false)
             _state.update {
                 it.copy(
@@ -470,28 +592,59 @@ class CarAudioEngine(
         // without blocking new stream preparation or the UI thread.
         detachActivePlayerAsync()
 
-        // All MediaPlayer creation runs off the Main Thread
-        launchOnPlayerDispatcher {
-            if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launchOnPlayerDispatcher
-            createAndPreparePlayerOnWorker(track, reqId)
-        }
-
-        // Guard against silently hung HTTP streams (e.g. poor mobile data) so player never stays stuck buffering
-        if (track.isLiveStream) {
-            bufferingWatchdogJob = scope.launch(Dispatchers.Default) {
-                delay(12_000L)
-                if (playbackRequestSeq.get() == reqId && _state.value.isBuffering && _state.value.isPlaying) {
-                    detachActivePlayerAsync()
+        if (validUri) {
+            launchOnPlayerDispatcher {
+                if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launchOnPlayerDispatcher
+                createAndPreparePlayerOnWorker(
+                    track = track,
+                    reqId = reqId,
+                    candidateUrls = emptyList(),
+                    candidateIndex = 0,
+                    failedAttempts = 0,
+                    dynamicFallbackTried = true
+                )
+            }
+        } else if (track.preferDynamicArchiveFirst || (track.isSeriesChannel && !track.mp3quranReciterQuery.isNullOrBlank())) {
+            // Resolve real MP3 episode/surah playlists on Dispatchers.IO (cached in memory after first play)
+            streamResolveJob = scope.launch(Dispatchers.IO) {
+                val resolved = streamResolver.resolveCandidateUrls(track, includeDynamicSources = true)
+                    .ifEmpty { staticCandidates }
+                if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
+                    return@launch
+                }
+                if (resolved.isEmpty()) {
                     _state.update {
                         it.copy(
                             isPlaying = false,
                             isBuffering = false,
-                            streamErrorAr = "انتهت مهلة الاتصال بالقناة — اختر قناة أخرى أو تأكد من اتصال الإنترنت"
+                            streamErrorAr = "تعذر العثور على مصدر صوتي متاح حالياً"
                         )
                     }
+                    return@launch
                 }
+                prepareCandidateUrl(
+                    track = track,
+                    reqId = reqId,
+                    candidateUrls = resolved,
+                    candidateIndex = 0,
+                    failedAttempts = 0,
+                    dynamicFallbackTried = true
+                )
             }
-            // Live streams display "بث مباشر" / LIVE — skip 1Hz ticker completely to avoid
+        } else {
+            // Standard live radio: start immediately with zero metadata latency; dynamic fallback runs only if static URLs fail.
+            prepareCandidateUrl(
+                track = track,
+                reqId = reqId,
+                candidateUrls = staticCandidates,
+                candidateIndex = 0,
+                failedAttempts = 0,
+                dynamicFallbackTried = false
+            )
+        }
+
+        if (track.isLiveStream) {
+            // Live & continuous channels skip the 1Hz ticker completely to avoid
             // triggering global Compose recompositions every second across the entire cockpit.
             return
         }
@@ -534,13 +687,128 @@ class CarAudioEngine(
         }
     }
 
+    private fun prepareCandidateUrl(
+        track: AudioTrackItem,
+        reqId: Long,
+        candidateUrls: List<String>,
+        candidateIndex: Int,
+        failedAttempts: Int,
+        dynamicFallbackTried: Boolean
+    ) {
+        if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return
+        bufferingWatchdogJob?.cancel()
+        if (track.isLiveStream) {
+            bufferingWatchdogJob = scope.launch(Dispatchers.Default) {
+                delay(10_500L)
+                if (playbackRequestSeq.get() == reqId && _state.value.isBuffering && _state.value.isPlaying) {
+                    detachActivePlayerAsync()
+                    tryFailoverOrReportError(
+                        track = track,
+                        reqId = reqId,
+                        candidateUrls = candidateUrls,
+                        currentCandidateIndex = candidateIndex,
+                        failedAttempts = failedAttempts + 1,
+                        dynamicFallbackTried = dynamicFallbackTried,
+                        fallbackErrorAr = "انتهت مهلة الاتصال بالقناة — اختر قناة أخرى أو تأكد من اتصال الإنترنت"
+                    )
+                }
+            }
+        }
+        launchOnPlayerDispatcher {
+            if (playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return@launchOnPlayerDispatcher
+            createAndPreparePlayerOnWorker(
+                track = track,
+                reqId = reqId,
+                candidateUrls = candidateUrls,
+                candidateIndex = candidateIndex,
+                failedAttempts = failedAttempts,
+                dynamicFallbackTried = dynamicFallbackTried
+            )
+        }
+    }
+
+    private fun tryFailoverOrReportError(
+        track: AudioTrackItem,
+        reqId: Long,
+        candidateUrls: List<String>,
+        currentCandidateIndex: Int,
+        failedAttempts: Int,
+        dynamicFallbackTried: Boolean,
+        fallbackErrorAr: String
+    ) {
+        if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) return
+        val nextIndex = currentCandidateIndex + 1
+        if (nextIndex in candidateUrls.indices && failedAttempts <= MAX_STREAM_FAILOVER_ATTEMPTS) {
+            _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
+            prepareCandidateUrl(
+                track = track,
+                reqId = reqId,
+                candidateUrls = candidateUrls,
+                candidateIndex = nextIndex,
+                failedAttempts = failedAttempts,
+                dynamicFallbackTried = dynamicFallbackTried
+            )
+            return
+        }
+
+        val canResolveDynamicFallback = !dynamicFallbackTried &&
+            (!track.mp3quranReciterQuery.isNullOrBlank() ||
+                track.archiveOrgIdentifiers.isNotEmpty() ||
+                !track.archiveOrgSearchQuery.isNullOrBlank())
+        if (canResolveDynamicFallback) {
+            _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
+            streamResolveJob?.cancel()
+            streamResolveJob = scope.launch(Dispatchers.IO) {
+                val dynamicResolved = streamResolver.resolveCandidateUrls(track, includeDynamicSources = true)
+                    .filterNot { it in candidateUrls }
+                if (isReleased.get() || playbackRequestSeq.get() != reqId || !_state.value.isPlaying) {
+                    return@launch
+                }
+                if (dynamicResolved.isNotEmpty()) {
+                    prepareCandidateUrl(
+                        track = track,
+                        reqId = reqId,
+                        candidateUrls = dynamicResolved,
+                        candidateIndex = 0,
+                        failedAttempts = 0,
+                        dynamicFallbackTried = true
+                    )
+                } else {
+                    _state.update {
+                        it.copy(
+                            isPlaying = false,
+                            isBuffering = false,
+                            streamErrorAr = fallbackErrorAr
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        _state.update {
+            it.copy(
+                isPlaying = false,
+                isBuffering = false,
+                streamErrorAr = fallbackErrorAr
+            )
+        }
+    }
+
     private fun detachActivePlayerAsync() {
         val existing = mediaPlayer
         mediaPlayer = null
         teardownPlayerAsync(existing)
     }
 
-    private fun createAndPreparePlayerOnWorker(track: AudioTrackItem, reqId: Long) {
+    private fun createAndPreparePlayerOnWorker(
+        track: AudioTrackItem,
+        reqId: Long,
+        candidateUrls: List<String>,
+        candidateIndex: Int,
+        failedAttempts: Int,
+        dynamicFallbackTried: Boolean
+    ) {
         var mp: MediaPlayer? = null
         try {
             mp = MediaPlayer().apply {
@@ -551,11 +819,11 @@ class CarAudioEngine(
                         .build()
                 )
                 val localUri = track.uri
-                val streamUrl = track.streamUrl
+                val activeUrl = candidateUrls.getOrNull(candidateIndex) ?: track.streamUrl
                 if (localUri != null && isSafeLocalAudioUri(localUri)) {
                     setDataSource(context, localUri)
-                } else if (streamUrl != null && isSafeAudioStreamUrl(streamUrl)) {
-                    setDataSource(streamUrl)
+                } else if (activeUrl != null && isSafeAudioStreamUrl(activeUrl)) {
+                    setDataSource(activeUrl)
                 } else {
                     throw IllegalArgumentException("Unsupported media source")
                 }
@@ -601,19 +869,38 @@ class CarAudioEngine(
                                 mediaPlayer = null
                             }
                             if (playbackRequestSeq.get() == reqId) {
-                                _state.update {
-                                    it.copy(
-                                        isPlaying = false,
-                                        isBuffering = false,
-                                        streamErrorAr = "تعذر بدء تشغيل الصوت — جرب اختيار القناة مرة أخرى"
-                                    )
-                                }
+                                tryFailoverOrReportError(
+                                    track = track,
+                                    reqId = reqId,
+                                    candidateUrls = candidateUrls,
+                                    currentCandidateIndex = candidateIndex,
+                                    failedAttempts = failedAttempts + 1,
+                                    dynamicFallbackTried = dynamicFallbackTried,
+                                    fallbackErrorAr = "تعذر بدء تشغيل الصوت — جرب اختيار القناة مرة أخرى"
+                                )
                             }
                         }
                     }
                 }
-                setOnCompletionListener {
-                    if (playbackRequestSeq.get() == reqId && !track.isLiveStream) {
+                setOnCompletionListener { player ->
+                    if (playbackRequestSeq.get() != reqId) return@setOnCompletionListener
+                    if (track.isSeriesChannel && candidateUrls.size > 1 && _state.value.isPlaying) {
+                        // Advance seamlessly to the next surah/episode within the same continuous channel.
+                        if (mediaPlayer === player) {
+                            mediaPlayer = null
+                        }
+                        teardownPlayerAsync(player)
+                        val nextEpisodeIdx = (candidateIndex + 1) % candidateUrls.size
+                        _state.update { it.copy(isBuffering = true, streamErrorAr = null) }
+                        prepareCandidateUrl(
+                            track = track,
+                            reqId = reqId,
+                            candidateUrls = candidateUrls,
+                            candidateIndex = nextEpisodeIdx,
+                            failedAttempts = 0,
+                            dynamicFallbackTried = dynamicFallbackTried
+                        )
+                    } else if (!track.isLiveStream) {
                         nextTrack()
                     }
                 }
@@ -624,13 +911,15 @@ class CarAudioEngine(
                     teardownPlayerAsync(player)
                     if (playbackRequestSeq.get() == reqId) {
                         bufferingWatchdogJob?.cancel()
-                        _state.update {
-                            it.copy(
-                                isPlaying = false,
-                                isBuffering = false,
-                                streamErrorAr = "تعذر تشغيل البث المباشر حالياً — تأكد من اتصال الإنترنت أو اختر قناة أخرى"
-                            )
-                        }
+                        tryFailoverOrReportError(
+                            track = track,
+                            reqId = reqId,
+                            candidateUrls = candidateUrls,
+                            currentCandidateIndex = candidateIndex,
+                            failedAttempts = failedAttempts + 1,
+                            dynamicFallbackTried = dynamicFallbackTried,
+                            fallbackErrorAr = "تعذر تشغيل البث المباشر حالياً — تأكد من اتصال الإنترنت أو اختر قناة أخرى"
+                        )
                     }
                     true
                 }
@@ -649,13 +938,15 @@ class CarAudioEngine(
             teardownPlayerAsync(mp)
             if (playbackRequestSeq.get() == reqId) {
                 bufferingWatchdogJob?.cancel()
-                _state.update {
-                    it.copy(
-                        isPlaying = false,
-                        isBuffering = false,
-                        streamErrorAr = "تعذر الاتصال بالبث المباشر — تأكد من الإنترنت"
-                    )
-                }
+                tryFailoverOrReportError(
+                    track = track,
+                    reqId = reqId,
+                    candidateUrls = candidateUrls,
+                    currentCandidateIndex = candidateIndex,
+                    failedAttempts = failedAttempts + 1,
+                    dynamicFallbackTried = dynamicFallbackTried,
+                    fallbackErrorAr = "تعذر الاتصال بالبث المباشر — تأكد من الإنترنت"
+                )
             }
         }
     }
@@ -666,6 +957,7 @@ class CarAudioEngine(
         }
         tickerJob?.cancel()
         bufferingWatchdogJob?.cancel()
+        streamResolveJob?.cancel()
         _state.update { it.copy(isBuffering = false) }
         detachActivePlayerAsync()
     }
@@ -675,9 +967,14 @@ class CarAudioEngine(
         playbackRequestSeq.incrementAndGet()
         tickerJob?.cancel()
         bufferingWatchdogJob?.cancel()
+        streamResolveJob?.cancel()
         _state.update { it.copy(isPlaying = false, isBuffering = false) }
         detachActivePlayerAsync()
         runCatching { playerDispatcher.close() }
         runCatching { teardownExecutor.shutdown() }
+    }
+
+    private companion object {
+        const val MAX_STREAM_FAILOVER_ATTEMPTS = 4
     }
 }

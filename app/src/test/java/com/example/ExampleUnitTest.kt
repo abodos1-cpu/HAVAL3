@@ -2670,6 +2670,75 @@ class ExampleUnitTest {
         registry.removeBounds("home_speedometer")
         assertNull(registry.boundsFor("home_speedometer"))
     }
+
+    @Test
+    fun athkarScreenWakeDelayIs15SecondsAndComputesRemainingWaitAccurately() {
+        assertEquals(15_000L, com.example.ui.ATHKAR_SCREEN_WAKE_DELAY_MS)
+        assertEquals(15_000L, com.example.ui.computeRemainingAthkarWakeDelayMs(wakeElapsedMs = 10_000L, nowElapsedMs = 10_000L))
+        assertEquals(9_000L, com.example.ui.computeRemainingAthkarWakeDelayMs(wakeElapsedMs = 10_000L, nowElapsedMs = 16_000L))
+        assertEquals(0L, com.example.ui.computeRemainingAthkarWakeDelayMs(wakeElapsedMs = 10_000L, nowElapsedMs = 25_000L))
+        assertEquals(0L, com.example.ui.computeRemainingAthkarWakeDelayMs(wakeElapsedMs = 10_000L, nowElapsedMs = 40_000L))
+        // Guard against any clock rollback
+        assertEquals(15_000L, com.example.ui.computeRemainingAthkarWakeDelayMs(wakeElapsedMs = 20_000L, nowElapsedMs = 15_000L))
+    }
+
+    @Test
+    fun quranRecitersAndSeerahStoriesStationsAndResolversWorkProperly() {
+        val stations = defaultQuranStations
+        val byId = stations.associateBy { it.id }
+
+        // Sheikh Mohammed Al-Luhaidan live radio + fallbacks
+        val luhaidan = byId["mohammed_luhaidan"]
+        assertNotNull(luhaidan)
+        assertEquals(com.example.data.audio.QuranStationCategory.RECITERS, luhaidan?.category)
+        assertEquals("https://backup.qurango.net/radio/mohammed_allohaidan", luhaidan?.streamUrl)
+        assertTrue(luhaidan?.fallbackUrls?.isNotEmpty() == true)
+        assertTrue(luhaidan?.fallbackUrls?.all { it.startsWith("https://") } == true)
+
+        // Islam Sobhi fixed away from broken backup.qurango.net/radio/islam_sobhi
+        val islamSobhi = byId["islam_sobhi"]
+        assertNotNull(islamSobhi)
+        assertFalse(islamSobhi?.streamUrl?.contains("qurango.net/radio/islam_sobhi") == true)
+        assertTrue(islamSobhi?.isSeriesChannel == true)
+        assertTrue(islamSobhi?.streamUrl?.startsWith("https://") == true)
+        assertTrue((islamSobhi?.fallbackUrls?.size ?: 0) >= 6)
+        assertNotNull(islamSobhi?.mp3quranReciterQuery)
+
+        // Seerah, Sahaba & Stories channels for Nabil Al-Awadi, Badr Al-Mishari, Sulaiman Al-Jubailan
+        val requiredSeerahIds = listOf(
+            "nabil_awadi_seerah",
+            "nabil_awadi_sahaba",
+            "badr_mishari_seerah",
+            "badr_mishari_sahaba",
+            "sulaiman_jubailan_stories"
+        )
+        for (id in requiredSeerahIds) {
+            val item = byId[id]
+            assertNotNull("Missing Seerah/Stories channel: $id", item)
+            assertEquals(com.example.data.audio.QuranStationCategory.SEERAH, item?.category)
+            assertTrue(item?.isSeriesChannel == true)
+            assertTrue(item?.preferDynamicArchiveFirst == true)
+            assertTrue(item?.archiveOrgIdentifiers?.isNotEmpty() == true)
+            assertFalse(item?.archiveOrgSearchQuery.isNullOrBlank())
+            assertTrue(item?.streamUrl?.startsWith("https://") == true)
+        }
+        assertTrue(byId["sulaiman_jubailan_stories"]?.archiveOrgFilenameKeywords?.isNotEmpty() == true)
+
+        // Pure-Kotlin Arabic normalization and URL path segment encoding for Archive.org Arabic MP3s
+        assertEquals(
+            "اسلام صبحي",
+            com.example.data.audio.normalizeArabicSearchText("إِسْلَام صُبْحِي")
+        )
+        val encoded = com.example.data.audio.encodeUrlPathSegments("01 السيرة النبوية.mp3")
+        assertFalse(encoded.any(Char::isWhitespace))
+        assertTrue(encoded.contains("%20"))
+        assertTrue(
+            com.example.data.audio.isSafeAudioStreamUrl(
+                "https://archive.org/download/seera_nabawiya_al3awadi/$encoded"
+            )
+        )
+    }
 }
+
 
 

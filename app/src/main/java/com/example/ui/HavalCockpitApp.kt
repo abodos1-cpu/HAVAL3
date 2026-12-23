@@ -512,7 +512,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
 
                 CompositionLocalProvider(
                     LocalDensity provides scaledDensity,
-                    LocalTourTargetRegistry provides tourTargetRegistry
+                    LocalTourTargetRegistry provides if (isTapExplainModeOpen) tourTargetRegistry else null
                 ) {
                     Box(
                         modifier = Modifier
@@ -1168,70 +1168,74 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             )
                         }
 
-                        InteractiveTapExplainOverlay(
-                            visible = isTapExplainModeOpen,
-                            currentDestination = currentDestination,
-                            isOffRoadOpen = isOffRoadModeOpen,
-                            speedKmh = state.telemetry.speedKmh,
-                            onJumpToTabContext = { targetDest, openOffRoad ->
-                                currentDestination = targetDest
-                                isOffRoadModeOpen = openOffRoad
-                            },
-                            onSwitchToFullGuidedTour = {
-                                val contextualStep = InteractiveTourCatalog.resolveStepIndexForContext(
-                                    destination = currentDestination,
-                                    isOffRoadOpen = isOffRoadModeOpen
-                                )
-                                openInteractiveTourAtStep(targetIndex = contextualStep, firstRun = false)
-                            },
-                            onDismiss = {
-                                isTapExplainModeOpen = false
-                                viewModel.markInteractiveTourCompleted(true)
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .zIndex(118f)
-                        )
+                        if (isTapExplainModeOpen) {
+                            InteractiveTapExplainOverlay(
+                                visible = true,
+                                currentDestination = currentDestination,
+                                isOffRoadOpen = isOffRoadModeOpen,
+                                speedKmh = state.telemetry.speedKmh,
+                                onJumpToTabContext = { targetDest, openOffRoad ->
+                                    currentDestination = targetDest
+                                    isOffRoadModeOpen = openOffRoad
+                                },
+                                onSwitchToFullGuidedTour = {
+                                    val contextualStep = InteractiveTourCatalog.resolveStepIndexForContext(
+                                        destination = currentDestination,
+                                        isOffRoadOpen = isOffRoadModeOpen
+                                    )
+                                    openInteractiveTourAtStep(targetIndex = contextualStep, firstRun = false)
+                                },
+                                onDismiss = {
+                                    isTapExplainModeOpen = false
+                                    viewModel.markInteractiveTourCompleted(true)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(118f)
+                            )
+                        }
 
-                        InteractiveAppTourOverlay(
-                            visible = isInteractiveTourOpen,
-                            stepIndex = interactiveTourStepIndex,
-                            isFirstRunMode = isFirstRunTourSession,
-                            speedKmh = state.telemetry.speedKmh,
-                            helpInquiryBadgeEnabled = state.settings.helpInquiryBadgeEnabled,
-                            onSelectStepIndex = { nextIdx ->
-                                val safeIdx = nextIdx.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
-                                interactiveTourStepIndex = safeIdx
-                                val step = InteractiveTourCatalog.steps[safeIdx]
-                                isEditLayoutMode = false
-                                currentDestination = step.destination
-                                isOffRoadModeOpen = step.opensOffRoadContext
-                            },
-                            onToggleHelpInquiryBadge = viewModel::setHelpInquiryBadgeEnabled,
-                            onEnterTapExplainMode = {
-                                val step = InteractiveTourCatalog.steps[
-                                    interactiveTourStepIndex.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
-                                ]
-                                viewModel.markInteractiveTourCompleted(true)
-                                openTapExplainForContext(
-                                    targetDestination = step.destination,
-                                    openOffRoad = step.opensOffRoadContext
-                                )
-                            },
-                            onFinishOrDismiss = {
-                                val wasFirstRun = isFirstRunTourSession
-                                isInteractiveTourOpen = false
-                                isFirstRunTourSession = false
-                                viewModel.markInteractiveTourCompleted(true)
-                                if (wasFirstRun) {
-                                    isOffRoadModeOpen = false
-                                    currentDestination = CockpitDestination.COCKPIT
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .zIndex(120f)
-                        )
+                        if (isInteractiveTourOpen) {
+                            InteractiveAppTourOverlay(
+                                visible = true,
+                                stepIndex = interactiveTourStepIndex,
+                                isFirstRunMode = isFirstRunTourSession,
+                                speedKmh = state.telemetry.speedKmh,
+                                helpInquiryBadgeEnabled = state.settings.helpInquiryBadgeEnabled,
+                                onSelectStepIndex = { nextIdx ->
+                                    val safeIdx = nextIdx.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+                                    interactiveTourStepIndex = safeIdx
+                                    val step = InteractiveTourCatalog.steps[safeIdx]
+                                    isEditLayoutMode = false
+                                    currentDestination = step.destination
+                                    isOffRoadModeOpen = step.opensOffRoadContext
+                                },
+                                onToggleHelpInquiryBadge = viewModel::setHelpInquiryBadgeEnabled,
+                                onEnterTapExplainMode = {
+                                    val step = InteractiveTourCatalog.steps[
+                                        interactiveTourStepIndex.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+                                    ]
+                                    viewModel.markInteractiveTourCompleted(true)
+                                    openTapExplainForContext(
+                                        targetDestination = step.destination,
+                                        openOffRoad = step.opensOffRoadContext
+                                    )
+                                },
+                                onFinishOrDismiss = {
+                                    val wasFirstRun = isFirstRunTourSession
+                                    isInteractiveTourOpen = false
+                                    isFirstRunTourSession = false
+                                    viewModel.markInteractiveTourCompleted(true)
+                                    if (wasFirstRun) {
+                                        isOffRoadModeOpen = false
+                                        currentDestination = CockpitDestination.COCKPIT
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(120f)
+                            )
+                        }
                     }
                 }
 

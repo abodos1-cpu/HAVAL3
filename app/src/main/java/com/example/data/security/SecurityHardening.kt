@@ -60,6 +60,7 @@ object BoundedHttpReader {
     const val VIN_DECODER_MAX_BYTES = 256 * 1024     // 256 KB
     const val OVERPASS_MAX_BYTES = 512 * 1024        // 512 KB
     const val GITHUB_RELEASE_MAX_BYTES = 512 * 1024  // 512 KB
+    const val AUDIO_CATALOG_MAX_BYTES = 2 * 1024 * 1024 // 2 MB
 
     /**
      * Reads up to [maxBytes] from [input]. Returns `null` if the stream exceeds [maxBytes].

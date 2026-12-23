@@ -2,11 +2,6 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -397,28 +392,17 @@ fun InteractiveHelpInquiryFab(
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
-    val pulseTransition = rememberInfiniteTransition(label = "help_inquiry_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "help_inquiry_scale"
-    )
 
     Surface(
         modifier = modifier
-            .scale(pulseScale)
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .testTag("floating_help_inquiry_button"),
         shape = CircleShape,
         color = CockpitSurface.copy(alpha = 0.92f),
-        border = BorderStroke(1.6.dp, accent.primary),
-        shadowElevation = 8.dp
+        border = BorderStroke(1.8.dp, accent.primary),
+        shadowElevation = 6.dp
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

@@ -2667,7 +2667,7 @@ private fun WeatherStyledGlyph(
 
         WeatherIconStyle.MOTORSPORT_RADAR -> {
             val radarTransition = rememberInfiniteTransition(label = "weather_radar_ring")
-            val sweepDeg by radarTransition.animateFloat(
+            val sweepDegState = radarTransition.animateFloat(
                 initialValue = 0f,
                 targetValue = 360f,
                 animationSpec = infiniteRepeatable(
@@ -2688,7 +2688,7 @@ private fun WeatherStyledGlyph(
                     )
                     drawArc(
                         color = weatherAccent,
-                        startAngle = sweepDeg,
+                        startAngle = sweepDegState.value,
                         sweepAngle = 72f,
                         useCenter = false,
                         topLeft = Offset(center.x - rad, center.y - rad),
@@ -2740,38 +2740,38 @@ private fun LargeDynamicWeatherCanvas(
         rememberInfiniteTransition(label = "hero_weather_fx")
     } else null
 
-    val spinDeg = if (needsSunSpin && transition != null) {
+    val spinDegState = if (needsSunSpin && transition != null) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(16000, easing = LinearEasing)),
             label = "weather_sun_spin"
-        ).value
-    } else 0f
-    val cloudDrift = if (needsCloudDrift && transition != null) {
+        )
+    } else null
+    val cloudDriftState = if (needsCloudDrift && transition != null) {
         transition.animateFloat(
             initialValue = -4f,
             targetValue = 4f,
             animationSpec = infiniteRepeatable(tween(3200), repeatMode = RepeatMode.Reverse),
             label = "weather_cloud_drift"
-        ).value
-    } else 0f
-    val particlePhase = if (needsParticles && transition != null) {
+        )
+    } else null
+    val particlePhaseState = if (needsParticles && transition != null) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing)),
             label = "weather_particles"
-        ).value
-    } else 0f
-    val windPhase = if (needsWind && transition != null) {
+        )
+    } else null
+    val windPhaseState = if (needsWind && transition != null) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(if (windSpeedKmh >= 20) 1400 else 2200, easing = LinearEasing)),
             label = "weather_wind"
-        ).value
-    } else 0f
+        )
+    } else null
     val windPath = remember { Path() }
     val boltPath = remember { Path() }
 
@@ -2780,6 +2780,10 @@ private fun LargeDynamicWeatherCanvas(
         val h = size.height
         val cx = w * 0.48f
         val cy = h * 0.44f
+        val spinDeg = spinDegState?.value ?: 0f
+        val cloudDrift = cloudDriftState?.value ?: 0f
+        val particlePhase = particlePhaseState?.value ?: 0f
+        val windPhase = windPhaseState?.value ?: 0f
 
         if (isClear && isDay) {
             rotate(degrees = spinDeg, pivot = Offset(cx, cy)) {

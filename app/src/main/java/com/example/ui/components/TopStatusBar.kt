@@ -1339,30 +1339,30 @@ fun AnimatedWeatherGlyph(
         rememberInfiniteTransition(label = "weather_anim")
     } else null
 
-    val spinDeg = if (needsSpin && transition != null) {
+    val spinDegState = if (needsSpin && transition != null) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
             label = "sun_spin"
-        ).value
-    } else 0f
-    val drift = if (needsDrift && transition != null) {
+        )
+    } else null
+    val driftState = if (needsDrift && transition != null) {
         transition.animateFloat(
             initialValue = -1.6f,
             targetValue = 1.6f,
             animationSpec = infiniteRepeatable(tween(2400), repeatMode = RepeatMode.Reverse),
             label = "cloud_drift"
-        ).value
-    } else 0f
-    val dropPhase = if (needsRainDrop && transition != null) {
+        )
+    } else null
+    val dropPhaseState = if (needsRainDrop && transition != null) {
         transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
             label = "rain_drop"
-        ).value
-    } else 0f
+        )
+    } else null
     val boltPath = remember { Path() }
 
     Canvas(modifier = modifier) {
@@ -1370,6 +1370,9 @@ fun AnimatedWeatherGlyph(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
+        val spinDeg = spinDegState?.value ?: 0f
+        val drift = driftState?.value ?: 0f
+        val dropPhase = dropPhaseState?.value ?: 0f
 
         when (weatherCode) {
             0 -> {

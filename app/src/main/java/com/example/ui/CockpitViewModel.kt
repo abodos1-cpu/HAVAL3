@@ -253,6 +253,17 @@ data class CockpitUiState(
     val isSmartLibraryDialogOpen: Boolean = false
 )
 
+internal const val ATHKAR_SCREEN_WAKE_DELAY_MS: Long = 15_000L
+
+internal fun computeRemainingAthkarWakeDelayMs(
+    wakeElapsedMs: Long,
+    nowElapsedMs: Long,
+    requiredDelayMs: Long = ATHKAR_SCREEN_WAKE_DELAY_MS
+): Long {
+    val elapsed = (nowElapsedMs - wakeElapsedMs).coerceAtLeast(0L)
+    return (requiredDelayMs - elapsed).coerceAtLeast(0L)
+}
+
 class CockpitViewModel(application: Application) : AndroidViewModel(application) {
     private val prefsRepo = CockpitPreferencesRepository(application)
     private val db = AppDatabase.getInstance(application)
@@ -275,8 +286,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     )
     private val screenPowerReceiver = ScreenPowerStateReceiver(
         context = application,
-        onScreenOn = { viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOn() } },
-        onScreenOff = { viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOff() } }
+        onScreenOn = { scheduleScreenTurnedOnAthkar() },
+        onScreenOff = {
+            screenOnAthkarJob?.cancel()
+            viewModelScope.launch(Dispatchers.Default) { handleScreenTurnedOff() }
+        }
     )
 
     private val telemetryManager = VehicleTelemetryManager(
@@ -429,6 +443,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val powerAthkarLock = Any()
     private var lastPowerAthkarTriggeredElapsedMs: Long = 0L
     private var lastExitHomeAthkarElapsedMs: Long = 0L
+    @Volatile
+    private var lastScreenWakeElapsedMs: Long = android.os.SystemClock.elapsedRealtime()
+    private var screenOnAthkarJob: Job? = null
     private var delayedHomeExitWatcherJob: Job? = null
 
     private var lastHandledStreetEventId: Long = 0L
@@ -2174,6 +2191,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 telemetryManager.state.first { it.latitude != null && it.longitude != null }
             } ?: return@launch
 
+            val remainingWakeWaitMs = computeRemainingAthkarWakeDelayMs(
+                wakeElapsedMs = lastScreenWakeElapsedMs,
+                nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+            )
+            if (remainingWakeWaitMs > 0L) {
+                delay(remainingWakeWaitMs)
+            }
+
             val latest = prefsRepo.settingsFlow.first()
             val delayedPlan = SmartVehicleLibrary.resolveStartupAthkarPlan(
                 athkarStartupEnabled = latest.athkarStartupEnabled,
@@ -2198,17 +2223,25 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun runStartupAthkarAndSmartCoachSequence() {
         viewModelScope.launch(Dispatchers.Default) {
-            delay(1_500L)
+            val wakeStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+            lastScreenWakeElapsedMs = wakeStartElapsedMs
             val initialSettings = prefsRepo.settingsFlow.first()
             if (initialSettings.athkarStartupEnabled &&
                 initialSettings.homeLatitude != null &&
                 initialSettings.homeLongitude != null &&
                 telemetryManager.state.value.latitude == null
             ) {
-                // Give car head-unit GPS a short window to acquire its first fix before deciding.
-                withTimeoutOrNull(4_000L) {
+                // Use the 15-second post-boot stabilization window to also let car GPS acquire its first fix.
+                withTimeoutOrNull(ATHKAR_SCREEN_WAKE_DELAY_MS) {
                     telemetryManager.state.first { it.latitude != null && it.longitude != null }
                 }
+            }
+            val remainingWakeDelayMs = computeRemainingAthkarWakeDelayMs(
+                wakeElapsedMs = wakeStartElapsedMs,
+                nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+            )
+            if (remainingWakeDelayMs > 0L) {
+                delay(remainingWakeDelayMs)
             }
 
             val s = prefsRepo.settingsFlow.first()
@@ -2290,6 +2323,33 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
+        }
+    }
+
+    private fun scheduleScreenTurnedOnAthkar() {
+        val wakeStartElapsedMs = android.os.SystemClock.elapsedRealtime()
+        lastScreenWakeElapsedMs = wakeStartElapsedMs
+        screenOnAthkarJob?.cancel()
+        screenOnAthkarJob = viewModelScope.launch(Dispatchers.Default) {
+            val initialSettings = prefsRepo.settingsFlow.first()
+            if (initialSettings.athkarStartupEnabled &&
+                initialSettings.homeLatitude != null &&
+                initialSettings.homeLongitude != null &&
+                telemetryManager.state.value.latitude == null
+            ) {
+                // Allow car GPS to lock during the 15-second screen-wake audio stabilization delay.
+                withTimeoutOrNull(ATHKAR_SCREEN_WAKE_DELAY_MS) {
+                    telemetryManager.state.first { it.latitude != null && it.longitude != null }
+                }
+            }
+            val remainingWakeDelayMs = computeRemainingAthkarWakeDelayMs(
+                wakeElapsedMs = wakeStartElapsedMs,
+                nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+            )
+            if (remainingWakeDelayMs > 0L) {
+                delay(remainingWakeDelayMs)
+            }
+            handleScreenTurnedOn()
         }
     }
 
@@ -3843,6 +3903,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         obdDtcJob?.cancel()
         obdDtcAiJob?.cancel()
         travelRestMonitorJob?.cancel()
+        screenOnAthkarJob?.cancel()
         delayedHomeExitWatcherJob?.cancel()
         quickHazardCaptureDismissJob?.cancel()
         alertToneJob?.cancel()
