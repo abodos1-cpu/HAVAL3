@@ -441,7 +441,6 @@ fun HomeCockpitStage(
                                                 state = state,
                                                 glassColor = glassColor,
                                                 enableCarDragRotation = !isEditLayoutMode,
-                                                onOpenCar3D = { onNavigate(CockpitDestination.VEHICLE) },
                                                 onSetCarOrientation = onSetCarOrientation,
                                                 onToggleHazardFlasher = onToggleHazardFlasher,
                                                 modifier = Modifier.fillMaxSize()
@@ -1651,7 +1650,6 @@ private fun VehicleHeroPanel(
     state: CockpitUiState,
     glassColor: Color,
     enableCarDragRotation: Boolean = true,
-    onOpenCar3D: () -> Unit,
     onSetCarOrientation: (Float, Float) -> Unit,
     onToggleHazardFlasher: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -1671,30 +1669,17 @@ private fun VehicleHeroPanel(
     )
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Box(
+        Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Interactive3DHavalCarView(
-                yawDeg = state.settings.carYawDeg,
-                pitchDeg = state.settings.carPitchDeg,
-                accentColor = middleAccent,
-                contentDescription = "سيارتي ${state.settings.vehicleName}",
-                vehicleModelId = state.settings.selectedVehicleModelId,
-                vehicleColorId = state.settings.selectedVehicleColorId,
-                drivingState = drivingVisualState,
-                enableDragRotation = enableCarDragRotation,
-                showTurntableRing = true,
-                onOrientationChanged = onSetCarOrientation,
-                modifier = Modifier.fillMaxSize()
-            )
-
             Row(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -1732,28 +1717,23 @@ private fun VehicleHeroPanel(
                         )
                     }
                 }
-
-                Surface(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(heroBtnShape)
-                        .clickable(onClick = onOpenCar3D)
-                        .testTag("open_car_3d_studio_button"),
-                    color = glassColor.copy(alpha = (glassColor.alpha + 0.12f).coerceAtMost(0.80f)),
-                    shape = heroBtnShape,
-                    border = BorderStroke(0.9.dp, middleAccent.copy(alpha = 0.48f))
-                ) {
-                    Text(
-                        text = "360°",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = ChakraPetchFontFamily,
-                            fontWeight = FontWeight.ExtraBold
-                        ),
-                        color = middleAccent,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
             }
+
+            Interactive3DHavalCarView(
+                yawDeg = state.settings.carYawDeg,
+                pitchDeg = state.settings.carPitchDeg,
+                accentColor = middleAccent,
+                contentDescription = "سيارتي ${state.settings.vehicleName}",
+                vehicleModelId = state.settings.selectedVehicleModelId,
+                vehicleColorId = state.settings.selectedVehicleColorId,
+                drivingState = drivingVisualState,
+                enableDragRotation = enableCarDragRotation,
+                showTurntableRing = true,
+                onOrientationChanged = onSetCarOrientation,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
         }
     }
 }
