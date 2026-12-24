@@ -168,33 +168,41 @@ internal fun computeFittedBottomCenterBounds(
 }
 
 /**
- * Draws a high-intensity automotive rounded-square / boxy LED lamp cluster matching
- * real SUV taillight and headlamp housings (outer atmospheric bloom + soft housing glow +
- * vivid rounded-square LED body + blazing inner core).
+ * Draws a photorealistic automotive lamp tailored to each vehicle's true factory optical silhouette:
+ * - Soft feathered radial atmospheric bloom (no harsh flat outer box edges)
+ * - Housing-fitted optical lens geometry per [LampShape] (round LED halo rings, twin hollow square
+ *   cubes, sculpted vertical C-bars, sleek wraparound wing lenses, dual-projector swept headlamps,
+ *   circular bumper projectors, or slim tapered LED blades)
+ * - Zero per-frame Path allocations via caller-supplied [scratchPath].
  */
-private fun DrawScope.drawSquareLampCluster(
+private fun DrawScope.drawRealisticAutomotiveLamp(
     center: Offset,
     width: Float,
     height: Float,
+    shape: LampShape,
     haloRadius: Float,
     haloColor: Color,
     bodyColor: Color,
     coreColor: Color,
     hotCenterColor: Color? = null,
-    alphaMultiplier: Float = 1f
+    alphaMultiplier: Float = 1f,
+    scratchPath: Path
 ) {
     val safeW = width.coerceAtLeast(4f)
     val safeH = height.coerceAtLeast(4f)
-    val safeHalo = haloRadius.coerceAtLeast(maxOf(safeW, safeH) * 1.15f)
+    val halfW = safeW * 0.5f
+    val halfH = safeH * 0.5f
+    val safeHalo = haloRadius.coerceAtLeast(maxOf(safeW, safeH) * 1.12f)
     val alpha = alphaMultiplier.coerceIn(0f, 1f)
+    val minDim = minOf(safeW, safeH)
 
-    // 1. Wide outer atmospheric bloom
+    // 1. Soft atmospheric radial bloom (smooth falloff, zero rectangular artifact)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                haloColor.copy(alpha = 0.88f * alpha),
-                haloColor.copy(alpha = 0.42f * alpha),
-                haloColor.copy(alpha = 0.12f * alpha),
+                haloColor.copy(alpha = 0.62f * alpha),
+                haloColor.copy(alpha = 0.28f * alpha),
+                haloColor.copy(alpha = 0.08f * alpha),
                 Color.Transparent
             ),
             center = center,
@@ -204,48 +212,347 @@ private fun DrawScope.drawSquareLampCluster(
         center = center
     )
 
-    // 2. Expanded boxy outer housing glow
-    val glowW = safeW * 1.52f
-    val glowH = safeH * 1.48f
-    val glowCorner = CornerRadius(minOf(glowW, glowH) * 0.28f)
-    drawRoundRect(
-        color = haloColor.copy(alpha = 0.56f * alpha),
-        topLeft = Offset(center.x - glowW * 0.5f, center.y - glowH * 0.5f),
-        size = Size(glowW, glowH),
-        cornerRadius = glowCorner
-    )
+    when (shape) {
+        LampShape.ROUND_PROJECTOR -> {
+            // Circular optical lens (fog lamps, Jeep mid projectors, far-side projector optics)
+            val outerRx = halfW * 1.18f
+            val outerRy = halfH * 1.18f
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        bodyColor.copy(alpha = 0.90f * alpha),
+                        haloColor.copy(alpha = 0.48f * alpha),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxOf(outerRx, outerRy).coerceAtLeast(2f)
+                ),
+                topLeft = Offset(center.x - outerRx, center.y - outerRy),
+                size = Size(outerRx * 2f, outerRy * 2f)
+            )
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        (hotCenterColor ?: coreColor).copy(alpha = 0.98f * alpha),
+                        coreColor.copy(alpha = 0.92f * alpha),
+                        bodyColor.copy(alpha = 0.78f * alpha),
+                        haloColor.copy(alpha = 0.22f * alpha)
+                    ),
+                    center = center,
+                    radius = maxOf(halfW, halfH).coerceAtLeast(2f)
+                ),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH)
+            )
+        }
 
-    // 3. Saturated rounded-square LED lamp housing
-    val bodyCorner = CornerRadius(minOf(safeW, safeH) * 0.22f)
-    drawRoundRect(
-        color = bodyColor.copy(alpha = 0.96f * alpha),
-        topLeft = Offset(center.x - safeW * 0.5f, center.y - safeH * 0.5f),
-        size = Size(safeW, safeH),
-        cornerRadius = bodyCorner
-    )
+        LampShape.ROUND_HALO_RING -> {
+            // Haval H9 2026 signature round LED halo ring + dual inner horizontal LED bars
+            val ringRx = halfW * 0.88f
+            val ringRy = halfH * 0.88f
+            val ringStroke = (minDim * 0.145f).coerceIn(1.6f, 5.2f)
 
-    // 4. High-luminance inner LED square core
-    val coreW = safeW * 0.66f
-    val coreH = safeH * 0.66f
-    val coreCorner = CornerRadius(minOf(coreW, coreH) * 0.22f)
-    drawRoundRect(
-        color = coreColor.copy(alpha = 0.96f * alpha),
-        topLeft = Offset(center.x - coreW * 0.5f, center.y - coreH * 0.5f),
-        size = Size(coreW, coreH),
-        cornerRadius = coreCorner
-    )
+            // Soft interior bowl illumination
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.42f * alpha),
+                        bodyColor.copy(alpha = 0.24f * alpha),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxOf(ringRx, ringRy).coerceAtLeast(2f)
+                ),
+                topLeft = Offset(center.x - ringRx, center.y - ringRy),
+                size = Size(ringRx * 2f, ringRy * 2f)
+            )
+            // Outer ring bloom
+            drawOval(
+                color = haloColor.copy(alpha = 0.62f * alpha),
+                topLeft = Offset(center.x - ringRx, center.y - ringRy),
+                size = Size(ringRx * 2f, ringRy * 2f),
+                style = Stroke(width = ringStroke * 2.2f)
+            )
+            // Crisp saturated LED halo ring
+            drawOval(
+                color = bodyColor.copy(alpha = 0.96f * alpha),
+                topLeft = Offset(center.x - ringRx, center.y - ringRy),
+                size = Size(ringRx * 2f, ringRy * 2f),
+                style = Stroke(width = ringStroke)
+            )
+            // Razor-sharp core filament
+            drawOval(
+                color = (hotCenterColor ?: coreColor).copy(alpha = 0.96f * alpha),
+                topLeft = Offset(center.x - ringRx, center.y - ringRy),
+                size = Size(ringRx * 2f, ringRy * 2f),
+                style = Stroke(width = (ringStroke * 0.46f).coerceAtLeast(0.9f))
+            )
+            // Dual horizontal inner LED blades inside the circular bezel
+            val barHalfW = ringRx * 0.68f
+            val barOffY = ringRy * 0.22f
+            val barStroke = (ringStroke * 0.85f).coerceIn(1.2f, 3.8f)
+            for (dy in listOf(-barOffY, barOffY)) {
+                val p1 = Offset(center.x - barHalfW, center.y + dy)
+                val p2 = Offset(center.x + barHalfW, center.y + dy)
+                drawLine(haloColor.copy(alpha = 0.50f * alpha), p1, p2, barStroke * 1.9f, StrokeCap.Round)
+                drawLine((hotCenterColor ?: coreColor).copy(alpha = 0.95f * alpha), p1, p2, barStroke, StrokeCap.Round)
+            }
+        }
 
-    // 5. Optional white-hot / blazing center core for maximum brightness (brakes, signals, headlights)
-    if (hotCenterColor != null) {
-        val hotW = safeW * 0.36f
-        val hotH = safeH * 0.36f
-        val hotCorner = CornerRadius(minOf(hotW, hotH) * 0.24f)
-        drawRoundRect(
-            color = hotCenterColor.copy(alpha = 0.92f * alpha),
-            topLeft = Offset(center.x - hotW * 0.5f, center.y - hotH * 0.5f),
-            size = Size(hotW, hotH),
-            cornerRadius = hotCorner
-        )
+        LampShape.HOLLOW_SQUARE_RING -> {
+            // Haval H9 2026 twin stacked rounded-square LED taillight rings
+            val corner = CornerRadius(minDim * 0.28f)
+            val tubeW = (minDim * 0.22f).coerceIn(1.8f, 5.4f)
+            val innerFillAlpha = if (hotCenterColor != null) 0.56f else 0.26f
+
+            // Translucent glowing lens center (intensifies under full braking)
+            drawRoundRect(
+                color = bodyColor.copy(alpha = innerFillAlpha * alpha),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH),
+                cornerRadius = corner
+            )
+            // Soft outer halo on the square LED light-guide frame
+            drawRoundRect(
+                color = haloColor.copy(alpha = 0.60f * alpha),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH),
+                cornerRadius = corner,
+                style = Stroke(width = tubeW * 2.1f)
+            )
+            // Crisp LED light-guide perimeter
+            drawRoundRect(
+                color = bodyColor.copy(alpha = 0.98f * alpha),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH),
+                cornerRadius = corner,
+                style = Stroke(width = tubeW)
+            )
+            // Luminous inner filament core
+            drawRoundRect(
+                color = (hotCenterColor ?: coreColor).copy(alpha = 0.94f * alpha),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH),
+                cornerRadius = corner,
+                style = Stroke(width = (tubeW * 0.45f).coerceAtLeast(1.0f))
+            )
+        }
+
+        LampShape.VERTICAL_C_BAR -> {
+            // Haval H9 2022 & Toyota Prado sculpted vertical SUV taillight cluster
+            scratchPath.reset()
+            scratchPath.moveTo(center.x - halfW * 0.68f, center.y - halfH)
+            scratchPath.lineTo(center.x + halfW * 0.68f, center.y - halfH)
+            scratchPath.lineTo(center.x + halfW, center.y + halfH * 0.28f)
+            scratchPath.lineTo(center.x + halfW * 0.86f, center.y + halfH)
+            scratchPath.lineTo(center.x - halfW * 0.86f, center.y + halfH)
+            scratchPath.lineTo(center.x - halfW, center.y + halfH * 0.28f)
+            scratchPath.close()
+
+            drawPath(
+                path = scratchPath,
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.92f * alpha),
+                        bodyColor.copy(alpha = 0.84f * alpha),
+                        haloColor.copy(alpha = 0.44f * alpha)
+                    ),
+                    center = center,
+                    radius = maxOf(halfW, halfH) * 1.15f
+                )
+            )
+            // Bright perimeter LED signature tube
+            val tubeW = (minDim * 0.19f).coerceIn(1.5f, 4.4f)
+            drawPath(
+                path = scratchPath,
+                color = coreColor.copy(alpha = 0.88f * alpha),
+                style = Stroke(width = tubeW)
+            )
+            if (hotCenterColor != null) {
+                val hotW = safeW * 0.42f
+                val hotH = safeH * 0.56f
+                drawRoundRect(
+                    color = hotCenterColor.copy(alpha = 0.86f * alpha),
+                    topLeft = Offset(center.x - hotW * 0.5f, center.y - hotH * 0.5f),
+                    size = Size(hotW, hotH),
+                    cornerRadius = CornerRadius(hotW * 0.45f)
+                )
+            }
+        }
+
+        LampShape.SLEEK_WING_LEFT, LampShape.SLEEK_WING_RIGHT -> {
+            // Jeep Cherokee & Kia Optima tapered horizontal wraparound wing taillights / sleek lamps
+            val isLeftOutboard = shape == LampShape.SLEEK_WING_LEFT
+            val outerX = if (isLeftOutboard) center.x - halfW else center.x + halfW
+            val innerX = if (isLeftOutboard) center.x + halfW else center.x - halfW
+            val midX = center.x + (if (isLeftOutboard) -halfW * 0.12f else halfW * 0.12f)
+
+            scratchPath.reset()
+            scratchPath.moveTo(outerX, center.y - halfH * 0.92f)
+            scratchPath.lineTo(midX, center.y - halfH * 0.86f)
+            scratchPath.lineTo(innerX, center.y - halfH * 0.44f)
+            scratchPath.lineTo(innerX, center.y + halfH * 0.42f)
+            scratchPath.lineTo(midX, center.y + halfH * 0.86f)
+            scratchPath.lineTo(outerX, center.y + halfH * 0.78f)
+            scratchPath.close()
+
+            // Soft feathered interior lens illumination (translucent so real photo lens detail breathes through)
+            drawPath(
+                path = scratchPath,
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        bodyColor.copy(alpha = (if (hotCenterColor != null) 0.86f else 0.58f) * alpha),
+                        bodyColor.copy(alpha = (if (hotCenterColor != null) 0.66f else 0.36f) * alpha),
+                        haloColor.copy(alpha = 0.24f * alpha)
+                    ),
+                    center = center,
+                    radius = maxOf(halfW, halfH) * 1.15f
+                )
+            )
+            // Signature glowing LED perimeter light-guide around the wing
+            val guideW = (minDim * 0.22f).coerceIn(1.6f, 4.6f)
+            drawPath(
+                path = scratchPath,
+                color = haloColor.copy(alpha = 0.52f * alpha),
+                style = Stroke(width = guideW * 1.9f)
+            )
+            drawPath(
+                path = scratchPath,
+                color = bodyColor.copy(alpha = 0.96f * alpha),
+                style = Stroke(width = guideW)
+            )
+            drawPath(
+                path = scratchPath,
+                color = (hotCenterColor ?: coreColor).copy(alpha = 0.90f * alpha),
+                style = Stroke(width = (guideW * 0.44f).coerceAtLeast(0.9f))
+            )
+            // Focused luminous inner strip when braking or flashing
+            if (hotCenterColor != null) {
+                val stripStart = Offset(center.x - halfW * 0.56f, center.y)
+                val stripEnd = Offset(center.x + halfW * 0.56f, center.y)
+                drawLine(
+                    color = hotCenterColor.copy(alpha = 0.85f * alpha),
+                    start = stripStart,
+                    end = stripEnd,
+                    strokeWidth = (safeH * 0.24f).coerceIn(1.5f, 4.8f),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        LampShape.SWEPT_HEADLAMP_LEFT, LampShape.SWEPT_HEADLAMP_RIGHT -> {
+            // Realistic multi-optics swept headlamp (H9 2022, Prado 2014/2012, Kia Optima)
+            val isLeftOutboard = shape == LampShape.SWEPT_HEADLAMP_LEFT
+            val outerX = if (isLeftOutboard) center.x - halfW else center.x + halfW
+            val innerX = if (isLeftOutboard) center.x + halfW else center.x - halfW
+
+            scratchPath.reset()
+            scratchPath.moveTo(outerX, center.y - halfH * 0.95f)
+            scratchPath.lineTo(innerX, center.y - halfH * 0.50f)
+            scratchPath.lineTo(innerX, center.y + halfH * 0.72f)
+            scratchPath.lineTo(outerX, center.y + halfH * 0.95f)
+            scratchPath.close()
+
+            // Soft feathered housing light wash
+            drawPath(
+                path = scratchPath,
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        bodyColor.copy(alpha = 0.78f * alpha),
+                        haloColor.copy(alpha = 0.42f * alpha),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = maxOf(halfW, halfH) * 1.18f
+                )
+            )
+
+            // Primary circular projector lens (outboard side of headlamp)
+            val projCenter = Offset(
+                x = center.x + (if (isLeftOutboard) -halfW * 0.24f else halfW * 0.24f),
+                y = center.y - halfH * 0.04f
+            )
+            val projRx = (safeW * 0.28f).coerceAtLeast(3f)
+            val projRy = (safeH * 0.42f).coerceAtLeast(3f)
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        (hotCenterColor ?: coreColor).copy(alpha = 0.98f * alpha),
+                        coreColor.copy(alpha = 0.92f * alpha),
+                        bodyColor.copy(alpha = 0.58f * alpha),
+                        Color.Transparent
+                    ),
+                    center = projCenter,
+                    radius = maxOf(projRx, projRy) * 1.35f
+                ),
+                topLeft = Offset(projCenter.x - projRx * 1.25f, projCenter.y - projRy * 1.25f),
+                size = Size(projRx * 2.5f, projRy * 2.5f)
+            )
+
+            // Secondary inner high-beam reflector optic
+            val secCenter = Offset(
+                x = center.x + (if (isLeftOutboard) halfW * 0.32f else -halfW * 0.32f),
+                y = center.y + halfH * 0.06f
+            )
+            val secRx = projRx * 0.78f
+            val secRy = projRy * 0.78f
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        coreColor.copy(alpha = 0.88f * alpha),
+                        bodyColor.copy(alpha = 0.48f * alpha),
+                        Color.Transparent
+                    ),
+                    center = secCenter,
+                    radius = maxOf(secRx, secRy) * 1.25f
+                ),
+                topLeft = Offset(secCenter.x - secRx * 1.2f, secCenter.y - secRy * 1.2f),
+                size = Size(secRx * 2.4f, secRy * 2.4f)
+            )
+
+            // Subtle photographic horizontal lens flare streak across primary projector
+            val flareHalf = safeW * 0.62f
+            drawLine(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        Color.White.copy(alpha = 0.72f * alpha),
+                        Color.Transparent
+                    ),
+                    startX = projCenter.x - flareHalf,
+                    endX = projCenter.x + flareHalf
+                ),
+                start = Offset(projCenter.x - flareHalf, projCenter.y),
+                end = Offset(projCenter.x + flareHalf, projCenter.y),
+                strokeWidth = (safeH * 0.14f).coerceIn(1.2f, 3.2f),
+                cap = StrokeCap.Round
+            )
+        }
+
+        LampShape.SLIM_LED_STRIP -> {
+            // Crisp tapered LED blade (turn signals, mirror repeaters, slim LED fog bars)
+            val pillCorner = CornerRadius(minDim * 0.48f)
+            drawRoundRect(
+                color = haloColor.copy(alpha = 0.44f * alpha),
+                topLeft = Offset(center.x - halfW * 1.16f, center.y - halfH * 1.22f),
+                size = Size(safeW * 1.16f, safeH * 1.22f),
+                cornerRadius = CornerRadius(minDim * 0.55f)
+            )
+            drawRoundRect(
+                color = bodyColor.copy(alpha = 0.96f * alpha),
+                topLeft = Offset(center.x - halfW, center.y - halfH),
+                size = Size(safeW, safeH),
+                cornerRadius = pillCorner
+            )
+            val coreW = safeW * 0.72f
+            val coreH = safeH * 0.54f
+            drawRoundRect(
+                color = (hotCenterColor ?: coreColor).copy(alpha = 0.96f * alpha),
+                topLeft = Offset(center.x - coreW * 0.5f, center.y - coreH * 0.5f),
+                size = Size(coreW, coreH),
+                cornerRadius = CornerRadius(minOf(coreW, coreH) * 0.48f)
+            )
+        }
     }
 }
 
@@ -309,16 +616,16 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
     if (isRolling && !isSpareWheel) {
         val treadTickCount = 12
         val treadStep = (2.0 * PI / treadTickCount).toFloat()
-        val treadStroke = (minR * 0.055f).coerceIn(1.0f, 2.6f)
+        val treadStroke = (minR * 0.048f).coerceIn(0.9f, 2.2f)
         for (t in 0 until treadTickCount) {
             val a = rotationRad + t * treadStep
-            val pInner = rimPt(1.05f, a)
-            val pOuter = rimPt(1.22f, a)
+            val pInner = rimPt(1.04f, a)
+            val pOuter = rimPt(1.19f, a)
             drawLine(
                 color = if (t % 2 == 0) {
-                    Color(0xFF94A3B8).copy(alpha = 0.22f)
+                    Color(0xFF94A3B8).copy(alpha = 0.14f)
                 } else {
-                    Color(0xFF0A0D12).copy(alpha = 0.36f)
+                    Color(0xFF0A0D12).copy(alpha = 0.26f)
                 },
                 start = pInner,
                 end = pOuter,
@@ -445,29 +752,29 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
         return
     }
 
-    // Brand-Specific Rotating Metallic Alloy Spokes
+    // Brand-Specific Rotating Studio-Lit Metallic Alloy Spokes (natural satin aluminum, zero harsh wireframe lines)
     val silverFaceBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFFF8FAFC),
-            Color(0xFFCBD5E1),
-            Color(0xFF94A3B8),
-            Color(0xFFE2E8F0)
+            Color(0xFFD5DCE6),
+            Color(0xFFA6B2C2),
+            Color(0xFF727F90),
+            Color(0xFFBDC7D4)
         ),
         start = Offset(center.x - rx, center.y - ry),
         end = Offset(center.x + rx, center.y + ry)
     )
     val brightSilverBrush = Brush.linearGradient(
         colors = listOf(
-            Color(0xFFFFFFFF),
-            Color(0xFFE2E8F0),
-            Color(0xFFB6C2D1),
-            Color(0xFFF1F5F9)
+            Color(0xFFDFE6EF),
+            Color(0xFFB5C0CE),
+            Color(0xFF8390A2),
+            Color(0xFFC8D2DE)
         ),
         start = Offset(center.x - rx, center.y - ry),
         end = Offset(center.x + rx, center.y + ry)
     )
-    val gunmetalPocketColor = Color(0xFF28313E)
-    val edgeHighlightStroke = Stroke(width = (minR * 0.025f).coerceIn(0.55f, 1.35f))
+    val gunmetalPocketColor = Color(0xFF1F2733)
+    val edgeHighlightStroke = Stroke(width = (minR * 0.020f).coerceIn(0.45f, 1.05f))
 
     val lugCount = when (rimStyle) {
         VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE,
@@ -509,11 +816,11 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
                 scratchPath.lineTo(s3.x, s3.y)
                 scratchPath.close()
                 drawPath(path = scratchPath, brush = silverFaceBrush)
-                drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.45f), style = edgeHighlightStroke)
+                drawPath(path = scratchPath, color = Color(0xFFE2E8F0).copy(alpha = 0.22f), style = edgeHighlightStroke)
             }
         }
         VehicleWheelRimStyle.TOYOTA_PRADO_12_SPOKE -> {
-            // Toyota Prado iconic 6-pair (12-spoke) bright machined-silver SUV alloy wheel
+            // Toyota Prado iconic 6-pair (12-spoke) satin-silver SUV alloy wheel
             val pairCount = 6
             val stepRad = (2.0 * PI / pairCount).toFloat()
             for (i in 0 until pairCount) {
@@ -531,12 +838,12 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
                     scratchPath.lineTo(p3.x, p3.y)
                     scratchPath.close()
                     drawPath(path = scratchPath, brush = brightSilverBrush)
-                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.55f), style = edgeHighlightStroke)
+                    drawPath(path = scratchPath, color = Color(0xFFE2E8F0).copy(alpha = 0.24f), style = edgeHighlightStroke)
                 }
             }
         }
         VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE -> {
-            // Jeep Cherokee 5-split-Y-spoke bright silver SUV alloy wheel
+            // Jeep Cherokee 5-split-Y-spoke satin-silver SUV alloy wheel
             val spokeCount = 5
             val stepRad = (2.0 * PI / spokeCount).toFloat()
             for (i in 0 until spokeCount) {
@@ -568,12 +875,12 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
                     scratchPath.lineTo(y3.x, y3.y)
                     scratchPath.close()
                     drawPath(path = scratchPath, brush = brightSilverBrush)
-                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.50f), style = edgeHighlightStroke)
+                    drawPath(path = scratchPath, color = Color(0xFFE2E8F0).copy(alpha = 0.22f), style = edgeHighlightStroke)
                 }
             }
         }
         VehicleWheelRimStyle.KIA_OPTIMA_10_SPOKE_SPORT -> {
-            // Kia Optima 10-spoke gunmetal & machined-silver sport sedan alloy wheel
+            // Kia Optima 10-spoke gunmetal & satin-silver sport sedan alloy wheel
             val spokeCount = 10
             val stepRad = (2.0 * PI / spokeCount).toFloat()
             for (i in 0 until spokeCount) {
@@ -590,9 +897,9 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
                 scratchPath.close()
                 if (i % 2 == 0) {
                     drawPath(path = scratchPath, brush = silverFaceBrush)
-                    drawPath(path = scratchPath, color = Color.White.copy(alpha = 0.45f), style = edgeHighlightStroke)
+                    drawPath(path = scratchPath, color = Color(0xFFE2E8F0).copy(alpha = 0.20f), style = edgeHighlightStroke)
                 } else {
-                    drawPath(path = scratchPath, color = Color(0xFF64748B))
+                    drawPath(path = scratchPath, color = Color(0xFF525E70))
                 }
             }
         }
@@ -629,7 +936,7 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
                     drawPath(path = scratchPath, brush = silverFaceBrush)
                     drawPath(
                         path = scratchPath,
-                        color = Color.White.copy(alpha = 0.48f),
+                        color = Color(0xFFE2E8F0).copy(alpha = 0.24f),
                         style = edgeHighlightStroke
                     )
                 }
@@ -643,8 +950,8 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color.Transparent,
+                    Color(0xFFCBD5E1).copy(alpha = 0.16f * motionBlurFrac),
                     Color(0xFFE2E8F0).copy(alpha = 0.22f * motionBlurFrac),
-                    Color(0xFFF8FAFC).copy(alpha = 0.30f * motionBlurFrac),
                     Color.Transparent
                 ),
                 center = center,
@@ -655,13 +962,13 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
         )
     }
 
-    // 5. Machined-Aluminum Factory Outer Rim Lip + Subtle Tire-Seat Shadow Ring
-    val lipStrokeW = (minR * 0.105f).coerceIn(1.6f, 4.6f)
+    // 5. Satin-Aluminum Factory Outer Rim Lip + Soft Tire-Seat Shadow Ring
+    val lipStrokeW = (minR * 0.095f).coerceIn(1.4f, 4.0f)
     drawOval(
-        color = Color(0xFF1E293B),
+        color = Color(0xFF1E293B).copy(alpha = 0.78f),
         topLeft = Offset(center.x - rx * 0.90f, center.y - ry * 0.90f),
         size = Size(rx * 1.80f, ry * 1.80f),
-        style = Stroke(width = (lipStrokeW * 0.7f).coerceAtLeast(1f))
+        style = Stroke(width = (lipStrokeW * 0.65f).coerceAtLeast(1f))
     )
     drawOval(
         brush = silverFaceBrush,
@@ -673,20 +980,20 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
         color = Color(0xFF0A0D12).copy(alpha = 0.85f),
         topLeft = Offset(center.x - rx * 1.01f, center.y - ry * 1.01f),
         size = Size(rx * 2.02f, ry * 2.02f),
-        style = Stroke(width = (minR * 0.045f).coerceIn(0.9f, 2.2f))
+        style = Stroke(width = (minR * 0.048f).coerceIn(0.9f, 2.2f))
     )
 
     // 6. Center Lug Bowl (5-lug or 6-lug matched to vehicle brand)
-    val bowlRx = rx * 0.30f
-    val bowlRy = ry * 0.30f
+    val bowlRx = rx * 0.29f
+    val bowlRy = ry * 0.29f
     val isLightSilverHub = rimStyle == VehicleWheelRimStyle.TOYOTA_PRADO_12_SPOKE ||
         rimStyle == VehicleWheelRimStyle.JEEP_CHEROKEE_5_Y_SPOKE
     drawOval(
         brush = Brush.radialGradient(
             colors = if (isLightSilverHub) {
-                listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8))
+                listOf(Color(0xFFB5C0CE), Color(0xFF7D8A9C))
             } else {
-                listOf(Color(0xFF1B222C), Color(0xFF2D3748))
+                listOf(Color(0xFF1A2029), Color(0xFF2B3544))
             },
             center = center,
             radius = maxOf(bowlRx, bowlRy).coerceAtLeast(2f)
@@ -695,44 +1002,59 @@ private fun DrawScope.drawRealisticSpinningAlloyWheel(
         size = Size(bowlRx * 2f, bowlRy * 2f)
     )
     drawOval(
-        color = Color(0xFFCBD5E1).copy(alpha = 0.70f),
+        color = Color(0xFF94A3B8).copy(alpha = 0.48f),
         topLeft = Offset(center.x - bowlRx, center.y - bowlRy),
         size = Size(bowlRx * 2f, bowlRy * 2f),
-        style = Stroke(width = (minR * 0.032f).coerceIn(0.7f, 1.8f))
+        style = Stroke(width = (minR * 0.026f).coerceIn(0.6f, 1.4f))
     )
-    val lugOuterR = (minR * 0.054f).coerceIn(1.0f, 2.9f)
-    val lugCoreR = (minR * 0.034f).coerceIn(0.7f, 1.9f)
+    val lugOuterR = (minR * 0.050f).coerceIn(0.9f, 2.6f)
+    val lugCoreR = (minR * 0.030f).coerceIn(0.6f, 1.7f)
     val lugStep = (2.0 * PI / lugCount).toFloat()
     for (i in 0 until lugCount) {
         val lugAngle = rotationRad + i * lugStep + (lugStep * 0.5f)
-        val lugCenter = rimPt(0.222f, lugAngle)
-        drawCircle(color = Color(0xFF0B0F14), radius = lugOuterR, center = lugCenter)
-        drawCircle(color = Color(0xFFE2E8F0), radius = lugCoreR, center = lugCenter)
+        val lugCenter = rimPt(0.215f, lugAngle)
+        drawCircle(color = Color(0xFF0E131A), radius = lugOuterR, center = lugCenter)
+        drawCircle(color = Color(0xFFCBD5E1), radius = lugCoreR, center = lugCenter)
     }
 
     // 7. Center Hub Cap (rotates cleanly with wheel)
-    val capRx = rx * 0.145f
-    val capRy = ry * 0.145f
+    val capRx = rx * 0.140f
+    val capRy = ry * 0.140f
     drawOval(
-        color = if (isLightSilverHub) Color(0xFF64748B) else Color(0xFF090C11),
+        color = if (isLightSilverHub) Color(0xFF6B7788) else Color(0xFF10151D),
         topLeft = Offset(center.x - capRx, center.y - capRy),
         size = Size(capRx * 2f, capRy * 2f)
     )
     drawOval(
-        color = Color(0xFFF1F5F9).copy(alpha = 0.90f),
+        color = Color(0xFFCBD5E1).copy(alpha = 0.58f),
         topLeft = Offset(center.x - capRx, center.y - capRy),
         size = Size(capRx * 2f, capRy * 2f),
-        style = Stroke(width = (minR * 0.030f).coerceIn(0.7f, 1.7f))
+        style = Stroke(width = (minR * 0.024f).coerceIn(0.6f, 1.3f))
     )
-    val badgeHalf = 0.092f
+    val badgeHalf = 0.088f
     val bLeft = rimPt(badgeHalf, rotationRad + PI.toFloat())
     val bRight = rimPt(badgeHalf, rotationRad)
     drawLine(
-        color = Color(0xFFF8FAFC),
+        color = Color(0xFFE2E8F0).copy(alpha = 0.78f),
         start = bLeft,
         end = bRight,
-        strokeWidth = (minR * 0.040f).coerceIn(0.9f, 2.3f),
+        strokeWidth = (minR * 0.034f).coerceIn(0.8f, 1.9f),
         cap = StrokeCap.Round
+    )
+
+    // 8. Studio Overhead Wheel-Arch Shadow Integration (blends rotating rim naturally into car photo)
+    drawOval(
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF0A0D12).copy(alpha = if (isSpareWheel) 0.16f else 0.36f),
+                Color.Transparent,
+                Color(0xFF0A0D12).copy(alpha = 0.20f)
+            ),
+            startY = center.y - ry,
+            endY = center.y + ry
+        ),
+        topLeft = Offset(center.x - rx, center.y - ry),
+        size = Size(rx * 2f, ry * 2f)
     )
 }
 
@@ -808,16 +1130,19 @@ internal fun Photo360ReactiveOverlayCanvas(
             mirrorX: Boolean = false
         ) {
             val u = if (mirrorX) 1f - lamp.u else lamp.u
-            drawSquareLampCluster(
+            val resolvedShape = if (mirrorX) lamp.shape.mirroredHorizontal() else lamp.shape
+            drawRealisticAutomotiveLamp(
                 center = imgPt(u, lamp.v),
                 width = bounds.width * lamp.wFrac,
                 height = bounds.height * lamp.hFrac,
+                shape = resolvedShape,
                 haloRadius = haloRadius,
                 haloColor = haloColor,
                 bodyColor = bodyColor,
                 coreColor = coreColor,
                 hotCenterColor = hotCenterColor,
-                alphaMultiplier = alphaMultiplier
+                alphaMultiplier = alphaMultiplier,
+                scratchPath = reusableRimPath
             )
         }
 
@@ -835,7 +1160,6 @@ internal fun Photo360ReactiveOverlayCanvas(
         val leftBlink = blinkOn && (drivingState.turnSignal == TurnSignalState.LEFT || isHazard)
         val rightBlink = blinkOn && (drivingState.turnSignal == TurnSignalState.RIGHT || isHazard)
 
-        val isH9New2026 = vehicleModelId == "haval_h9_2026"
         val isH9Classic2022 = vehicleModelId == "haval_h9_2022"
 
         // Determine whether the near side (facing viewer in raw image) or far side is blinking
@@ -1304,15 +1628,17 @@ internal fun Photo360ReactiveOverlayCanvas(
 
             fun drawMirrorRepeater(anchor: PointAnchor, mirrorX: Boolean = false) {
                 val u = if (mirrorX) 1f - anchor.u else anchor.u
-                drawSquareLampCluster(
+                drawRealisticAutomotiveLamp(
                     center = imgPt(u, anchor.v),
-                    width = (unitScale * 0.056f).coerceIn(6f, 16f),
-                    height = (unitScale * 0.026f).coerceIn(3f, 8f),
+                    width = (unitScale * 0.052f).coerceIn(5.5f, 15f),
+                    height = (unitScale * 0.022f).coerceIn(2.6f, 7f),
+                    shape = LampShape.SLIM_LED_STRIP,
                     haloRadius = mirrorHaloR,
                     haloColor = amberHalo,
                     bodyColor = amberBody,
                     coreColor = amberCore,
-                    hotCenterColor = amberHot
+                    hotCenterColor = amberHot,
+                    scratchPath = reusableRimPath
                 )
             }
 

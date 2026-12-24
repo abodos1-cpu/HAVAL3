@@ -2899,5 +2899,43 @@ class ExampleUnitTest {
         val h92026WhiteFrontRight = resolveNearestCarKeyframe(45f, "haval_h9_2026", "white")
         assertFalse(h92026BlackFrontRight.flipX)
         assertTrue(h92026WhiteFrontRight.flipX)
+
+        // Haval H9 2022 uses dedicated per-color rear_side framing calibrations (black / white / grey)
+        val h92022Black = com.example.ui.components.resolveVehicleLightingCalibration("haval_h9_2022", "black")
+        val h92022White = com.example.ui.components.resolveVehicleLightingCalibration("haval_h9_2022", "white")
+        val h92022Grey = com.example.ui.components.resolveVehicleLightingCalibration("haval_h9_2022", "grey")
+        assertTrue(h92022Grey.rearSideWheels[0].u < h92022Black.rearSideWheels[0].u)
+        assertTrue(h92022Black.rearSideWheels[0].u < h92022White.rearSideWheels[0].u)
+        assertEquals(com.example.ui.components.LampShape.VERTICAL_C_BAR, h92022Black.rearLeftTails.first().shape)
+        assertEquals(com.example.ui.components.LampShape.SWEPT_HEADLAMP_LEFT, h92022Black.frontHeadLeft.shape)
+
+        // Jeep Cherokee 2015 rear_side recalibrated wheel hub & sleek tapered taillight wing
+        val cherokee = com.example.ui.components.resolveVehicleLightingCalibration("jeep_cherokee_2015", "grey")
+        assertEquals(0.474f, cherokee.rearSideWheels[0].u, 0.01f)
+        assertEquals(0.248f, cherokee.rearSideNearTails.first().u, 0.01f)
+        assertEquals(com.example.ui.components.LampShape.SLEEK_WING_RIGHT, cherokee.rearSideNearTails.first().shape)
+        assertEquals(com.example.ui.components.LampShape.SLEEK_WING_LEFT, cherokee.rearLeftTails.first().shape)
+        assertEquals(com.example.ui.components.LampShape.SLEEK_WING_RIGHT, cherokee.rearRightTails.first().shape)
+
+        // Model-specific factory optical lamp shapes
+        assertEquals(com.example.ui.components.LampShape.ROUND_HALO_RING, h92026Grey.frontHeadLeft.shape)
+        assertEquals(com.example.ui.components.LampShape.HOLLOW_SQUARE_RING, h92026Grey.rearLeftTails.first().shape)
+        assertEquals(2, h92026Grey.rearLeftTails.size)
+        assertEquals(com.example.ui.components.LampShape.VERTICAL_C_BAR, prado2014Black.rearLeftTails.first().shape)
+        assertEquals(com.example.ui.components.LampShape.ROUND_PROJECTOR, prado2014Black.frontFogLeft.shape)
+
+        val optima = com.example.ui.components.resolveVehicleLightingCalibration("kia_optima_2015", "white")
+        assertEquals(com.example.ui.components.LampShape.SWEPT_HEADLAMP_LEFT, optima.frontHeadLeft.shape)
+        assertEquals(com.example.ui.components.LampShape.SLEEK_WING_LEFT, optima.rearLeftTails.first().shape)
+
+        // LampShape horizontal mirror preserves chirality for asymmetric lamps
+        assertEquals(
+            com.example.ui.components.LampShape.SLEEK_WING_RIGHT,
+            com.example.ui.components.LampShape.SLEEK_WING_LEFT.mirroredHorizontal()
+        )
+        assertEquals(
+            com.example.ui.components.LampShape.SWEPT_HEADLAMP_LEFT,
+            com.example.ui.components.LampShape.SWEPT_HEADLAMP_RIGHT.mirroredHorizontal()
+        )
     }
 }
