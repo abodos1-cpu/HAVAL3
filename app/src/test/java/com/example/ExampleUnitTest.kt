@@ -2937,5 +2937,93 @@ class ExampleUnitTest {
             com.example.ui.components.LampShape.SWEPT_HEADLAMP_LEFT,
             com.example.ui.components.LampShape.SWEPT_HEADLAMP_RIGHT.mirroredHorizontal()
         )
+        assertEquals(
+            com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT,
+            com.example.data.telemetry.InclinometerMountMode.AUTO.next()
+        )
+    }
+
+    @Test
+    fun offRoadInclinometerMathSupportsUprightDashboardFlatAndGpsSlope() {
+        // 1. Upright car head unit mounted level (gravity along +Y) -> 0 pitch, 0 roll
+        val levelUpright = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity(
+            sx = 0f,
+            sy = 9.81f,
+            sz = 0f,
+            requestedMode = com.example.data.telemetry.InclinometerMountMode.AUTO
+        )!!
+        assertEquals(com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT, levelUpright.resolvedMountMode)
+        assertEquals(0f, levelUpright.pitchDeg, 0.2f)
+        assertEquals(0f, levelUpright.rollDeg, 0.2f)
+
+        // 2. Dashboard reclined 15° backward at rest + car climbing 20° dune -> 35° raw, 20° after zero-calibration
+        val rad15 = Math.toRadians(15.0)
+        val restDashboard = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity(
+            sx = 0f,
+            sy = (9.81 * kotlin.math.cos(rad15)).toFloat(),
+            sz = (9.81 * kotlin.math.sin(rad15)).toFloat(),
+            requestedMode = com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT
+        )!!
+        assertEquals(15f, restDashboard.pitchDeg, 0.2f)
+
+        val rad35 = Math.toRadians(35.0)
+        val climbingDune = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity(
+            sx = 0f,
+            sy = (9.81 * kotlin.math.cos(rad35)).toFloat(),
+            sz = (9.81 * kotlin.math.sin(rad35)).toFloat(),
+            requestedMode = com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT
+        )!!
+        assertEquals(20f, climbingDune.pitchDeg - restDashboard.pitchDeg, 0.3f)
+
+        // 3. Side roll right by 22° on upright dashboard (+X drops -> sx < 0)
+        val rad22 = Math.toRadians(22.0)
+        val leanRight = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity(
+            sx = (-9.81 * kotlin.math.sin(rad22)).toFloat(),
+            sy = (9.81 * kotlin.math.cos(rad22)).toFloat(),
+            sz = 0f,
+            requestedMode = com.example.data.telemetry.InclinometerMountMode.AUTO
+        )!!
+        assertEquals(22f, leanRight.rollDeg, 0.3f)
+        assertEquals(0f, leanRight.pitchDeg, 0.2f)
+
+        // 4. Flat console placement auto-detection (gravity along +Z)
+        val flatLevel = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity(
+            sx = 0f,
+            sy = 0f,
+            sz = 9.81f,
+            requestedMode = com.example.data.telemetry.InclinometerMountMode.AUTO
+        )!!
+        assertEquals(com.example.data.telemetry.InclinometerMountMode.FLAT_CONSOLE, flatLevel.resolvedMountMode)
+        assertEquals(0f, flatLevel.pitchDeg, 0.2f)
+        assertEquals(0f, flatLevel.rollDeg, 0.2f)
+
+        // 5. DisplayManager ROTATION_90 remapping maps device -Y to screen +X and device +X to screen +Y
+        val remapped90 = com.example.data.telemetry.OffRoadInclinometerMath.remapToDisplayAxes(
+            rawX = 9.81f,
+            rawY = 0f,
+            rawZ = 0f,
+            displayRotation = android.view.Surface.ROTATION_90
+        )
+        assertEquals(0f, remapped90[0], 0.01f)
+        assertEquals(9.81f, remapped90[1], 0.01f)
+
+        // 6. GPS slope fallback computes realistic uphill/downhill degrees and rejects tiny/spiky segments
+        val uphillSlope = com.example.data.telemetry.OffRoadInclinometerMath.computeGpsSlopePitchDeg(
+            deltaAltitudeMeters = 10.0,
+            horizontalDistanceMeters = 100.0
+        )!!
+        assertEquals(5.71f, uphillSlope, 0.1f)
+        assertNull(
+            com.example.data.telemetry.OffRoadInclinometerMath.computeGpsSlopePitchDeg(
+                deltaAltitudeMeters = 2.0,
+                horizontalDistanceMeters = 8.0
+            )
+        )
+        assertNull(
+            com.example.data.telemetry.OffRoadInclinometerMath.computeGpsSlopePitchDeg(
+                deltaAltitudeMeters = 45.0,
+                horizontalDistanceMeters = 20.0
+            )
+        )
     }
 }

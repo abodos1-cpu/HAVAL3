@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.WbSunny
@@ -91,6 +92,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.advisor.AthkarEntry
+import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
@@ -299,6 +301,7 @@ fun SmartVehicleLibraryDialog(
     onShowNextBannerNow: () -> Unit,
     onAskGeminiAdvice: (String) -> Unit,
     onSpeakAthkar: (AthkarEntry) -> Unit,
+    playingAthkarKind: AthkarKind? = null,
     onSaveHomeLocation: () -> Boolean,
     onClearHomeLocation: () -> Unit,
     onRequestLocationPermission: () -> Unit,
@@ -505,6 +508,7 @@ fun SmartVehicleLibraryDialog(
                                 settings = settings,
                                 hasLocationPermission = hasLocationPermission,
                                 hasGpsLock = hasGpsLock,
+                                playingAthkarKind = playingAthkarKind,
                                 onSpeakAthkar = onSpeakAthkar,
                                 onSaveHomeLocation = {
                                     if (!hasLocationPermission) {
@@ -1214,6 +1218,7 @@ private fun AthkarAndHomeLocationCard(
     settings: CockpitSettings,
     hasLocationPermission: Boolean,
     hasGpsLock: Boolean,
+    playingAthkarKind: AthkarKind?,
     onSpeakAthkar: (AthkarEntry) -> Unit,
     onSaveHomeLocation: () -> Unit,
     onClearHomeLocation: () -> Unit
@@ -1364,15 +1369,17 @@ private fun AthkarAndHomeLocationCard(
                                 color = textColors.secondary
                             )
                         }
+                        val isPlayingThis = playingAthkarKind == entry.kind
+                        val btnTint = if (isPlayingThis) StatusCritical else StatusOptimal
                         Surface(
                             modifier = Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { onSpeakAthkar(entry) }
                                 .testTag("athkar_play_${entry.kind.id}"),
-                            color = StatusOptimal.copy(alpha = 0.16f),
+                            color = btnTint.copy(alpha = 0.16f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, StatusOptimal.copy(alpha = 0.55f))
+                            border = BorderStroke(1.dp, btnTint.copy(alpha = 0.55f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -1380,15 +1387,15 @@ private fun AthkarAndHomeLocationCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = "تشغيل صوت ${entry.titleAr}",
-                                    tint = StatusOptimal,
+                                    imageVector = if (isPlayingThis) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlayingThis) "إيقاف ${entry.titleAr}" else "تشغيل صوت ${entry.titleAr}",
+                                    tint = btnTint,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "استماع",
+                                    text = if (isPlayingThis) "إيقاف" else "استماع",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = StatusOptimal
+                                    color = btnTint
                                 )
                             }
                         }

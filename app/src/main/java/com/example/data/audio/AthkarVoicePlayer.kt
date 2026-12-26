@@ -13,13 +13,19 @@ import com.example.R
 import com.example.data.advisor.AthkarKind
 import com.example.data.security.LogSanitizer
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 private const val TAG = "AthkarVoicePlayer"
@@ -205,6 +211,10 @@ internal class AthkarPlaybackQueue(
         activeClip != null
     }
 
+    fun activeKind(): AthkarKind? = synchronized(lock) {
+        activeClip?.kind
+    }
+
     fun pendingCount(): Int = synchronized(lock) {
         pending.size
     }
@@ -212,8 +222,13 @@ internal class AthkarPlaybackQueue(
 
 /**
  * Plays Athkar using the user's bundled offline Sheikh MP3 audio resources (`res/raw`).
- * Works 100% offline with zero robotic TTS or network dependency, gently ducks media audio
- * during playback, and supports conflict-free sequential queuing for automatic triggers.
+ *
+ * Hardened for Android car head units:
+ * - Uses `AudioAttributes.USAGE_MEDIA` so MCU navigation mixers never mute or stall playback.
+ * - Serializes all MediaPlayer lifecycle transitions on a dedicated background dispatcher.
+ * - Offloads all `stop()`/`reset()`/`release()` calls to a separate async teardown pool so
+ *   Main-thread callbacks (`OnCompletionListener`/`OnErrorListener`) NEVER freeze or deadlock.
+ * - Uses `prepareAsync()` with prepare + playback-progress watchdogs and one automatic retry.
  */
 class AthkarVoicePlayer(
     context: Context,
@@ -225,10 +240,20 @@ class AthkarVoicePlayer(
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
 
-    private val mediaLock = Any()
+    private val playerExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "AthkarAudioWorker").apply { isDaemon = true }
+    }
+    private val playerDispatcher = playerExecutor.asCoroutineDispatcher()
+    private val teardownExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "AthkarAudioTeardown").apply { isDaemon = true }
+    }
+
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
 
     private val playbackQueue = AthkarPlaybackQueue()
+    private val _currentlyPlayingKind = MutableStateFlow<AthkarKind?>(null)
+    val currentlyPlayingKind: StateFlow<AthkarKind?> = _currentlyPlayingKind.asStateFlow()
 
     private val isReleased = AtomicBoolean(false)
     private val utteranceSeq = AtomicLong(0L)
@@ -237,6 +262,8 @@ class AthkarVoicePlayer(
     private var activePlaybackToken: Long = 0L
 
     private var activePlayJob: Job? = null
+    private var prepareWatchdogJob: Job? = null
+    private var stallWatchdogJob: Job? = null
     private var focusReleaseJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
 
@@ -267,6 +294,39 @@ class AthkarVoicePlayer(
 
     internal fun pendingQueueSize(): Int = playbackQueue.pendingCount()
 
+    private fun launchOnPlayerDispatcher(block: suspend () -> Unit): Job? {
+        if (isReleased.get()) return null
+        return try {
+            scope.launch(playerDispatcher) {
+                if (!isReleased.get()) {
+                    block()
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            null
+        }
+    }
+
+    /**
+     * Releases any stale/finished MediaPlayer off the Main thread and off [playerDispatcher]
+     * so sluggish car head-unit Audio HAL teardown can never hang the UI or subsequent clips.
+     */
+    private fun teardownPlayerAsync(player: MediaPlayer?) {
+        if (player == null) return
+        try {
+            teardownExecutor.execute {
+                runCatching { player.setOnPreparedListener(null) }
+                runCatching { player.setOnCompletionListener(null) }
+                runCatching { player.setOnErrorListener(null) }
+                runCatching { if (player.isPlaying) player.stop() }
+                runCatching { player.reset() }
+                runCatching { player.release() }
+            }
+        } catch (_: RejectedExecutionException) {
+            runCatching { player.release() }
+        }
+    }
+
     /**
      * Plays the authentic bundled Sheikh audio clip for the requested Athkar trigger.
      * When [queueIfBusy] is true, an active recitation is never cut off; the new clip plays
@@ -295,134 +355,234 @@ class AthkarVoicePlayer(
         when (playbackQueue.submit(clip, queueIfBusy = queueIfBusy)) {
             AthkarEnqueueOutcome.IGNORED_DUPLICATE,
             AthkarEnqueueOutcome.QUEUED -> return
-            AthkarEnqueueOutcome.PLAY_NOW -> startClipPlayback(clip, delayBeforeStartMs = 0L)
+            AthkarEnqueueOutcome.PLAY_NOW -> startClipPlayback(clip, delayBeforeStartMs = 0L, attempt = 0)
         }
     }
 
-    private fun startClipPlayback(clip: QueuedAthkarClip, delayBeforeStartMs: Long) {
+    private fun startClipPlayback(clip: QueuedAthkarClip, delayBeforeStartMs: Long, attempt: Int) {
         if (isReleased.get()) return
         val token = utteranceSeq.incrementAndGet()
         activePlaybackToken = token
+        _currentlyPlayingKind.value = clip.kind
 
+        cancelWatchdogs()
         activePlayJob?.cancel()
-        activePlayJob = scope.launch(Dispatchers.IO) {
+        activePlayJob = launchOnPlayerDispatcher {
             try {
                 if (delayBeforeStartMs > 0L) {
                     delay(delayBeforeStartMs)
                 }
-                playBundledRawClipWithDucking(rawResId = clip.rawResId, token = token)
+                if (isReleased.get() || activePlaybackToken != token) return@launchOnPlayerDispatcher
+                prepareAndStartBundledClip(clip = clip, token = token, attempt = attempt)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Unexpected error playing bundled Athkar clip (${LogSanitizer.safeThrowableSummary(e)})")
-                onClipPlaybackEnded(token)
+                handlePlaybackFailureOrRetry(clip, token, attempt)
             }
+        }
+    }
+
+    private fun handlePlaybackFailureOrRetry(clip: QueuedAthkarClip, token: Long, attempt: Int) {
+        if (isReleased.get() || activePlaybackToken != token) return
+        if (attempt < 1) {
+            Log.w(TAG, "Retrying Athkar clip resId=${clip.rawResId} after transient audio HAL hiccup")
+            startClipPlayback(clip = clip, delayBeforeStartMs = 280L, attempt = attempt + 1)
+        } else {
+            onClipPlaybackEnded(token)
         }
     }
 
     private fun onClipPlaybackEnded(token: Long) {
         if (isReleased.get() || activePlaybackToken != token) return
+        cancelWatchdogs()
         val nextClip = playbackQueue.onCurrentFinished()
         if (nextClip != null) {
-            startClipPlayback(nextClip, delayBeforeStartMs = 450L)
+            startClipPlayback(nextClip, delayBeforeStartMs = 450L, attempt = 0)
         } else {
+            _currentlyPlayingKind.value = null
             finishSpeechFocus()
         }
     }
 
     fun stopPlayback() {
         playbackQueue.clear()
+        _currentlyPlayingKind.value = null
         activePlaybackToken = utteranceSeq.incrementAndGet()
+        cancelWatchdogs()
         activePlayJob?.cancel()
         activePlayJob = null
-        stopActiveMediaOnly()
+        detachAndTeardownActivePlayer()
         finishSpeechFocus()
     }
 
-    private fun stopActiveMediaOnly() {
-        synchronized(mediaLock) {
-            val existing = mediaPlayer
-            mediaPlayer = null
-            if (existing != null) {
-                runCatching { existing.setOnCompletionListener(null) }
-                runCatching { existing.setOnErrorListener(null) }
-                runCatching { if (existing.isPlaying) existing.stop() }
-                runCatching { existing.reset() }
-                runCatching { existing.release() }
-            }
-        }
+    private fun cancelWatchdogs() {
+        prepareWatchdogJob?.cancel()
+        prepareWatchdogJob = null
+        stallWatchdogJob?.cancel()
+        stallWatchdogJob = null
     }
 
-    private fun playBundledRawClipWithDucking(
-        @RawRes rawResId: Int,
-        token: Long
+    private fun detachAndTeardownActivePlayer() {
+        val existing = mediaPlayer
+        mediaPlayer = null
+        teardownPlayerAsync(existing)
+    }
+
+    private fun prepareAndStartBundledClip(
+        clip: QueuedAthkarClip,
+        token: Long,
+        attempt: Int
     ) {
         if (isReleased.get() || activePlaybackToken != token) return
-        stopActiveMediaOnly()
+        detachAndTeardownActivePlayer()
 
         requestTransientDuckFocus()
         onSpeechDuckActive(true)
 
         val player = MediaPlayer()
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
+        var afdToClose: android.content.res.AssetFileDescriptor? = null
         try {
             player.setAudioAttributes(attributes)
             player.setVolume(1.0f, 1.0f)
 
-            val afd = appContext.resources.openRawResourceFd(rawResId)
-                ?: throw IllegalStateException("Missing raw Athkar audio resource: $rawResId")
-            afd.use { descriptor ->
-                player.setDataSource(
-                    descriptor.fileDescriptor,
-                    descriptor.startOffset,
-                    descriptor.length
-                )
+            val afd = appContext.resources.openRawResourceFd(clip.rawResId)
+                ?: throw IllegalStateException("Missing raw Athkar audio resource: ${clip.rawResId}")
+            afdToClose = afd
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                player.setDataSource(afd)
+            } else {
+                player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
             }
 
-            player.setOnCompletionListener { mp ->
-                releaseMediaPlayerIfSame(mp)
-                onClipPlaybackEnded(token)
+            player.setOnPreparedListener { preparedMp ->
+                // Lightweight Main-Looper callback: immediately dispatch start onto worker thread
+                if (isReleased.get() || activePlaybackToken != token) {
+                    teardownPlayerAsync(preparedMp)
+                    return@setOnPreparedListener
+                }
+                prepareWatchdogJob?.cancel()
+                launchOnPlayerDispatcher {
+                    if (isReleased.get() || activePlaybackToken != token || mediaPlayer !== preparedMp) {
+                        teardownPlayerAsync(preparedMp)
+                        return@launchOnPlayerDispatcher
+                    }
+                    try {
+                        preparedMp.setVolume(1.0f, 1.0f)
+                        preparedMp.start()
+                        val durationMs = runCatching { preparedMp.duration.toLong() }
+                            .getOrDefault(14_000L)
+                            .coerceIn(4_000L, 120_000L)
+                        scheduleFocusSafetyRelease(token, durationMs + 3_000L)
+                        scheduleStallRecoveryCheck(preparedMp, clip, token, attempt, durationMs)
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Failed to start prepared Athkar clip (${LogSanitizer.safeThrowableSummary(e)})")
+                        if (mediaPlayer === preparedMp) mediaPlayer = null
+                        teardownPlayerAsync(preparedMp)
+                        handlePlaybackFailureOrRetry(clip, token, attempt)
+                    }
+                }
             }
-            player.setOnErrorListener { mp, what, extra ->
+
+            player.setOnCompletionListener { completedMp ->
+                if (mediaPlayer === completedMp) {
+                    mediaPlayer = null
+                }
+                teardownPlayerAsync(completedMp)
+                launchOnPlayerDispatcher {
+                    onClipPlaybackEnded(token)
+                }
+            }
+
+            player.setOnErrorListener { erroredMp, what, extra ->
                 Log.e(TAG, "MediaPlayer error playing bundled Athkar clip what=$what extra=$extra")
-                releaseMediaPlayerIfSame(mp)
-                onClipPlaybackEnded(token)
+                if (mediaPlayer === erroredMp) {
+                    mediaPlayer = null
+                }
+                teardownPlayerAsync(erroredMp)
+                launchOnPlayerDispatcher {
+                    handlePlaybackFailureOrRetry(clip, token, attempt)
+                }
                 true
             }
-            player.prepare()
 
-            synchronized(mediaLock) {
-                if (isReleased.get() || activePlaybackToken != token) {
-                    runCatching { player.release() }
-                    return
-                }
-                mediaPlayer = player
-                player.start()
+            if (isReleased.get() || activePlaybackToken != token) {
+                teardownPlayerAsync(player)
+                return
             }
-
-            val expectedDurationMs = runCatching { player.duration.toLong() }
-                .getOrDefault(12_000L)
-                .coerceIn(4_000L, 120_000L) + 2_500L
-            scheduleFocusSafetyRelease(token, expectedDurationMs)
+            mediaPlayer = player
+            schedulePrepareTimeout(player, clip, token, attempt)
+            player.prepareAsync()
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to prepare/start bundled Athkar clip resId=$rawResId (${LogSanitizer.safeThrowableSummary(e)})")
-            runCatching { player.release() }
-            onClipPlaybackEnded(token)
+            Log.e(TAG, "Failed to prepare bundled Athkar clip resId=${clip.rawResId} (${LogSanitizer.safeThrowableSummary(e)})")
+            if (mediaPlayer === player) mediaPlayer = null
+            teardownPlayerAsync(player)
+            handlePlaybackFailureOrRetry(clip, token, attempt)
+        } finally {
+            runCatching { afdToClose?.close() }
         }
     }
 
-    private fun releaseMediaPlayerIfSame(target: MediaPlayer) {
-        synchronized(mediaLock) {
-            if (mediaPlayer === target) {
-                mediaPlayer = null
+    private fun schedulePrepareTimeout(
+        targetPlayer: MediaPlayer,
+        clip: QueuedAthkarClip,
+        token: Long,
+        attempt: Int
+    ) {
+        prepareWatchdogJob?.cancel()
+        prepareWatchdogJob = scope.launch(Dispatchers.Default) {
+            try {
+                delay(3_500L)
+                if (activePlaybackToken == token && !isReleased.get()) {
+                    launchOnPlayerDispatcher {
+                        if (activePlaybackToken == token && mediaPlayer === targetPlayer) {
+                            Log.w(TAG, "Athkar MediaPlayer prepareAsync timed out for resId=${clip.rawResId}")
+                            mediaPlayer = null
+                            teardownPlayerAsync(targetPlayer)
+                            handlePlaybackFailureOrRetry(clip, token, attempt)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
             }
         }
-        runCatching { target.reset() }
-        runCatching { target.release() }
+    }
+
+    private fun scheduleStallRecoveryCheck(
+        targetPlayer: MediaPlayer,
+        clip: QueuedAthkarClip,
+        token: Long,
+        attempt: Int,
+        durationMs: Long
+    ) {
+        stallWatchdogJob?.cancel()
+        if (durationMs < 3_500L) return
+        stallWatchdogJob = scope.launch(Dispatchers.Default) {
+            try {
+                delay(2_600L)
+                if (activePlaybackToken == token && !isReleased.get()) {
+                    launchOnPlayerDispatcher {
+                        if (activePlaybackToken != token || mediaPlayer !== targetPlayer) return@launchOnPlayerDispatcher
+                        val posMs = runCatching { targetPlayer.currentPosition }.getOrDefault(-1)
+                        val playing = runCatching { targetPlayer.isPlaying }.getOrDefault(false)
+                        if (!playing || posMs <= 50) {
+                            Log.w(TAG, "Athkar playback stalled at pos=$posMs playing=$playing; recovering")
+                            mediaPlayer = null
+                            teardownPlayerAsync(targetPlayer)
+                            handlePlaybackFailureOrRetry(clip, token, attempt)
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
+        }
     }
 
     private fun scheduleFocusSafetyRelease(token: Long, timeoutMs: Long) {
@@ -431,8 +591,12 @@ class AthkarVoicePlayer(
             try {
                 delay(timeoutMs)
                 if (activePlaybackToken == token && !isReleased.get()) {
-                    stopActiveMediaOnly()
-                    onClipPlaybackEnded(token)
+                    launchOnPlayerDispatcher {
+                        if (activePlaybackToken == token && !isReleased.get()) {
+                            detachAndTeardownActivePlayer()
+                            onClipPlaybackEnded(token)
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -447,7 +611,7 @@ class AthkarVoicePlayer(
                 val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -467,6 +631,7 @@ class AthkarVoicePlayer(
 
     private fun finishSpeechFocus() {
         focusReleaseJob?.cancel()
+        focusReleaseJob = null
         onSpeechDuckActive(false)
         val am = audioManager ?: return
         runCatching {
@@ -482,9 +647,13 @@ class AthkarVoicePlayer(
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
         playbackQueue.clear()
+        _currentlyPlayingKind.value = null
+        cancelWatchdogs()
         activePlayJob?.cancel()
         focusReleaseJob?.cancel()
-        stopActiveMediaOnly()
+        detachAndTeardownActivePlayer()
         finishSpeechFocus()
+        runCatching { playerExecutor.shutdownNow() }
+        runCatching { teardownExecutor.shutdownNow() }
     }
 }

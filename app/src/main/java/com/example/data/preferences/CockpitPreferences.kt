@@ -1066,8 +1066,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             vinOnboardingSeen = prefs[Keys.VIN_ONBOARDING_SEEN] ?: false,
             vinLastReminderEpochDay = (prefs[Keys.VIN_LAST_REMINDER_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
             vinSpecsReportJson = prefs[Keys.VIN_SPECS_REPORT_JSON].orEmpty(),
-            offRoadPitchOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] ?: 0f, 0f).coerceIn(-35f, 35f),
-            offRoadRollOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] ?: 0f, 0f).coerceIn(-35f, 35f),
+            offRoadPitchOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] ?: 0f, 0f).coerceIn(-85f, 85f),
+            offRoadRollOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] ?: 0f, 0f).coerceIn(-85f, 85f),
             campLatitude = prefs[Keys.CAMP_LATITUDE]?.takeIf {
                 it.isFinite() && it in -90.0..90.0 &&
                     prefs[Keys.CAMP_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
@@ -2108,8 +2108,8 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setOffRoadCalibration(pitchOffsetDeg: Float, rollOffsetDeg: Float) {
         updatePrefs {
-            it[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(pitchOffsetDeg, 0f).coerceIn(-35f, 35f)
-            it[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(rollOffsetDeg, 0f).coerceIn(-35f, 35f)
+            it[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(pitchOffsetDeg, 0f).coerceIn(-85f, 85f)
+            it[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(rollOffsetDeg, 0f).coerceIn(-85f, 85f)
         }
     }
 
@@ -2357,8 +2357,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.FAHAS_EXPIRY_ISO] = restored.fahasExpiryIso.trim().take(10)
             prefs[Keys.TRAVEL_REST_ENABLED] = restored.travelRestReminderEnabled
             prefs[Keys.TRAVEL_REST_INTERVAL_MIN] = restored.travelRestIntervalMinutes.coerceIn(30, 240)
-            prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(restored.offRoadPitchOffsetDeg, 0f).coerceIn(-35f, 35f)
-            prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(restored.offRoadRollOffsetDeg, 0f).coerceIn(-35f, 35f)
+            prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(restored.offRoadPitchOffsetDeg, 0f).coerceIn(-85f, 85f)
+            prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(restored.offRoadRollOffsetDeg, 0f).coerceIn(-85f, 85f)
             val homeLat = restored.homeLatitude
             val homeLon = restored.homeLongitude
             if (homeLat != null && homeLon != null && homeLat in -90.0..90.0 && homeLon in -180.0..180.0) {

@@ -1432,6 +1432,7 @@ private fun CockpitProOverlaysHost(
     if (state.isSmartLibraryDialogOpen) {
         val periodicTipsState by viewModel.periodicTipsState.collectAsStateWithLifecycle()
         val refreshedPeriodicTips by viewModel.refreshedPeriodicTips.collectAsStateWithLifecycle()
+        val playingAthkarKind by viewModel.playingAthkarKind.collectAsStateWithLifecycle()
         SmartVehicleLibraryDialog(
             settings = state.settings,
             hasLocationPermission = state.hasLocationPermission,
@@ -1453,6 +1454,7 @@ private fun CockpitProOverlaysHost(
                 )
             },
             onSpeakAthkar = viewModel::speakAthkarEntry,
+            playingAthkarKind = playingAthkarKind,
             onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
             onClearHomeLocation = viewModel::clearSavedHomeLocation,
             onRequestLocationPermission = onRequestLocationPermission,
@@ -1559,6 +1561,10 @@ private fun OffRoadFullScreenHost(
             Toast.makeText(context, "تم تصفير الميزان على الوضع الحالي ✓", Toast.LENGTH_SHORT).show()
         },
         onResetPeakTilt = viewModel::resetOffRoadPeakTilt,
+        onCycleInclinometerMountMode = {
+            val label = viewModel.cycleOffRoadInclinometerMountMode()
+            Toast.makeText(context, "وضعية ميزان الميلان: $label", Toast.LENGTH_SHORT).show()
+        },
         onSaveWaypointPreset = { preset ->
             val ok = viewModel.saveOffRoadWaypointPreset(preset)
             Toast.makeText(

@@ -6,6 +6,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.display.DisplayManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -13,6 +14,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.view.Display
+import android.view.Surface
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -136,6 +139,9 @@ data class VehicleTelemetryState(
     val pitchDeg: Float = 0f,
     val rollDeg: Float = 0f,
     val hasInclinometerSensor: Boolean = false,
+    val inclinometerSource: InclinometerSource = InclinometerSource.NONE,
+    val inclinometerMountMode: InclinometerMountMode = InclinometerMountMode.AUTO,
+    val resolvedInclinometerMountMode: InclinometerMountMode = InclinometerMountMode.DASHBOARD_UPRIGHT,
     val altitudeMeters: Double? = null,
     val barometricPressureHpa: Float? = null,
     val hasBarometerSensor: Boolean = false,
@@ -235,6 +241,16 @@ class VehicleTelemetryManager(
     private var lastTiltUiEmitMillis = 0L
     private var lastBarometerUiEmitMillis = 0L
     @Volatile
+    private var activeHardwareImuPriority = 0
+    @Volatile
+    private var lastHardwareImuMillis = 0L
+    @Volatile
+    private var requestedMountMode: InclinometerMountMode = InclinometerMountMode.AUTO
+    @Volatile
+    private var resolvedMountMode: InclinometerMountMode = InclinometerMountMode.DASHBOARD_UPRIGHT
+    private var slopeAnchorLocation: Location? = null
+    private var slopeAnchorAltitudeMeters: Double? = null
+    @Volatile
     private var lastLinearDecelPeakMs2 = 0f
     @Volatile
     private var lastLinearDecelMillis = 0L
@@ -246,6 +262,29 @@ class VehicleTelemetryManager(
     private var heldTurnSignal: TurnSignalState = TurnSignalState.NONE
     @Volatile
     private var isManualHazardOn = false
+
+    fun setInclinometerMountMode(mode: InclinometerMountMode) {
+        requestedMountMode = mode
+        if (mode != InclinometerMountMode.AUTO) {
+            resolvedMountMode = mode
+        }
+        hasSmoothedTilt = false
+        _state.update {
+            it.copy(
+                inclinometerMountMode = mode,
+                resolvedInclinometerMountMode = resolvedMountMode
+            )
+        }
+    }
+
+    private fun currentDisplayRotation(): Int {
+        return try {
+            val dm = context.getSystemService(DisplayManager::class.java)
+            dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
+        } catch (_: Exception) {
+            Surface.ROTATION_0
+        }
+    }
 
     fun toggleHazardFlasher(): Boolean {
         val next = !isManualHazardOn
@@ -272,53 +311,88 @@ class VehicleTelemetryManager(
     private val compassSensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
             if (_state.value.isDemoSimulationActive) return
-            // While actively moving by GPS (<4s since last GPS bearing update), let GPS course lead compass heading,
-            // but ALWAYS continue computing live pitch/roll tilt for Off-Road inclinometer!
-            val gpsLeading = (System.currentTimeMillis() - lastGpsMoveMillis) < 4000L && _state.value.speedKmh > 4
+            val now = System.currentTimeMillis()
+            val gpsLeading = (now - lastGpsMoveMillis) < 4000L && _state.value.speedKmh > 4
 
             var rawAzimuthDeg: Float? = null
-            var rawPitchDeg: Float? = null
-            var rawRollDeg: Float? = null
+            var rawGravityX: Float? = null
+            var rawGravityY: Float? = null
+            var rawGravityZ: Float? = null
+            var candidateImuSource: InclinometerSource? = null
+            var candidateImuPriority = 0
 
             when (event.sensor.type) {
+                Sensor.TYPE_GAME_ROTATION_VECTOR -> {
+                    if (event.values.size >= 3) {
+                        SensorManager.getRotationMatrixFromVector(sensorRotMatrix, event.values)
+                        // Third row of rotation matrix R is world UP [0,0,1] in device coordinates
+                        rawGravityX = sensorRotMatrix[6]
+                        rawGravityY = sensorRotMatrix[7]
+                        rawGravityZ = sensorRotMatrix[8]
+                        candidateImuSource = InclinometerSource.HARDWARE_GAME_ROTATION
+                        candidateImuPriority = 4
+                    }
+                }
+
                 Sensor.TYPE_ROTATION_VECTOR -> {
-                    SensorManager.getRotationMatrixFromVector(sensorRotMatrix, event.values)
-                    SensorManager.getOrientation(sensorRotMatrix, sensorOrientation)
-                    val deg = Math.toDegrees(sensorOrientation[0].toDouble()).toFloat()
-                    rawAzimuthDeg = ((deg % 360f) + 360f) % 360f
-                    rawPitchDeg = OffRoadNavigationMath.clampTiltDeg(Math.toDegrees(sensorOrientation[1].toDouble()).toFloat())
-                    rawRollDeg = OffRoadNavigationMath.clampTiltDeg(Math.toDegrees(sensorOrientation[2].toDouble()).toFloat())
+                    if (event.values.size >= 3) {
+                        SensorManager.getRotationMatrixFromVector(sensorRotMatrix, event.values)
+                        SensorManager.getOrientation(sensorRotMatrix, sensorOrientation)
+                        val deg = Math.toDegrees(sensorOrientation[0].toDouble()).toFloat()
+                        if (deg.isFinite()) {
+                            rawAzimuthDeg = ((deg % 360f) + 360f) % 360f
+                        }
+                        rawGravityX = sensorRotMatrix[6]
+                        rawGravityY = sensorRotMatrix[7]
+                        rawGravityZ = sensorRotMatrix[8]
+                        candidateImuSource = InclinometerSource.HARDWARE_ROTATION
+                        candidateImuPriority = 3
+                    }
+                }
+
+                Sensor.TYPE_GRAVITY -> {
+                    if (event.values.size >= 3) {
+                        gravity[0] = event.values[0]
+                        gravity[1] = event.values[1]
+                        gravity[2] = event.values[2]
+                        hasGravity = true
+                        rawAzimuthDeg = computeFallbackAzimuth()
+                        rawGravityX = gravity[0]
+                        rawGravityY = gravity[1]
+                        rawGravityZ = gravity[2]
+                        candidateImuSource = InclinometerSource.HARDWARE_GRAVITY
+                        candidateImuPriority = 2
+                    }
                 }
 
                 Sensor.TYPE_ACCELEROMETER -> {
-                    val alpha = 0.2f
-                    gravity[0] = alpha * event.values[0] + (1f - alpha) * gravity[0]
-                    gravity[1] = alpha * event.values[1] + (1f - alpha) * gravity[1]
-                    gravity[2] = alpha * event.values[2] + (1f - alpha) * gravity[2]
-                    hasGravity = true
-                    rawAzimuthDeg = computeFallbackAzimuth()
-                    val gNorm = kotlin.math.sqrt(
-                        (gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2]).toDouble()
-                    ).toFloat().coerceAtLeast(0.001f)
-                    rawPitchDeg = OffRoadNavigationMath.clampTiltDeg(
-                        Math.toDegrees(kotlin.math.asin((gravity[1] / gNorm).coerceIn(-1f, 1f).toDouble())).toFloat()
-                    )
-                    rawRollDeg = OffRoadNavigationMath.clampTiltDeg(
-                        Math.toDegrees(kotlin.math.asin((gravity[0] / gNorm).coerceIn(-1f, 1f).toDouble())).toFloat()
-                    )
+                    if (event.values.size >= 3) {
+                        val alpha = if (hasGravity) 0.16f else 1.0f
+                        gravity[0] = alpha * event.values[0] + (1f - alpha) * gravity[0]
+                        gravity[1] = alpha * event.values[1] + (1f - alpha) * gravity[1]
+                        gravity[2] = alpha * event.values[2] + (1f - alpha) * gravity[2]
+                        hasGravity = true
+                        rawAzimuthDeg = computeFallbackAzimuth()
+                        rawGravityX = gravity[0]
+                        rawGravityY = gravity[1]
+                        rawGravityZ = gravity[2]
+                        candidateImuSource = InclinometerSource.HARDWARE_ACCELEROMETER
+                        candidateImuPriority = 1
+                    }
                 }
 
                 Sensor.TYPE_MAGNETIC_FIELD -> {
-                    val alpha = 0.2f
-                    geomagnetic[0] = alpha * event.values[0] + (1f - alpha) * geomagnetic[0]
-                    geomagnetic[1] = alpha * event.values[1] + (1f - alpha) * geomagnetic[1]
-                    geomagnetic[2] = alpha * event.values[2] + (1f - alpha) * geomagnetic[2]
-                    hasMagnetic = true
-                    rawAzimuthDeg = computeFallbackAzimuth()
+                    if (event.values.size >= 3) {
+                        val alpha = if (hasMagnetic) 0.2f else 1.0f
+                        geomagnetic[0] = alpha * event.values[0] + (1f - alpha) * geomagnetic[0]
+                        geomagnetic[1] = alpha * event.values[1] + (1f - alpha) * geomagnetic[1]
+                        geomagnetic[2] = alpha * event.values[2] + (1f - alpha) * geomagnetic[2]
+                        hasMagnetic = true
+                        rawAzimuthDeg = computeFallbackAzimuth()
+                    }
                 }
 
                 Sensor.TYPE_LINEAR_ACCELERATION -> {
-                    // Track sustained horizontal deceleration peaks on background sensor thread (zero main-thread cost)
                     val ax = event.values.getOrNull(0) ?: 0f
                     val ay = event.values.getOrNull(1) ?: 0f
                     val az = event.values.getOrNull(2) ?: 0f
@@ -361,27 +435,56 @@ class VehicleTelemetryManager(
                 }
             }
 
-            val now = System.currentTimeMillis()
-            if (rawPitchDeg != null && rawRollDeg != null) {
-                if (!hasSmoothedTilt) {
-                    smoothedPitch = rawPitchDeg
-                    smoothedRoll = rawRollDeg
-                    hasSmoothedTilt = true
-                } else {
-                    smoothedPitch += (rawPitchDeg - smoothedPitch) * 0.25f
-                    smoothedRoll += (rawRollDeg - smoothedRoll) * 0.25f
-                }
-                val tiltElapsed = now - lastTiltUiEmitMillis
-                val tiltChanged = abs(smoothedPitch - _state.value.pitchDeg) >= 0.4f ||
-                    abs(smoothedRoll - _state.value.rollDeg) >= 0.4f
-                if (!_state.value.hasInclinometerSensor || (tiltChanged && tiltElapsed >= 160L)) {
-                    lastTiltUiEmitMillis = now
-                    _state.update {
-                        it.copy(
-                            pitchDeg = smoothedPitch,
-                            rollDeg = smoothedRoll,
-                            hasInclinometerSensor = true
-                        )
+            // Priority arbitration: use highest-quality IMU sensor that is actively emitting valid events;
+            // automatically drop down to lower-priority hardware sensor if higher sensor stalls (>1.8s).
+            if (candidateImuSource != null && rawGravityX != null && rawGravityY != null && rawGravityZ != null) {
+                val higherSensorIsFresh = activeHardwareImuPriority > candidateImuPriority &&
+                    (now - lastHardwareImuMillis) < 1_800L
+                if (!higherSensorIsFresh) {
+                    val remapped = OffRoadInclinometerMath.remapToDisplayAxes(
+                        rawX = rawGravityX,
+                        rawY = rawGravityY,
+                        rawZ = rawGravityZ,
+                        displayRotation = currentDisplayRotation()
+                    )
+                    val reading = OffRoadInclinometerMath.computeTiltFromGravity(
+                        sx = remapped[0],
+                        sy = remapped[1],
+                        sz = remapped[2],
+                        requestedMode = requestedMountMode,
+                        previousResolvedMode = resolvedMountMode
+                    )
+                    if (reading != null) {
+                        activeHardwareImuPriority = candidateImuPriority
+                        lastHardwareImuMillis = now
+                        resolvedMountMode = reading.resolvedMountMode
+                        if (!hasSmoothedTilt) {
+                            smoothedPitch = reading.pitchDeg
+                            smoothedRoll = reading.rollDeg
+                            hasSmoothedTilt = true
+                        } else {
+                            smoothedPitch += (reading.pitchDeg - smoothedPitch) * 0.24f
+                            smoothedRoll += (reading.rollDeg - smoothedRoll) * 0.24f
+                        }
+                        val tiltElapsed = now - lastTiltUiEmitMillis
+                        val curState = _state.value
+                        val tiltChanged = abs(smoothedPitch - curState.pitchDeg) >= 0.3f ||
+                            abs(smoothedRoll - curState.rollDeg) >= 0.3f
+                        val sourceChanged = curState.inclinometerSource != candidateImuSource ||
+                            curState.resolvedInclinometerMountMode != reading.resolvedMountMode
+                        if (!curState.hasInclinometerSensor || sourceChanged || (tiltChanged && tiltElapsed >= 110L)) {
+                            lastTiltUiEmitMillis = now
+                            _state.update {
+                                it.copy(
+                                    pitchDeg = smoothedPitch,
+                                    rollDeg = smoothedRoll,
+                                    hasInclinometerSensor = true,
+                                    inclinometerSource = candidateImuSource,
+                                    inclinometerMountMode = requestedMountMode,
+                                    resolvedInclinometerMountMode = reading.resolvedMountMode
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -561,6 +664,40 @@ class VehicleTelemetryManager(
             lastGpsDynamicsTimeMillis = now
         }
 
+        // GPS / Barometer elevation slope fallback when the car head unit physically lacks an IMU chip
+        val hasFreshHardwareImu = activeHardwareImuPriority > 0 && (now - lastHardwareImuMillis) < 5_000L
+        var gpsFallbackPitchDeg: Float? = null
+        if (!hasFreshHardwareImu && isPrecisionProvider && accuracy <= 35f && validAltitude != null) {
+            val anchorLoc = slopeAnchorLocation
+            val anchorAlt = slopeAnchorAltitudeMeters
+            if (anchorLoc == null || anchorAlt == null) {
+                slopeAnchorLocation = location
+                slopeAnchorAltitudeMeters = validAltitude
+            } else {
+                val segDist = anchorLoc.distanceTo(location).toDouble()
+                if (segDist >= 18.0 && stabilizedSpeedKmh >= 5) {
+                    val computedSlope = OffRoadInclinometerMath.computeGpsSlopePitchDeg(
+                        deltaAltitudeMeters = validAltitude - anchorAlt,
+                        horizontalDistanceMeters = segDist
+                    )
+                    if (computedSlope != null) {
+                        smoothedPitch = if (!hasSmoothedTilt) {
+                            hasSmoothedTilt = true
+                            computedSlope
+                        } else {
+                            smoothedPitch + (computedSlope - smoothedPitch) * 0.35f
+                        }
+                        gpsFallbackPitchDeg = smoothedPitch
+                    }
+                    slopeAnchorLocation = location
+                    slopeAnchorAltitudeMeters = validAltitude
+                } else if (stabilizedSpeedKmh < 3) {
+                    slopeAnchorLocation = location
+                    slopeAnchorAltitudeMeters = validAltitude
+                }
+            }
+        }
+
         _state.update { current ->
             val updatedBearing = if (movementBearing != null && !current.isDemoSimulationActive) {
                 smoothAngle(movementBearing)
@@ -577,11 +714,14 @@ class VehicleTelemetryManager(
                 )
             } else {
                 val computedRpm = if (stabilizedSpeedKmh <= 2) 750 else (1100 + stabilizedSpeedKmh * 28).coerceAtMost(5800)
+                val resolvedGpsPitch = if (!hasFreshHardwareImu) gpsFallbackPitchDeg else null
                 current.copy(
                     speedKmh = if (current.isObdConnected) current.speedKmh else stabilizedSpeedKmh,
                     rpm = if (current.isObdConnected) current.rpm else computedRpm,
                     compassBearingDeg = updatedBearing,
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
+                    pitchDeg = resolvedGpsPitch ?: current.pitchDeg,
+                    inclinometerSource = if (resolvedGpsPitch != null) InclinometerSource.GPS_SLOPE_FALLBACK else current.inclinometerSource,
                     altitudeMeters = updatedAlt,
                     latitude = location.latitude,
                     longitude = location.longitude,
@@ -809,17 +949,31 @@ class VehicleTelemetryManager(
                 start()
             }.also { compassSensorThread = it }
             val sensorHandler = Handler(thread.looper)
+
+            // Register tilt/inclinometer sensors INDEPENDENTLY of magnetometer (car head units often lack compass)
+            // and register fallback sensors alongside virtual rotation vectors in case a ROM's virtual sensor never fires.
+            val gameRotVector = sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             val rotVector = sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
-            if (rotVector != null) {
-                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
-            } else {
-                val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-                val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
-                if (accel != null && magnet != null) {
-                    sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
-                    sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
-                }
+            val gravitySensor = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+            val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            val magnet = sm.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+
+            if (gameRotVector != null) {
+                sm.registerListener(compassSensorListener, gameRotVector, SensorManager.SENSOR_DELAY_UI, sensorHandler)
             }
+            if (rotVector != null) {
+                sm.registerListener(compassSensorListener, rotVector, SensorManager.SENSOR_DELAY_UI, sensorHandler)
+            }
+            if (gravitySensor != null) {
+                sm.registerListener(compassSensorListener, gravitySensor, SensorManager.SENSOR_DELAY_UI, sensorHandler)
+            }
+            if (accel != null) {
+                sm.registerListener(compassSensorListener, accel, SensorManager.SENSOR_DELAY_UI, sensorHandler)
+            }
+            if (magnet != null && rotVector == null) {
+                sm.registerListener(compassSensorListener, magnet, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+            }
+
             val linearAccel = sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
             if (linearAccel != null) {
                 sm.registerListener(compassSensorListener, linearAccel, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)

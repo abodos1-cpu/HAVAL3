@@ -89,6 +89,8 @@ import com.example.data.prayer.PrayerId
 import com.example.data.prayer.PrayerTimesUiState
 import com.example.data.telemetry.FuelGuardStatus
 import com.example.data.telemetry.HavalTerrainId
+import com.example.data.telemetry.InclinometerMountMode
+import com.example.data.telemetry.InclinometerSource
 import com.example.data.telemetry.OffRoadChecklistGroup
 import com.example.data.telemetry.OffRoadFuelGuardCalculator
 import com.example.data.telemetry.OffRoadFuelInputMode
@@ -144,6 +146,7 @@ fun OffRoadCockpitScreen(
     onToggleTiltAudioAlarm: (Boolean) -> Unit,
     onCalibrateZero: () -> Unit,
     onResetPeakTilt: () -> Unit,
+    onCycleInclinometerMountMode: () -> Unit = {},
     onSaveWaypointPreset: (OffRoadWaypointPreset) -> Unit,
     onImportCoordinateWaypoint: (labelAr: String, lat: Double, lon: Double) -> Unit,
     onSelectActiveWaypoint: (String) -> Unit,
@@ -354,9 +357,13 @@ fun OffRoadCockpitScreen(
                                 peakPitchDeg = peakPitchDeg,
                                 peakRollDeg = peakRollDeg,
                                 tiltSafety = tiltSafety,
+                                inclinometerSource = telemetry.inclinometerSource,
+                                mountMode = telemetry.inclinometerMountMode,
+                                resolvedMountMode = telemetry.resolvedInclinometerMountMode,
                                 palette = palette,
                                 onCalibrateZero = onCalibrateZero,
                                 onResetPeakTilt = onResetPeakTilt,
+                                onCycleMountMode = onCycleInclinometerMountMode,
                                 modifier = Modifier.weight(1.05f)
                             )
                         }
@@ -387,9 +394,13 @@ fun OffRoadCockpitScreen(
                             peakPitchDeg = peakPitchDeg,
                             peakRollDeg = peakRollDeg,
                             tiltSafety = tiltSafety,
+                            inclinometerSource = telemetry.inclinometerSource,
+                            mountMode = telemetry.inclinometerMountMode,
+                            resolvedMountMode = telemetry.resolvedInclinometerMountMode,
                             palette = palette,
                             onCalibrateZero = onCalibrateZero,
                             onResetPeakTilt = onResetPeakTilt,
+                            onCycleMountMode = onCycleInclinometerMountMode,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1130,15 +1141,29 @@ private fun OffRoadInclinometerPanel(
     peakPitchDeg: Float,
     peakRollDeg: Float,
     tiltSafety: TiltSafetyLevel,
+    inclinometerSource: InclinometerSource,
+    mountMode: InclinometerMountMode,
+    resolvedMountMode: InclinometerMountMode,
     palette: OffRoadPalette,
     onCalibrateZero: () -> Unit,
     onResetPeakTilt: () -> Unit,
+    onCycleMountMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safetyColor = when (tiltSafety) {
         TiltSafetyLevel.SAFE -> palette.safe
         TiltSafetyLevel.CAUTION -> palette.caution
         TiltSafetyLevel.DANGER -> palette.danger
+    }
+    val sensorColor = when {
+        inclinometerSource.isHardware -> palette.safe
+        inclinometerSource == InclinometerSource.GPS_SLOPE_FALLBACK -> palette.caution
+        else -> palette.textSecondary
+    }
+    val mountBadgeText = if (mountMode == InclinometerMountMode.AUTO) {
+        "الوضع: تلقائي (${resolvedMountMode.labelAr})"
+    } else {
+        "الوضع: ${mountMode.labelAr}"
     }
 
     Column(
@@ -1191,6 +1216,42 @@ private fun OffRoadInclinometerPanel(
                 palette = palette,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onCycleMountMode)
+                .testTag("offroad_inclinometer_mount_mode_button"),
+            color = palette.surface,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, sensorColor.copy(alpha = 0.45f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = inclinometerSource.labelAr,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = sensorColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = mountBadgeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.accent,
+                    maxLines = 1
+                )
+            }
         }
 
         Row(

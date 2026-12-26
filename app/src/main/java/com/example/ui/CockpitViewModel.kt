@@ -278,6 +278,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         scope = viewModelScope,
         onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
     )
+    val playingAthkarKind: StateFlow<AthkarKind?> = athkarVoicePlayer.currentlyPlayingKind
     private val roadHazardVoiceAnnouncer = RoadHazardVoiceAnnouncer(
         context = application,
         scope = viewModelScope,
@@ -2599,11 +2600,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun speakAthkarEntry(entry: AthkarEntry) {
+        if (athkarVoicePlayer.isPlayingKind(entry.kind)) {
+            athkarVoicePlayer.stopPlayback()
+            return
+        }
         athkarVoicePlayer.speakArabic(
             text = entry.spokenText,
             triggerKey = "manual_${entry.id}",
-            debounceMs = 450L,
-            athkarKind = entry.kind
+            debounceMs = 250L,
+            athkarKind = entry.kind,
+            queueIfBusy = false
         )
     }
 
@@ -3018,6 +3024,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefsRepo.setOffRoadCalibration(0f, 0f)
         }
+    }
+
+    fun cycleOffRoadInclinometerMountMode(): String {
+        val next = telemetryManager.state.value.inclinometerMountMode.next()
+        telemetryManager.setInclinometerMountMode(next)
+        viewModelScope.launch {
+            prefsRepo.setOffRoadCalibration(0f, 0f)
+        }
+        return next.labelAr
     }
 
     fun saveCurrentLocationAsCamp(labelAr: String = "موقع المخيم / السيارة"): Boolean {
