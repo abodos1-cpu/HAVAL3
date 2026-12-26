@@ -3026,4 +3026,129 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun offRoadComplementaryFilterAndExternalTiltParsersWork() {
+        // 1. Complementary gyro + gravity filter dampens dynamic braking/bump spikes while remaining responsive via gyro
+        val filterWithAntiVib = com.example.data.telemetry.ComplementaryTiltFilter()
+        val filterNoAntiVib = com.example.data.telemetry.ComplementaryTiltFilter()
+
+        // Initialize both at level 0°, 0°
+        val init1 = filterWithAntiVib.onGravityTiltSample(
+            gravityPitchDeg = 0f,
+            gravityRollDeg = 0f,
+            accelMagnitudeMs2 = 9.81f,
+            isDynamicLinearMotion = false,
+            antiVibrationEnabled = true,
+            gyroActiveNow = true
+        )
+        val init2 = filterNoAntiVib.onGravityTiltSample(
+            gravityPitchDeg = 0f,
+            gravityRollDeg = 0f,
+            accelMagnitudeMs2 = 9.81f,
+            isDynamicLinearMotion = false,
+            antiVibrationEnabled = false,
+            gyroActiveNow = false
+        )
+        assertEquals(0f, init1.first, 0.01f)
+        assertEquals(0f, init2.first, 0.01f)
+
+        // Sudden fake 18° pitch spike from hard braking (accel mag = 13.5 m/s^2, dynamic linear motion = true)
+        val damped = filterWithAntiVib.onGravityTiltSample(
+            gravityPitchDeg = 18f,
+            gravityRollDeg = 0f,
+            accelMagnitudeMs2 = 13.5f,
+            isDynamicLinearMotion = true,
+            antiVibrationEnabled = true,
+            gyroActiveNow = true
+        )
+        val undamped = filterNoAntiVib.onGravityTiltSample(
+            gravityPitchDeg = 18f,
+            gravityRollDeg = 0f,
+            accelMagnitudeMs2 = 13.5f,
+            isDynamicLinearMotion = true,
+            antiVibrationEnabled = false,
+            gyroActiveNow = false
+        )
+        assertTrue("Anti-vibration filter should heavily reject braking spike (got ${damped.first})", damped.first < 1.0f)
+        assertTrue("Undamped filter moves much faster on raw accel spike (got ${undamped.first})", undamped.first > damped.first * 4f)
+
+        // Gyro integration moves tilt immediately on genuine angular rate
+        filterWithAntiVib.onGyroSample(
+            wxRadPerSec = 0f,
+            wyRadPerSec = 0f,
+            wzRadPerSec = 0f,
+            timestampNs = 1_000_000_000L,
+            mountMode = com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT
+        )
+        val afterGyro = filterWithAntiVib.onGyroSample(
+            wxRadPerSec = Math.toRadians(20.0).toFloat(), // 20 deg/s pitch rate
+            wyRadPerSec = 0f,
+            wzRadPerSec = 0f,
+            timestampNs = 1_200_000_000L, // +0.2s -> +4.0 deg
+            mountMode = com.example.data.telemetry.InclinometerMountMode.DASHBOARD_UPRIGHT
+        )!!
+        assertTrue("Gyro should integrate +4 deg over 0.2s (got ${afterGyro.first})", afterGyro.first > 3.5f)
+
+        // 2. Phone LAN Bridge UDP packet round-trip & validation
+        val udpPayload = com.example.data.telemetry.ExternalTiltPacketParser.formatPhoneBridgePacket(
+            pitchDeg = 14.75f,
+            rollDeg = -9.25f,
+            seq = 42L
+        )
+        val parsedUdp = com.example.data.telemetry.ExternalTiltPacketParser.parsePhoneBridgePacket(udpPayload)!!
+        assertEquals(14.75f, parsedUdp.first, 0.02f)
+        assertEquals(-9.25f, parsedUdp.second, 0.02f)
+        assertNull(com.example.data.telemetry.ExternalTiltPacketParser.parsePhoneBridgePacket("BAD_PACKET|1|2"))
+        assertNull(com.example.data.telemetry.ExternalTiltPacketParser.parsePhoneBridgePacket("HAVAL_TILT|v1|120.0|0.0|1"))
+
+        // 3. WitMotion 11-byte Classic SPP frame (0x55 0x53) with valid & corrupt checksum
+        val rollRaw = (15.0 / 180.0 * 32768.0).toInt().toShort()
+        val pitchRaw = (-22.5 / 180.0 * 32768.0).toInt().toShort()
+        val sppFrame = ByteArray(11)
+        sppFrame[0] = 0x55
+        sppFrame[1] = 0x53
+        sppFrame[2] = (rollRaw.toInt() and 0xFF).toByte()
+        sppFrame[3] = ((rollRaw.toInt() shr 8) and 0xFF).toByte()
+        sppFrame[4] = (pitchRaw.toInt() and 0xFF).toByte()
+        sppFrame[5] = ((pitchRaw.toInt() shr 8) and 0xFF).toByte()
+        var sum = 0
+        for (i in 0 until 10) sum += (sppFrame[i].toInt() and 0xFF)
+        sppFrame[10] = (sum and 0xFF).toByte()
+
+        val parsedSpp = com.example.data.telemetry.ExternalTiltPacketParser.parseWitMotionPacket(sppFrame)!!
+        assertEquals(-22.5f, parsedSpp.first, 0.05f)
+        assertEquals(15.0f, parsedSpp.second, 0.05f)
+
+        val badChecksumFrame = sppFrame.copyOf().also { it[10] = (it[10].toInt() xor 0xFF).toByte() }
+        assertNull(com.example.data.telemetry.ExternalTiltPacketParser.parseWitMotionPacket(badChecksumFrame))
+
+        // 4. WitMotion 20-byte BLE combined frame (0x55 0x61)
+        val bleFrame = ByteArray(20)
+        bleFrame[0] = 0x55
+        bleFrame[1] = 0x61
+        val bleRollRaw = (-11.25 / 180.0 * 32768.0).toInt().toShort()
+        val blePitchRaw = (19.5 / 180.0 * 32768.0).toInt().toShort()
+        bleFrame[14] = (bleRollRaw.toInt() and 0xFF).toByte()
+        bleFrame[15] = ((bleRollRaw.toInt() shr 8) and 0xFF).toByte()
+        bleFrame[16] = (blePitchRaw.toInt() and 0xFF).toByte()
+        bleFrame[17] = ((blePitchRaw.toInt() shr 8) and 0xFF).toByte()
+
+        val parsedBle = com.example.data.telemetry.ExternalTiltPacketParser.parseWitMotionPacket(bleFrame)!!
+        assertEquals(19.5f, parsedBle.first, 0.05f)
+        assertEquals(-11.25f, parsedBle.second, 0.05f)
+
+        // 5. ASCII serial IMU formats
+        val ascii1 = com.example.data.telemetry.ExternalTiltPacketParser.parseAsciiTiltLine("P:12.4,R:-5.2")!!
+        assertEquals(12.4f, ascii1.first, 0.01f)
+        assertEquals(-5.2f, ascii1.second, 0.01f)
+
+        val ascii2 = com.example.data.telemetry.ExternalTiltPacketParser.parseAsciiTiltLine("PITCH=-8.5 ROLL=17.0")!!
+        assertEquals(-8.5f, ascii2.first, 0.01f)
+        assertEquals(17.0f, ascii2.second, 0.01f)
+
+        val asciiCsv = com.example.data.telemetry.ExternalTiltPacketParser.parseAsciiTiltLine("6.5, -3.2")!!
+        assertEquals(6.5f, asciiCsv.first, 0.01f)
+        assertEquals(-3.2f, asciiCsv.second, 0.01f)
+    }
 }

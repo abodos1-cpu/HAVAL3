@@ -58,12 +58,19 @@ import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
+import com.example.data.telemetry.BluetoothTiltDeviceItem
+import com.example.data.telemetry.BluetoothTiltSensorManager
+import com.example.data.telemetry.BluetoothTiltSensorState
 import com.example.data.telemetry.HavalTerrainId
+import com.example.data.telemetry.InclinometerMountMode
+import com.example.data.telemetry.InclinometerPreferredMode
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.OffRoadFuelGpsTracker
 import com.example.data.telemetry.OffRoadFuelGuardCalculator
 import com.example.data.telemetry.OffRoadFuelInputMode
+import com.example.data.telemetry.PhoneTiltBridgeManager
+import com.example.data.telemetry.PhoneTiltBridgeState
 import com.example.data.telemetry.SandFuelMultiplier
 import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdDtcAiExplainUiState
@@ -304,6 +311,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
     )
+
+    private val phoneTiltBridgeManager = PhoneTiltBridgeManager(
+        scope = viewModelScope,
+        onRemoteTiltSample = { pitchDeg, rollDeg ->
+            telemetryManager.applyPhoneBridgeTilt(pitchDeg, rollDeg)
+        },
+        provideLocalTiltSample = {
+            telemetryManager.getCurrentLocalFilteredTilt()
+        }
+    )
+    val phoneTiltBridgeState: StateFlow<PhoneTiltBridgeState> = phoneTiltBridgeManager.state
+
+    private val bluetoothTiltSensorManager = BluetoothTiltSensorManager(
+        context = application,
+        scope = viewModelScope,
+        onBluetoothTiltSample = { pitchDeg, rollDeg ->
+            telemetryManager.applyExternalBluetoothTilt(pitchDeg, rollDeg)
+        }
+    )
+    val bluetoothTiltSensorState: StateFlow<BluetoothTiltSensorState> = bluetoothTiltSensorManager.state
 
     private fun telemetryManagerStateIsDemo(): Boolean =
         telemetryManager.state.value.isDemoSimulationActive
@@ -3028,11 +3055,59 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun cycleOffRoadInclinometerMountMode(): String {
         val next = telemetryManager.state.value.inclinometerMountMode.next()
-        telemetryManager.setInclinometerMountMode(next)
+        setOffRoadInclinometerMountMode(next)
+        return next.labelAr
+    }
+
+    fun setOffRoadInclinometerMountMode(mode: InclinometerMountMode) {
+        telemetryManager.setInclinometerMountMode(mode)
         viewModelScope.launch {
             prefsRepo.setOffRoadCalibration(0f, 0f)
         }
-        return next.labelAr
+    }
+
+    fun setOffRoadInclinometerPreferredMode(mode: InclinometerPreferredMode) {
+        telemetryManager.setInclinometerPreferredMode(mode)
+    }
+
+    fun setOffRoadAntiVibrationTiltFilter(enabled: Boolean) {
+        telemetryManager.setAntiVibrationTiltFilterEnabled(enabled)
+    }
+
+    fun refreshPhoneTiltBridgeIp() {
+        phoneTiltBridgeManager.refreshLocalIp()
+    }
+
+    fun startPhoneTiltBridgeReceiver() {
+        phoneTiltBridgeManager.startReceiver()
+    }
+
+    fun startPhoneTiltBridgeSender(manualTargetIp: String) {
+        phoneTiltBridgeManager.startSender(manualTargetIp)
+    }
+
+    fun stopPhoneTiltBridge() {
+        phoneTiltBridgeManager.stop()
+    }
+
+    fun refreshBluetoothTiltDevices() {
+        bluetoothTiltSensorManager.refreshPairedDevices()
+    }
+
+    fun startBluetoothTiltBleScan() {
+        bluetoothTiltSensorManager.startBleScan()
+    }
+
+    fun stopBluetoothTiltBleScan() {
+        bluetoothTiltSensorManager.stopBleScan()
+    }
+
+    fun connectBluetoothTiltDevice(item: BluetoothTiltDeviceItem) {
+        bluetoothTiltSensorManager.connectToDevice(item)
+    }
+
+    fun disconnectBluetoothTiltDevice() {
+        bluetoothTiltSensorManager.disconnect()
     }
 
     fun saveCurrentLocationAsCamp(labelAr: String = "موقع المخيم / السيارة"): Boolean {
@@ -3943,6 +4018,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         athkarVoicePlayer.release()
         roadHazardVoiceAnnouncer.release()
         obd2Manager.release()
+        phoneTiltBridgeManager.release()
+        bluetoothTiltSensorManager.release()
         audioEngine.release()
         telemetryManager.release()
         connectivityMonitor.release()

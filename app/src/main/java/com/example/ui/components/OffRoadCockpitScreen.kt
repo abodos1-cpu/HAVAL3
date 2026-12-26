@@ -52,6 +52,7 @@ import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Terrain
@@ -147,6 +148,7 @@ fun OffRoadCockpitScreen(
     onCalibrateZero: () -> Unit,
     onResetPeakTilt: () -> Unit,
     onCycleInclinometerMountMode: () -> Unit = {},
+    onOpenInclinometerHub: () -> Unit = {},
     onSaveWaypointPreset: (OffRoadWaypointPreset) -> Unit,
     onImportCoordinateWaypoint: (labelAr: String, lat: Double, lon: Double) -> Unit,
     onSelectActiveWaypoint: (String) -> Unit,
@@ -364,6 +366,7 @@ fun OffRoadCockpitScreen(
                                 onCalibrateZero = onCalibrateZero,
                                 onResetPeakTilt = onResetPeakTilt,
                                 onCycleMountMode = onCycleInclinometerMountMode,
+                                onOpenInclinometerHub = onOpenInclinometerHub,
                                 modifier = Modifier.weight(1.05f)
                             )
                         }
@@ -401,6 +404,7 @@ fun OffRoadCockpitScreen(
                             onCalibrateZero = onCalibrateZero,
                             onResetPeakTilt = onResetPeakTilt,
                             onCycleMountMode = onCycleInclinometerMountMode,
+                            onOpenInclinometerHub = onOpenInclinometerHub,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -1148,6 +1152,7 @@ private fun OffRoadInclinometerPanel(
     onCalibrateZero: () -> Unit,
     onResetPeakTilt: () -> Unit,
     onCycleMountMode: () -> Unit,
+    onOpenInclinometerHub: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val safetyColor = when (tiltSafety) {
@@ -1250,6 +1255,41 @@ private fun OffRoadInclinometerPanel(
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = palette.accent,
                     maxLines = 1
+                )
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onOpenInclinometerHub)
+                .testTag("offroad_open_inclinometer_hub_button"),
+            color = palette.accent.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.2.dp, palette.accent.copy(alpha = 0.72f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Sensors,
+                    contentDescription = "مصادر الميلان والتجربة",
+                    tint = palette.accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "مصادر الميلان والتجربة (جوال / بلوتوث / فلتر)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }

@@ -77,6 +77,8 @@ import com.example.ui.components.NavigationScreen
 import com.example.ui.components.Obd2DevicePickerDialog
 import com.example.ui.components.ObdDtcScannerDialog
 import com.example.ui.components.OffRoadCockpitScreen
+import com.example.ui.components.OffRoadInclinometerHubDialog
+import com.example.ui.components.resolveOffRoadPalette
 import com.example.ui.components.ScenicBackgroundCanvas
 import com.example.ui.components.ScreenDimensionsDialog
 import com.example.ui.components.ScreenMetricsInfo
@@ -1522,11 +1524,30 @@ private fun OffRoadFullScreenHost(
     val manualFuelPercent by viewModel.offRoadManualFuelPercent.collectAsStateWithLifecycle()
     val tankLiters by viewModel.offRoadTankLiters.collectAsStateWithLifecycle()
     val fuelMultiplier by viewModel.offRoadFuelMultiplier.collectAsStateWithLifecycle()
+    val phoneBridgeState by viewModel.phoneTiltBridgeState.collectAsStateWithLifecycle()
+    val bluetoothTiltState by viewModel.bluetoothTiltSensorState.collectAsStateWithLifecycle()
+    var showInclinometerHub by remember { mutableStateOf(false) }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results.values.any { it }
+        viewModel.refreshBluetoothTiltDevices()
+        Toast.makeText(
+            context,
+            if (granted) "تم تفعيل صلاحية البلوتوث للحساسات ✓" else "لم يتم منح صلاحية البلوتوث",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     val vehicleDisplayName = remember(state.settings.vehicleName, state.settings.vinDecodedYear) {
         val base = state.settings.vehicleName.trim().ifBlank { "هافال H9" }
         val year = state.settings.vinDecodedYear.trim()
         if (year.isNotEmpty() && !base.contains(year)) "$base $year" else base
+    }
+    val accent = LocalCockpitAccent.current
+    val offRoadPalette = remember(state.settings.offRoadNightVisionEnabled, accent.primary) {
+        resolveOffRoadPalette(state.settings.offRoadNightVisionEnabled, accent.primary)
     }
 
     OffRoadCockpitScreen(
@@ -1565,6 +1586,7 @@ private fun OffRoadFullScreenHost(
             val label = viewModel.cycleOffRoadInclinometerMountMode()
             Toast.makeText(context, "وضعية ميزان الميلان: $label", Toast.LENGTH_SHORT).show()
         },
+        onOpenInclinometerHub = { showInclinometerHub = true },
         onSaveWaypointPreset = { preset ->
             val ok = viewModel.saveOffRoadWaypointPreset(preset)
             Toast.makeText(
@@ -1601,4 +1623,44 @@ private fun OffRoadFullScreenHost(
         onChangeFuelMultiplier = viewModel::setOffRoadFuelMultiplier,
         modifier = modifier
     )
+
+    if (showInclinometerHub) {
+        OffRoadInclinometerHubDialog(
+            telemetry = state.telemetry,
+            pitchOffsetDeg = state.settings.offRoadPitchOffsetDeg,
+            rollOffsetDeg = state.settings.offRoadRollOffsetDeg,
+            phoneBridgeState = phoneBridgeState,
+            bluetoothState = bluetoothTiltState,
+            palette = offRoadPalette,
+            onDismiss = { showInclinometerHub = false },
+            onCalibrateZero = {
+                viewModel.calibrateOffRoadTiltNow()
+                Toast.makeText(context, "تم تصفير الميزان على الوضع الحالي ✓", Toast.LENGTH_SHORT).show()
+            },
+            onSelectPreferredMode = viewModel::setOffRoadInclinometerPreferredMode,
+            onSelectMountMode = viewModel::setOffRoadInclinometerMountMode,
+            onToggleAntiVibrationFilter = viewModel::setOffRoadAntiVibrationTiltFilter,
+            onRefreshPhoneBridgeIp = viewModel::refreshPhoneTiltBridgeIp,
+            onStartPhoneBridgeReceiver = viewModel::startPhoneTiltBridgeReceiver,
+            onStartPhoneBridgeSender = viewModel::startPhoneTiltBridgeSender,
+            onStopPhoneBridge = viewModel::stopPhoneTiltBridge,
+            onRequestBluetoothPermission = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    bluetoothPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.BLUETOOTH_CONNECT,
+                            Manifest.permission.BLUETOOTH_SCAN
+                        )
+                    )
+                } else {
+                    viewModel.refreshBluetoothTiltDevices()
+                }
+            },
+            onRefreshBluetoothDevices = viewModel::refreshBluetoothTiltDevices,
+            onStartBluetoothBleScan = viewModel::startBluetoothTiltBleScan,
+            onStopBluetoothBleScan = viewModel::stopBluetoothTiltBleScan,
+            onConnectBluetoothDevice = viewModel::connectBluetoothTiltDevice,
+            onDisconnectBluetoothDevice = viewModel::disconnectBluetoothTiltDevice
+        )
+    }
 }

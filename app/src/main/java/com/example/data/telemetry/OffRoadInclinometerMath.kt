@@ -1,6 +1,7 @@
 package com.example.data.telemetry
 
 import android.view.Surface
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
@@ -10,12 +11,23 @@ enum class InclinometerSource(
     val labelAr: String,
     val isHardware: Boolean
 ) {
+    EXTERNAL_BLUETOOTH_IMU("bt_imu", "حساس خارجي مباشر (بلوتوث)", true),
+    PHONE_WIFI_BRIDGE("phone_wifi", "حساس الجوال المرتبط (Wi-Fi)", true),
+    HARDWARE_COMPLEMENTARY_GYRO("gyro_comp", "حساس مدمج + فلتر جيروسكوب", true),
     HARDWARE_GAME_ROTATION("game_rot", "حساس ميلان 3D (مدمج)", true),
     HARDWARE_ROTATION("rot_vec", "حساس دوران مباشر", true),
     HARDWARE_GRAVITY("gravity", "حساس الجاذبية المباشر", true),
     HARDWARE_ACCELEROMETER("accel", "حساس التسارع (G-Sensor)", true),
     GPS_SLOPE_FALLBACK("gps_slope", "حساب الصعود عبر GPS", false),
     NONE("none", "لا يوجد حساس ميلان بالشاشة", false)
+}
+
+enum class InclinometerPreferredMode(val id: String, val labelAr: String, val subtitleAr: String) {
+    AUTO_SMART("auto", "تلقائي ذكي", "يختار تلقائياً أفضل مصدر متاح (بلوتوث ← جوال ← شاشة ← GPS)"),
+    BUILT_IN_IMU("builtin", "حساس الشاشة المدمج", "يقرأ من الحساسات الداخلية للشاشة مع فلتر الجيروسكوب"),
+    PHONE_BRIDGE("phone", "ربط حساس الجوال", "يستقبل الميلان لحظياً من الجوال عبر نقطة الاتصال أو Wi-Fi"),
+    BLUETOOTH_IMU("bluetooth", "حساس بلوتوث خارجي", "يتصل بحساس ميلان سداسي المحاور (WT901 / BWT61 / BLE)"),
+    GPS_SLOPE_ONLY("gps", "حساب الصعود عبر GPS", "يحسب زاوية الصعود والنزول أثناء الحركة من ارتفاع الأقمار الصناعية")
 }
 
 enum class InclinometerMountMode(val id: String, val labelAr: String) {
@@ -30,11 +42,237 @@ enum class InclinometerMountMode(val id: String, val labelAr: String) {
     }
 }
 
+data class DeviceSensorInventory(
+    val hasGyroscope: Boolean = false,
+    val hasGameRotation: Boolean = false,
+    val hasRotationVector: Boolean = false,
+    val hasGravity: Boolean = false,
+    val hasAccelerometer: Boolean = false,
+    val hasBarometer: Boolean = false,
+    val hasMagnetometer: Boolean = false
+) {
+    val hasAnyBuiltInTiltSensor: Boolean
+        get() = hasGameRotation || hasRotationVector || hasGravity || hasAccelerometer
+}
+
 data class TiltAngleReading(
     val pitchDeg: Float,
     val rollDeg: Float,
     val resolvedMountMode: InclinometerMountMode
 )
+
+/**
+ * Complementary Gyroscope + Gravity filter with dynamic linear-acceleration & braking rejection.
+ * Eliminates false uphill/downhill spikes during hard gas/braking or rough sand washboard bumps,
+ * while delivering ultra-fast, low-latency response when a gyroscope is present.
+ */
+class ComplementaryTiltFilter {
+    private var hasInitialized = false
+    private var fusedPitchDeg = 0f
+    private var fusedRollDeg = 0f
+    private var lastGyroTimestampNs = 0L
+    private var hasFreshGyro = false
+
+    fun reset() {
+        hasInitialized = false
+        fusedPitchDeg = 0f
+        fusedRollDeg = 0f
+        lastGyroTimestampNs = 0L
+        hasFreshGyro = false
+    }
+
+    /**
+     * Integrates display-aligned gyroscope angular velocity (rad/s) for instant lag-free rotation.
+     * Display axes: +X = screen right, +Y = screen top, +Z = out of screen toward driver.
+     */
+    fun onGyroSample(
+        wxRadPerSec: Float,
+        wyRadPerSec: Float,
+        wzRadPerSec: Float,
+        timestampNs: Long,
+        mountMode: InclinometerMountMode
+    ): Pair<Float, Float>? {
+        if (!wxRadPerSec.isFinite() || !wyRadPerSec.isFinite() || !wzRadPerSec.isFinite()) return null
+        if (!hasInitialized) return null
+        if (lastGyroTimestampNs <= 0L) {
+            lastGyroTimestampNs = timestampNs
+            hasFreshGyro = true
+            return fusedPitchDeg to fusedRollDeg
+        }
+        val dtSec = ((timestampNs - lastGyroTimestampNs) / 1_000_000_000.0).toFloat()
+        lastGyroTimestampNs = timestampNs
+        if (dtSec !in 0.0005f..0.25f) return fusedPitchDeg to fusedRollDeg
+
+        hasFreshGyro = true
+        // Right-hand rule mapping from display gyro axes to (pitchRate, rollRate):
+        // Upright dashboard: nose-up climb rotates +Z toward +Y (around +X axis -> +wx),
+        // right-side roll rotates +Y toward +X (around -Z axis -> -wz).
+        // Flat console: nose-up climb rotates +Y toward +Z (around +X axis -> +wx),
+        // right-side roll rotates +Z toward +X (around +Y axis -> +wy).
+        val pitchRateDeg = Math.toDegrees(wxRadPerSec.toDouble()).toFloat()
+        val rollRateDeg = if (mountMode == InclinometerMountMode.FLAT_CONSOLE) {
+            Math.toDegrees(wyRadPerSec.toDouble()).toFloat()
+        } else {
+            Math.toDegrees((-wzRadPerSec).toDouble()).toFloat()
+        }
+
+        fusedPitchDeg = (fusedPitchDeg + pitchRateDeg * dtSec).coerceIn(-89f, 89f)
+        fusedRollDeg = (fusedRollDeg + rollRateDeg * dtSec).coerceIn(-89f, 89f)
+        return fusedPitchDeg to fusedRollDeg
+    }
+
+    /**
+     * Blends gravity-derived tilt into the fused state, dynamically attenuating accelerometer
+     * influence whenever linear acceleration, braking, or bump shocks distort |a| away from 1g.
+     */
+    fun onGravityTiltSample(
+        gravityPitchDeg: Float,
+        gravityRollDeg: Float,
+        accelMagnitudeMs2: Float? = null,
+        isDynamicLinearMotion: Boolean = false,
+        antiVibrationEnabled: Boolean = true,
+        gyroActiveNow: Boolean = hasFreshGyro
+    ): Pair<Float, Float> {
+        if (!gravityPitchDeg.isFinite() || !gravityRollDeg.isFinite()) {
+            return fusedPitchDeg to fusedRollDeg
+        }
+        if (!hasInitialized) {
+            fusedPitchDeg = gravityPitchDeg.coerceIn(-89f, 89f)
+            fusedRollDeg = gravityRollDeg.coerceIn(-89f, 89f)
+            hasInitialized = true
+            return fusedPitchDeg to fusedRollDeg
+        }
+
+        val gDeviation = if (accelMagnitudeMs2 != null && accelMagnitudeMs2.isFinite()) {
+            abs(accelMagnitudeMs2 - 9.80665f)
+        } else {
+            0f
+        }
+        val highDisturbance = antiVibrationEnabled && (isDynamicLinearMotion || gDeviation > 1.35f)
+        val mediumDisturbance = antiVibrationEnabled && !highDisturbance && gDeviation > 0.55f
+
+        val gravityWeight = when {
+            !antiVibrationEnabled -> 0.42f
+            gyroActiveNow && highDisturbance -> 0.012f
+            gyroActiveNow && mediumDisturbance -> 0.035f
+            gyroActiveNow -> 0.075f
+            highDisturbance -> 0.045f
+            mediumDisturbance -> 0.12f
+            else -> 0.28f
+        }
+
+        fusedPitchDeg = (fusedPitchDeg + (gravityPitchDeg - fusedPitchDeg) * gravityWeight).coerceIn(-89f, 89f)
+        fusedRollDeg = (fusedRollDeg + (gravityRollDeg - fusedRollDeg) * gravityWeight).coerceIn(-89f, 89f)
+        return fusedPitchDeg to fusedRollDeg
+    }
+}
+
+/**
+ * Parses real external Bluetooth inclinometer binary/ASCII frames and LAN Phone Bridge UDP packets.
+ * Supports:
+ * - WitMotion Classic SPP 11-byte angle packets (0x55 0x53 ...) [BWT61CL / BWT901CL / WT901C]
+ * - WitMotion BLE 20-byte combined packets (0x55 0x61 ...) [WT901BLECL / WT9011DCL]
+ * - ASCII serial IMU lines ("P:12.4,R:-5.2", "PITCH=12.4 ROLL=-5.2", "12.4,-5.2")
+ * - Haval Phone Sensor Bridge UDP packets ("HAVAL_TILT|v1|<pitch>|<roll>|<seq>")
+ */
+object ExternalTiltPacketParser {
+    const val PHONE_BRIDGE_PORT = 48765
+    const val PHONE_DISCOVER_MAGIC = "HAVAL_TILT_DISCOVER"
+    const val PHONE_HOST_PREFIX = "HAVAL_TILT_HOST|"
+    const val PHONE_PACKET_PREFIX = "HAVAL_TILT|v1|"
+
+    fun formatPhoneBridgePacket(pitchDeg: Float, rollDeg: Float, seq: Long): String {
+        val p = if (pitchDeg.isFinite()) pitchDeg.coerceIn(-89f, 89f) else 0f
+        val r = if (rollDeg.isFinite()) rollDeg.coerceIn(-89f, 89f) else 0f
+        return String.format(Locale.US, "%s%.2f|%.2f|%d", PHONE_PACKET_PREFIX, p, r, seq)
+    }
+
+    /**
+     * Parses a Haval Phone Bridge UDP packet and returns (pitchDeg, rollDeg) or null if invalid.
+     */
+    fun parsePhoneBridgePacket(raw: String): Pair<Float, Float>? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith(PHONE_PACKET_PREFIX)) return null
+        val parts = trimmed.removePrefix(PHONE_PACKET_PREFIX).split('|')
+        if (parts.size < 2) return null
+        val pitch = parts[0].toFloatOrNull() ?: return null
+        val roll = parts[1].toFloatOrNull() ?: return null
+        if (!pitch.isFinite() || !roll.isFinite()) return null
+        if (pitch !in -90f..90f || roll !in -90f..90f) return null
+        return pitch to roll
+    }
+
+    /**
+     * Parses WitMotion binary IMU packets:
+     * - 11-byte angle frame (0x55, 0x53, rollL, rollH, pitchL, pitchH, yawL, yawH, vL, vH, checksum)
+     * - 20-byte BLE combined frame (0x55, 0x61, ..., rollL@14, rollH@15, pitchL@16, pitchH@17, yawL@18, yawH@19)
+     * Returns (pitchDeg, rollDeg) in [-89, 89], or null if unrecognized/corrupt.
+     */
+    fun parseWitMotionPacket(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): Pair<Float, Float>? {
+        if (offset < 0 || length < 11 || offset + length > bytes.size) return null
+        if (bytes[offset] != 0x55.toByte()) return null
+
+        val frameType = bytes[offset + 1].toInt() and 0xFF
+        return when {
+            frameType == 0x53 && length >= 11 -> {
+                var sum = 0
+                for (i in 0 until 10) {
+                    sum += (bytes[offset + i].toInt() and 0xFF)
+                }
+                val expectedChecksum = sum and 0xFF
+                val actualChecksum = bytes[offset + 10].toInt() and 0xFF
+                if (expectedChecksum != actualChecksum) return null
+
+                val rollRaw = ((bytes[offset + 3].toInt() shl 8) or (bytes[offset + 2].toInt() and 0xFF)).toShort()
+                val pitchRaw = ((bytes[offset + 5].toInt() shl 8) or (bytes[offset + 4].toInt() and 0xFF)).toShort()
+                val rollDeg = (rollRaw / 32768.0 * 180.0).toFloat().coerceIn(-89f, 89f)
+                val pitchDeg = (pitchRaw / 32768.0 * 180.0).toFloat().coerceIn(-89f, 89f)
+                pitchDeg to rollDeg
+            }
+            frameType == 0x61 && length >= 20 -> {
+                val rollRaw = ((bytes[offset + 15].toInt() shl 8) or (bytes[offset + 14].toInt() and 0xFF)).toShort()
+                val pitchRaw = ((bytes[offset + 17].toInt() shl 8) or (bytes[offset + 16].toInt() and 0xFF)).toShort()
+                val rollDeg = (rollRaw / 32768.0 * 180.0).toFloat().coerceIn(-89f, 89f)
+                val pitchDeg = (pitchRaw / 32768.0 * 180.0).toFloat().coerceIn(-89f, 89f)
+                pitchDeg to rollDeg
+            }
+            else -> null
+        }
+    }
+
+    private val PITCH_REGEX = Regex("""(?i)(?:pitch|p)\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+    private val ROLL_REGEX = Regex("""(?i)(?:roll|r)\s*[:=]\s*([-+]?\d+(?:\.\d+)?)""")
+    private val CSV_PAIR_REGEX = Regex("""^\s*([-+]?\d+(?:\.\d+)?)\s*[,;\s]\s*([-+]?\d+(?:\.\d+)?)\s*$""")
+
+    /**
+     * Parses ASCII serial tilt sentences from DIY ESP32/Arduino/Bluetooth IMU modules.
+     */
+    fun parseAsciiTiltLine(line: String): Pair<Float, Float>? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        parsePhoneBridgePacket(trimmed)?.let { return it }
+
+        val pMatch = PITCH_REGEX.find(trimmed)
+        val rMatch = ROLL_REGEX.find(trimmed)
+        if (pMatch != null && rMatch != null) {
+            val p = pMatch.groupValues[1].toFloatOrNull()
+            val r = rMatch.groupValues[1].toFloatOrNull()
+            if (p != null && r != null && p.isFinite() && r.isFinite() && p in -90f..90f && r in -90f..90f) {
+                return p.coerceIn(-89f, 89f) to r.coerceIn(-89f, 89f)
+            }
+        }
+
+        val csv = CSV_PAIR_REGEX.matchEntire(trimmed)
+        if (csv != null) {
+            val p = csv.groupValues[1].toFloatOrNull()
+            val r = csv.groupValues[2].toFloatOrNull()
+            if (p != null && r != null && p.isFinite() && r.isFinite() && p in -90f..90f && r in -90f..90f) {
+                return p.coerceIn(-89f, 89f) to r.coerceIn(-89f, 89f)
+            }
+        }
+        return null
+    }
+}
 
 /**
  * Gimbal-lock-free 3D vehicle inclinometer math supporting:
@@ -45,7 +283,7 @@ data class TiltAngleReading(
 object OffRoadInclinometerMath {
 
     /**
-     * Remaps a raw Android device-frame gravity/up vector into the current display-aligned frame:
+     * Remaps a raw Android device-frame gravity/up or gyro vector into the current display-aligned frame:
      * +X = screen right, +Y = screen top, +Z = out of screen toward driver.
      */
     fun remapToDisplayAxes(
@@ -67,7 +305,7 @@ object OffRoadInclinometerMath {
      * positive = leaning right) from a display-aligned proper-acceleration / world-UP vector
      * `(sx, sy, sz)` (as reported by TYPE_ACCELEROMETER, TYPE_GRAVITY, or row 3 of rotation matrix).
      *
-     * Returns raw unclamped angles in [-90, +90] so zero-calibration works accurately at ANY
+     * Returns raw unclamped angles in [-89, +89] so zero-calibration works accurately at ANY
      * dashboard inclination angle without gimbal lock or premature ±45° saturation.
      */
     fun computeTiltFromGravity(
@@ -105,19 +343,12 @@ object OffRoadInclinometerMath {
 
         val (rawPitchRad, rawRollRad) = when (resolvedMode) {
             InclinometerMountMode.DASHBOARD_UPRIGHT -> {
-                // Upright dashboard screen facing driver:
-                // +Y points up toward roof, +X points right, +Z points toward driver (rear of car).
-                // Climbing uphill tilts +Z upward -> gz > 0.
-                // Leaning right tilts +X downward -> gx < 0, gy > 0.
                 val xyMag = sqrt((gx * gx + gy * gy).toDouble()).coerceAtLeast(0.0001)
                 val pitch = atan2(gz.toDouble(), xyMag)
                 val roll = atan2((-gx).toDouble(), abs(gy).toDouble().coerceAtLeast(0.0001))
                 pitch to roll
             }
             else -> {
-                // Flat console/table screen facing sky (+Z up, +Y forward, +X right):
-                // Climbing uphill tilts +Y upward -> gy > 0.
-                // Leaning right tilts +X downward -> gx < 0, gz > 0.
                 val xzMag = sqrt((gx * gx + gz * gz).toDouble()).coerceAtLeast(0.0001)
                 val pitch = atan2(gy.toDouble(), xzMag)
                 val roll = atan2((-gx).toDouble(), abs(gz).toDouble().coerceAtLeast(0.0001))
@@ -144,7 +375,6 @@ object OffRoadInclinometerMath {
     ): Float? {
         if (!deltaAltitudeMeters.isFinite() || !horizontalDistanceMeters.isFinite()) return null
         if (horizontalDistanceMeters < 15.0) return null
-        // Reject unrealistic vertical GPS spikes (> 18m jump over a short segment)
         if (abs(deltaAltitudeMeters) > horizontalDistanceMeters * 0.85) return null
         val deg = Math.toDegrees(atan2(deltaAltitudeMeters, horizontalDistanceMeters)).toFloat()
         return if (deg.isFinite()) deg.coerceIn(-35f, 35f) else null
