@@ -120,16 +120,25 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
           set -eo pipefail
-          if [ -f app/google-services.json ] && grep -q '"com.aistudio.havalh9.dashkx"' app/google-services.json; then
+          RAW_SECRET="${GOOGLE_SERVICES_JSON:-$GOOGLE_SERVICES_JSON_BASE64}"
+          if [ -f app/google-services.json ] && grep -q '"com.aistudio.havalh9.dashkx"' app/google-services.json && grep -q '"mobilesdk_app_id"' app/google-services.json; then
             echo "Found valid app/google-services.json in repository."
-          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n\t ' | base64 -d > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-          elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -n "$RAW_SECRET" ]; then
+            TRIMMED=$(printf '%s' "$RAW_SECRET" | sed '1s/^\xEF\xBB\xBF//' | sed 's/^[[:space:]]*//')
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s\n' "$TRIMMED" > app/google-services.json
+              echo "Restored app/google-services.json from raw JSON secret."
+            else
+              printf '%s' "$TRIMMED" | tr -d '\r\n\t ' | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from Base64 secret."
+            fi
+            if grep -q '"com.aistudio.havalh9.dashkx"' app/google-services.json && grep -q '"mobilesdk_app_id"' app/google-services.json; then
+              echo "Verified app/google-services.json contains com.aistudio.havalh9.dashkx and mobilesdk_app_id."
+            else
+              echo "::warning::Restored app/google-services.json is missing expected package_name or mobilesdk_app_id!"
+            fi
           else
-            echo "::warning::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON_BASE64 secret in GitHub repository settings so Firebase AI Logic initializes inside the built APK."
+            echo "::warning::app/google-services.json is missing! Add GOOGLE_SERVICES_JSON secret in GitHub repository settings so Firebase AI Logic initializes inside the built APK."
           fi
 
       - name: Set up Gradle

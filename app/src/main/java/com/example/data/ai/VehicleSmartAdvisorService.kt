@@ -31,17 +31,19 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 private const val TAG = "VehicleSmartAdvisorAI"
-private const val PRIMARY_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 18_000L
-private const val TERTIARY_TIMEOUT_MS = 18_000L
-private const val FIRST_RETRY_BACKOFF_MS = 1_200L
-private const val SECOND_RETRY_BACKOFF_MS = 2_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val TERTIARY_TIMEOUT_MS = 13_000L
+private const val FIRST_RETRY_BACKOFF_MS = 1_000L
+private const val SECOND_RETRY_BACKOFF_MS = 1_500L
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -352,11 +354,17 @@ class VehicleSmartAdvisorService(
                     Log.w(TAG, "$label stream returned blank; retrying unary generateContent")
                     model.generateContent(prompt).text.orEmpty()
                 }
-            } catch (e: UnknownException) {
-                if (!isTransientAiFailure(e)) throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val shouldRetryUnary = (e is UnknownException && isTransientAiFailure(e)) ||
+                    e is EOFException ||
+                    isStreamDecodingCause(e) ||
+                    (e.cause != null && (e.cause is EOFException || isStreamDecodingCause(e.cause!!)))
+                if (!shouldRetryUnary) throw e
                 Log.w(
                     TAG,
-                    "$label stream failed with UnknownException (${LogSanitizer.safeThrowableSummary(e.cause)}); retrying unary generateContent"
+                    "$label stream interrupted (${LogSanitizer.safeThrowableSummary(e.cause ?: e)}); retrying unary generateContent"
                 )
                 model.generateContent(prompt).text.orEmpty()
             }
@@ -909,9 +917,28 @@ class VehicleSmartAdvisorService(
             }
         }
 
+        private fun buildShortDiagnosticTag(e: Throwable, causes: List<Throwable>): String {
+            val mode = currentAppCheckModeLabel()
+            val primaryCause = causes.lastOrNull() ?: e
+            val typeName = primaryCause.javaClass.simpleName.ifBlank { e.javaClass.simpleName }.take(28)
+            val detail = causes.asReversed()
+                .mapNotNull { it.message?.trim() }
+                .firstOrNull {
+                    it.isNotBlank() && !it.equals("Something unexpected happened.", ignoreCase = true)
+                }
+                ?.let { LogSanitizer.redactSensitiveData(it, maxLength = 72) }
+                .orEmpty()
+            return if (detail.isNotBlank()) {
+                "$mode | $typeName: $detail"
+            } else {
+                "$mode | $typeName"
+            }
+        }
+
         internal fun formatAiFailureMessageAr(e: Throwable): String {
             val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
             val combinedMessages = causes.joinToString(" | ") { it.message.orEmpty() }.lowercase()
+            val diagTag = buildShortDiagnosticTag(e, causes)
 
             if (combinedMessages.contains("default firebaseapp is not initialized") ||
                 combinedMessages.contains("firebaseapp.initializeapp")
@@ -920,9 +947,13 @@ class VehicleSmartAdvisorService(
             }
             if (combinedMessages.contains("app check") ||
                 combinedMessages.contains("appcheck") ||
+                combinedMessages.contains("recaptcha") ||
+                combinedMessages.contains("attestation") ||
+                combinedMessages.contains("permission_denied") ||
+                combinedMessages.contains("forbidden") ||
                 Regex("\\b403\\b").containsMatchIn(combinedMessages)
             ) {
-                return "تعذر التحقق الأمني (App Check) لخدمة الذكاء الاصطناعي."
+                return "تعذر التحقق الأمني (App Check) لخدمة الذكاء الاصطناعي ($diagTag)."
             }
             if (Regex("\\b429\\b").containsMatchIn(combinedMessages) ||
                 combinedMessages.contains("quota") ||
@@ -939,34 +970,33 @@ class VehicleSmartAdvisorService(
             ) {
                 return "خادم الذكاء الاصطناعي عليه ضغط مؤقت حالياً — يرجى المحاولة مجدداً بعد لحظات."
             }
+            if (causes.any { it is SSLException } ||
+                combinedMessages.contains("ssl") ||
+                combinedMessages.contains("certificate") ||
+                combinedMessages.contains("certpath")
+            ) {
+                return "تعذر تأمين الاتصال بالذكاء الاصطناعي (SSL) — تأكد من ضبط التاريخ والوقت الصحيحين في شاشة السيارة ثم أعد المحاولة ($diagTag)."
+            }
+            if (causes.any { it is UnknownHostException }) {
+                return "تعذر الوصول لخادم الذكاء الاصطناعي (DNS) — تحقق من اتصال الإنترنت في الشاشة وأعد المحاولة."
+            }
             if (causes.any {
-                    it is UnknownHostException ||
-                        it is ConnectException ||
+                    it is ConnectException ||
                         it is SocketTimeoutException ||
                         it is IOException ||
                         isStreamDecodingCause(it)
                 }
             ) {
-                return "تعذر الاتصال بخدمة الذكاء الاصطناعي مؤقتاً — تحقق من استقرار الإنترنت وأعد المحاولة."
+                return "تعذر الاتصال بخدمة الذكاء الاصطناعي مؤقتاً — تحقق من استقرار الإنترنت وأعد المحاولة ($diagTag)."
             }
             if (e is UnknownException) {
-                val rootCauseMsg = causes.drop(1)
-                    .mapNotNull { it.localizedMessage?.trim() }
-                    .firstOrNull {
-                        it.isNotBlank() && !it.equals("Something unexpected happened.", ignoreCase = true)
-                    }
-                    ?.let { LogSanitizer.redactSensitiveData(it, maxLength = 140) }
-                return if (!rootCauseMsg.isNullOrBlank()) {
-                    "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي ($rootCauseMsg). حاول مجدداً."
-                } else {
-                    "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي. حاول مجدداً."
-                }
+                return "حدث انقطاع غير متوقع أثناء الاتصال بخادم الذكاء الاصطناعي ($diagTag). حاول مجدداً."
             }
             val safeLocalized = LogSanitizer.redactSensitiveData(e.localizedMessage, maxLength = 140)
             return if (safeLocalized.isNotBlank()) {
                 "تعذر توليد النصيحة الذكية: $safeLocalized"
             } else {
-                "تعذر الاتصال بخدمة الذكاء الاصطناعي."
+                "تعذر الاتصال بخدمة الذكاء الاصطناعي ($diagTag)."
             }
         }
     }

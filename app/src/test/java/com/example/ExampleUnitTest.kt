@@ -3251,5 +3251,69 @@ class ExampleUnitTest {
         val formatted = VehicleSmartAdvisorService.formatAiFailureMessageAr(initError)
         assertEquals(VehicleSmartAdvisorService.FIREBASE_NOT_INITIALIZED_ERROR_AR, formatted)
         assertTrue(formatted.contains("google-services.json"))
+
+        // 4. App Check provider mode resolution: real car head unit running debug APK uses reCAPTCHA while AI Studio harness keeps DebugToken
+        assertEquals(
+            com.example.data.ai.AppCheckProviderMode.DEBUG_HARNESS,
+            com.example.data.ai.resolveAppCheckProviderMode(
+                isDebugBuild = true,
+                intentDebugToken = "11111111-2222-3333-4444-555555555555",
+                hasPersistedHarnessDebugToken = false,
+                recaptchaSiteKey = "6LcYGUcuAAAAAB0L8b-DE_anRRLwqL5t3cWpseTy"
+            )
+        )
+        assertEquals(
+            com.example.data.ai.AppCheckProviderMode.DEBUG_HARNESS,
+            com.example.data.ai.resolveAppCheckProviderMode(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasPersistedHarnessDebugToken = true,
+                recaptchaSiteKey = "6LcYGUcuAAAAAB0L8b-DE_anRRLwqL5t3cWpseTy"
+            )
+        )
+        assertEquals(
+            com.example.data.ai.AppCheckProviderMode.RECAPTCHA,
+            com.example.data.ai.resolveAppCheckProviderMode(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasPersistedHarnessDebugToken = false,
+                recaptchaSiteKey = "6LcYGUcuAAAAAB0L8b-DE_anRRLwqL5t3cWpseTy"
+            )
+        )
+        assertEquals(
+            com.example.data.ai.AppCheckProviderMode.DEBUG_FALLBACK,
+            com.example.data.ai.resolveAppCheckProviderMode(
+                isDebugBuild = true,
+                intentDebugToken = null,
+                hasPersistedHarnessDebugToken = false,
+                recaptchaSiteKey = "recaptcha-site-key-pending-publish"
+            )
+        )
+        assertEquals(
+            com.example.data.ai.AppCheckProviderMode.RECAPTCHA,
+            com.example.data.ai.resolveAppCheckProviderMode(
+                isDebugBuild = false,
+                intentDebugToken = "ignored-in-release",
+                hasPersistedHarnessDebugToken = true,
+                recaptchaSiteKey = "6LcYGUcuAAAAAB0L8b-DE_anRRLwqL5t3cWpseTy"
+            )
+        )
+
+        // 5. SSL, DNS, and App Check diagnostics map cleanly in Arabic
+        val sslMsg = VehicleSmartAdvisorService.formatAiFailureMessageAr(
+            javax.net.ssl.SSLHandshakeException("Certificate not valid yet")
+        )
+        assertTrue(sslMsg.contains("SSL"))
+        assertTrue(sslMsg.contains("التاريخ والوقت"))
+
+        val dnsMsg = VehicleSmartAdvisorService.formatAiFailureMessageAr(
+            java.net.UnknownHostException("Unable to resolve host")
+        )
+        assertTrue(dnsMsg.contains("DNS"))
+
+        val appCheckMsg = VehicleSmartAdvisorService.formatAiFailureMessageAr(
+            IllegalStateException("App attestation failed: 403 Forbidden")
+        )
+        assertTrue(appCheckMsg.contains("App Check"))
     }
 }
