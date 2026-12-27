@@ -1909,7 +1909,7 @@ class ExampleUnitTest {
             nowMillis = baseTime
         )
         assertTrue(prompt.contains("3 أيام"))
-        assertTrue(prompt.contains("5 عناصر"))
+        assertTrue(prompt.contains("5 نصائح"))
         assertTrue(prompt.contains("السوشال ميديا"))
         assertTrue(prompt.contains(SmartVehicleLibrary.REQUIRED_VERIFICATION_PHRASE_AR))
     }
@@ -3150,5 +3150,106 @@ class ExampleUnitTest {
         val asciiCsv = com.example.data.telemetry.ExternalTiltPacketParser.parseAsciiTiltLine("6.5, -3.2")!!
         assertEquals(6.5f, asciiCsv.first, 0.01f)
         assertEquals(-3.2f, asciiCsv.second, 0.01f)
+    }
+
+    @Test
+    fun smartLibraryAccumulatesThreeDayTipsAndFormatsFirebaseInitError() {
+        // 1. Existing 10 older AI tips + new 5-tip batch -> all 15 preserved, newest 5 first, duplicates removed
+        val oldArchive = (1..10).map { i ->
+            SmartAdviceItem(
+                id = "ai_old_$i",
+                category = SmartAdviceCategory.MAINTENANCE,
+                titleAr = "نصيحة قديمة رقم $i",
+                shortBannerAr = "ملخص قديم $i",
+                fullBodyAr = "تفاصيل قديمة $i",
+                isAiGenerated = true,
+                generatedAtMillis = 1_000L * i
+            )
+        }
+        val newBatch = listOf(
+            SmartAdviceItem(
+                id = "ai_new_1",
+                category = SmartAdviceCategory.VEHICLE_CARE,
+                titleAr = "نصيحة جديدة 1",
+                shortBannerAr = "ملخص جديد 1",
+                fullBodyAr = "تفاصيل جديدة 1",
+                isAiGenerated = true,
+                generatedAtMillis = 50_000L
+            ),
+            SmartAdviceItem(
+                id = "ai_new_2",
+                category = SmartAdviceCategory.MAINTENANCE,
+                titleAr = "نصيحة قديمة رقم 3", // duplicate of an older tip
+                shortBannerAr = "ملخص محدث 3",
+                fullBodyAr = "تفاصيل محدثة 3",
+                isAiGenerated = true,
+                generatedAtMillis = 50_001L
+            ),
+            SmartAdviceItem(
+                id = "ai_new_3",
+                category = SmartAdviceCategory.DRIVING_WEATHER,
+                titleAr = "نصيحة جديدة 3",
+                shortBannerAr = "ملخص جديد 3",
+                fullBodyAr = "تفاصيل جديدة 3",
+                isAiGenerated = true,
+                generatedAtMillis = 50_002L
+            ),
+            SmartAdviceItem(
+                id = "ai_new_4",
+                category = SmartAdviceCategory.COMMUNITY_REPORTS,
+                titleAr = "ملاحظة ملاك جديدة 4",
+                shortBannerAr = "ملخص ملاك 4",
+                fullBodyAr = "تفاصيل ملاك 4",
+                isAiGenerated = true,
+                isCommunityReport = true,
+                generatedAtMillis = 50_003L
+            ),
+            SmartAdviceItem(
+                id = "ai_new_5",
+                category = SmartAdviceCategory.VEHICLE_SPECS_ISSUES,
+                titleAr = "نصيحة جديدة 5",
+                shortBannerAr = "ملخص جديد 5",
+                fullBodyAr = "تفاصيل جديدة 5",
+                isAiGenerated = true,
+                generatedAtMillis = 50_004L
+            )
+        )
+
+        val merged = SmartVehicleLibrary.mergeAccumulatedPeriodicTips(
+            newBatch = newBatch,
+            existingArchive = oldArchive
+        )
+        assertEquals(14, merged.size) // 5 new + 9 non-duplicate old
+        assertEquals("نصيحة جديدة 1", merged.first().titleAr)
+        assertTrue(merged.any { it.titleAr == "نصيحة قديمة رقم 1" })
+        assertTrue(merged.any { it.titleAr == "نصيحة قديمة رقم 10" })
+
+        // 2. Archive cap retains up to 45 accumulated AI tips across multiple 3-day cycles
+        assertEquals(45, SmartVehicleLibrary.PERIODIC_TIPS_MAX_ARCHIVE_COUNT)
+        val largeArchive = (1..50).map { i ->
+            SmartAdviceItem(
+                id = "ai_cycle_$i",
+                category = SmartAdviceCategory.VEHICLE_CARE,
+                titleAr = "نصيحة أرشيف $i",
+                shortBannerAr = "ملخص $i",
+                fullBodyAr = "تفاصيل $i",
+                isAiGenerated = true
+            )
+        }
+        val capped = SmartVehicleLibrary.mergeAccumulatedPeriodicTips(
+            newBatch = newBatch,
+            existingArchive = largeArchive
+        )
+        assertEquals(45, capped.size)
+        assertEquals("نصيحة جديدة 1", capped.first().titleAr)
+        assertTrue(capped.any { it.titleAr == "نصيحة أرشيف 1" })
+
+        // 3. Uninitialized FirebaseApp exception maps to clean Arabic diagnostic message
+        val initError = IllegalStateException(
+            "Default FirebaseApp is not initialized in this process com.aistudio.havalh9.dashkx. Make sure to call FirebaseApp.initializeApp(Context) first."
+        )
+        val formatted = VehicleSmartAdvisorService.formatAiFailureMessageAr(initError)
+        assertEquals(VehicleSmartAdvisorService.FIREBASE_NOT_INITIALIZED_ERROR_AR, formatted)
+        assertTrue(formatted.contains("google-services.json"))
     }
 }

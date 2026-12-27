@@ -279,7 +279,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val audioEngine = CarAudioEngine(application, viewModelScope)
     private val connectivityMonitor = SystemConnectivityMonitor(application)
     private val obd2Manager = Obd2Manager(application, viewModelScope)
-    private val smartAdvisorService = VehicleSmartAdvisorService()
+    private val smartAdvisorService = VehicleSmartAdvisorService(application)
     private val athkarVoicePlayer = AthkarVoicePlayer(
         context = application,
         scope = viewModelScope,
@@ -2357,9 +2357,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     delay(intervalMins.coerceIn(5, 120) * 60_000L)
                     if (!isActive || !uiState.value.settings.smartTipsEnabled) break
                     if (activeSmartBannerFlow.value == null && !isSmartLibraryOpenFlow.value) {
-                        val shouldTryAi = uiState.value.settings.smartTipsAiAutoEnabled &&
-                            connectivityMonitor.state.value.isInternetConnected
-                        showNextSmartBannerNow(preferAiIfOnline = shouldTryAi)
+                        // Trigger 3-day 5-tip AI batch automatically if due while online,
+                        // and rotate smoothly through all accumulated new + old tips.
+                        if (connectivityMonitor.state.value.isInternetConnected) {
+                            refreshPeriodicSmartTips(force = false)
+                        }
+                        showNextSmartBannerNow(preferAiIfOnline = false)
                     }
                 }
             }
@@ -2680,7 +2683,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
         val readyWeather = current.weather as? WeatherUiState.Ready
         val topMaint = current.maintenanceCards.maxByOrNull { it.consumedPercent }
-        val recentSet = synchronized(recentSmartAdviceLock) { recentSmartAdviceIds.toSet() }
+        val fullCatalog = SmartVehicleLibrary.libraryItemsForVehicle(
+            vehicleModelId = current.settings.selectedVehicleModelId,
+            vinMake = current.settings.vinDecodedMake,
+            vinModel = current.settings.vinDecodedModel,
+            dynamicRefreshedTips = refreshedPeriodicTipsFlow.value
+        )
+        val recentSet = synchronized(recentSmartAdviceLock) {
+            val allIds = fullCatalog.map { it.id }.toSet()
+            // Once every tip (both newly generated AI tips and older saved/built-in tips) has been
+            // shown in the current pass, reset the cycle keeping only the last tip so old tips
+            // naturally repeat periodically without back-to-back duplication.
+            if (allIds.isNotEmpty() && allIds.all { it in recentSmartAdviceIds }) {
+                val lastShown = recentSmartAdviceIds.lastOrNull()
+                recentSmartAdviceIds.clear()
+                if (lastShown != null) {
+                    recentSmartAdviceIds.addLast(lastShown)
+                }
+            }
+            recentSmartAdviceIds.toSet()
+        }
         val chosen = SmartVehicleLibrary.selectContextualAdvice(
             vehicleModelId = current.settings.selectedVehicleModelId,
             engineTempC = tel.engineTempC,
@@ -2696,10 +2718,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             vinModel = current.settings.vinDecodedModel,
             dynamicRefreshedTips = refreshedPeriodicTipsFlow.value
         )
+        val maxHistorySize = (fullCatalog.size.coerceAtLeast(12)).coerceAtMost(80)
         synchronized(recentSmartAdviceLock) {
             recentSmartAdviceIds.remove(chosen.id)
             recentSmartAdviceIds.addLast(chosen.id)
-            while (recentSmartAdviceIds.size > 6) {
+            while (recentSmartAdviceIds.size > maxHistorySize) {
                 recentSmartAdviceIds.removeFirst()
             }
         }
@@ -2735,7 +2758,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
         }
 
-        // Wait until cold startup settles before checking 3-day automatic AI refresh
+        // Wait until cold startup settles before checking 3-day automatic AI refresh,
+        // and keep checking periodically (every 6h) in case the car head unit stays asleep without rebooting.
         viewModelScope.launch(Dispatchers.Default) {
             delay(5_500L)
             combine(
@@ -2743,9 +2767,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 prefsRepo.settingsFlow.map { currentPeriodicVehicleKey(it) }.distinctUntilChanged()
             ) { online, vehicleKey -> online to vehicleKey }
                 .distinctUntilChanged()
-                .collect { (online, _) ->
-                    if (online) {
-                        refreshPeriodicSmartTips(force = false)
+                .collectLatest { (online, _) ->
+                    if (!online) return@collectLatest
+                    while (isActive) {
+                        if (connectivityMonitor.state.value.isInternetConnected) {
+                            refreshPeriodicSmartTips(force = false)
+                        }
+                        delay(6L * 60L * 60L * 1_000L)
                     }
                 }
         }
@@ -2801,10 +2829,16 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             )
             when (result) {
                 is PeriodicTipsUiState.Success -> {
-                    refreshedPeriodicTipsFlow.value = result.items
-                    periodicTipsStateFlow.value = result
+                    val isSameVehicle = settings.periodicTipsVehicleKey.isBlank() ||
+                        settings.periodicTipsVehicleKey == currentVehicleKey
+                    val accumulated = SmartVehicleLibrary.mergeAccumulatedPeriodicTips(
+                        newBatch = result.items,
+                        existingArchive = if (isSameVehicle) refreshedPeriodicTipsFlow.value else emptyList()
+                    )
+                    refreshedPeriodicTipsFlow.value = accumulated
+                    periodicTipsStateFlow.value = result.copy(items = accumulated)
                     prefsRepo.savePeriodicSmartTips(
-                        json = SmartVehicleLibrary.serializeDynamicAdviceList(result.items),
+                        json = SmartVehicleLibrary.serializeDynamicAdviceList(accumulated),
                         refreshedAtMillis = result.refreshedAtMillis,
                         vehicleKey = currentVehicleKey,
                         modelUsed = result.modelUsed
@@ -2831,10 +2865,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                                 isBackgroundAutoRefresh = true
                             )
                             if (retryResult is PeriodicTipsUiState.Success) {
-                                refreshedPeriodicTipsFlow.value = retryResult.items
-                                periodicTipsStateFlow.value = retryResult
+                                val accumulated = SmartVehicleLibrary.mergeAccumulatedPeriodicTips(
+                                    newBatch = retryResult.items,
+                                    existingArchive = refreshedPeriodicTipsFlow.value
+                                )
+                                refreshedPeriodicTipsFlow.value = accumulated
+                                periodicTipsStateFlow.value = retryResult.copy(items = accumulated)
                                 prefsRepo.savePeriodicSmartTips(
-                                    json = SmartVehicleLibrary.serializeDynamicAdviceList(retryResult.items),
+                                    json = SmartVehicleLibrary.serializeDynamicAdviceList(accumulated),
                                     refreshedAtMillis = retryResult.refreshedAtMillis,
                                     vehicleKey = currentVehicleKey,
                                     modelUsed = retryResult.modelUsed
@@ -2906,6 +2944,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             aiAdviceStateFlow.value = finalState
             if (finalState is AiAdviceUiState.Success) {
                 selectedSmartAdviceFlow.value = finalState.advice
+                val currentSettings = uiState.value.settings
+                val mergedArchive = SmartVehicleLibrary.mergeAccumulatedPeriodicTips(
+                    newBatch = listOf(finalState.advice),
+                    existingArchive = refreshedPeriodicTipsFlow.value
+                )
+                refreshedPeriodicTipsFlow.value = mergedArchive
+                prefsRepo.savePeriodicSmartTips(
+                    json = SmartVehicleLibrary.serializeDynamicAdviceList(mergedArchive),
+                    refreshedAtMillis = currentSettings.periodicTipsLastRefreshMillis,
+                    vehicleKey = currentPeriodicVehicleKey(currentSettings),
+                    modelUsed = finalState.modelUsed
+                )
                 if (showAsBannerWhenReady) {
                     showSmartAdviceAsBanner(finalState.advice)
                 }

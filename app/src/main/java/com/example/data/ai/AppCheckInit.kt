@@ -17,16 +17,25 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+@Volatile
+private var appCheckInstalled: Boolean = false
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
-        if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+        val app = FirebaseApp.getApps(context).firstOrNull()
+            ?: FirebaseApp.initializeApp(context)
+        if (app == null) {
+            Log.e(
+                TAG,
+                "FirebaseApp initialization returned null; google-services.json resources (google_app_id) are missing from this APK."
+            )
+            return
         }
 
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val persistenceKey = app.persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
@@ -43,6 +52,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            appCheckInstalled = true
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
             val resId = context.resources.getIdentifier(
@@ -56,6 +66,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
+                    appCheckInstalled = true
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
                     Log.e(TAG, "recaptcha_site_key resource string is blank.")
@@ -66,5 +77,34 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         }
     } catch (e: Exception) {
         Log.e(TAG, "Failed to initialize Firebase App Check (${LogSanitizer.safeThrowableSummary(e)})")
+    }
+}
+
+/**
+ * Ensures the default FirebaseApp is initialized before executing any Firebase AI Logic request.
+ * Recovers gracefully on car head units where FirebaseInitProvider may have run before storage unlock,
+ * and returns false cleanly if google-services.json was omitted during an external CI build.
+ */
+fun ensureFirebaseAppInitialized(context: Context): Boolean {
+    return try {
+        val appContext = context.applicationContext ?: context
+        if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+            if (!appCheckInstalled) {
+                configureAppCheck(appContext, null)
+            }
+            true
+        } else {
+            val initialized = FirebaseApp.initializeApp(appContext)
+            if (initialized != null) {
+                configureAppCheck(appContext, null)
+                true
+            } else {
+                Log.e(TAG, "Default FirebaseApp could not be initialized (missing google-services.json resources).")
+                false
+            }
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "ensureFirebaseAppInitialized failed (${LogSanitizer.safeThrowableSummary(e)})")
+        false
     }
 }

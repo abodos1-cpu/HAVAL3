@@ -1108,7 +1108,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             lastDocumentAlertEpochDay = (prefs[Keys.LAST_DOC_ALERT_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
             travelRestReminderEnabled = prefs[Keys.TRAVEL_REST_ENABLED] ?: true,
             travelRestIntervalMinutes = (prefs[Keys.TRAVEL_REST_INTERVAL_MIN] ?: 120).coerceIn(30, 240),
-            periodicTipsJson = prefs[Keys.PERIODIC_TIPS_JSON].orEmpty().take(65_536),
+            periodicTipsJson = prefs[Keys.PERIODIC_TIPS_JSON].orEmpty().take(131_072),
             periodicTipsLastRefreshMillis = (prefs[Keys.PERIODIC_TIPS_LAST_REFRESH_MS] ?: 0L).coerceAtLeast(0L),
             periodicTipsVehicleKey = prefs[Keys.PERIODIC_TIPS_VEHICLE_KEY].orEmpty().trim().take(140),
             periodicTipsModelUsed = prefs[Keys.PERIODIC_TIPS_MODEL_USED].orEmpty().trim().take(48),
@@ -2263,7 +2263,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         vehicleKey: String,
         modelUsed: String
     ) {
-        val boundedJson = json.take(65_536)
+        val boundedJson = json.take(131_072)
         val safeTime = refreshedAtMillis.coerceAtLeast(0L)
         val safeKey = vehicleKey.trim().take(140)
         val safeModel = modelUsed.trim().take(48)

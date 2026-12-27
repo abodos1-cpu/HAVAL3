@@ -1,5 +1,6 @@
 package com.example.data.ai
 
+import android.content.Context
 import android.util.Log
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
@@ -104,7 +105,18 @@ data class VehicleAdvicePromptContext(
     val vinCountry: String = ""
 )
 
-class VehicleSmartAdvisorService {
+class VehicleSmartAdvisorService(
+    private val appContext: Context? = null
+) {
+
+    private fun ensureFirebaseReadyErrorAr(): String? {
+        val ctx = appContext ?: return null
+        return if (ensureFirebaseAppInitialized(ctx)) {
+            null
+        } else {
+            FIREBASE_NOT_INITIALIZED_ERROR_AR
+        }
+    }
 
     private val adviceSchema = Schema.obj(
         properties = mapOf(
@@ -140,7 +152,7 @@ class VehicleSmartAdvisorService {
                         "verificationNoteAr" to Schema.string(description = "ملاحظة تحقق للمستخدم تتضمن عبارة (أرجو التأكد والبحث للتأكيد) لكل ملاحظة ملاك")
                     )
                 ),
-                description = "قائمة تحتوي على 6 نصائح متجددة على الأقل (حد أدنى 5 نصائح): تشمل نصائح عامة وصيانة وقائية + 2 إلى 3 ملاحظات متكررة من ملاك نفس الطراز على السوشال ميديا"
+                description = "قائمة تحتوي على 5 نصائح عربية جديدة ومختلفة تماماً عن النصائح السابقة: تشمل 3 إلى 4 نصائح صيانة وعناية وقيادة + 1 إلى 2 ملاحظات متكررة من ملاك نفس الطراز"
             )
         )
     )
@@ -412,6 +424,7 @@ class VehicleSmartAdvisorService {
         ctx: VehicleAdvicePromptContext,
         onStreamingChunk: (String) -> Unit
     ): AiAdviceUiState = withContext(Dispatchers.IO) {
+        ensureFirebaseReadyErrorAr()?.let { return@withContext AiAdviceUiState.Error(it) }
         val prompt = buildStructuredPrompt(ctx)
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
@@ -444,6 +457,7 @@ class VehicleSmartAdvisorService {
     suspend fun generateVehicleSpecsReport(
         ctx: VehicleAdvicePromptContext
     ): VehicleSpecsUiState = withContext(Dispatchers.IO) {
+        ensureFirebaseReadyErrorAr()?.let { return@withContext VehicleSpecsUiState.Error(it) }
         val prompt = buildSpecsReportPrompt(ctx)
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
@@ -481,6 +495,7 @@ class VehicleSmartAdvisorService {
         if (!ObdDtcCatalog.isValidDtcCode(code)) {
             return@withContext ObdDtcAiExplainUiState.Error("صيغة كود العطل غير صحيحة (مثال صحيح: P0420 أو P0300).")
         }
+        ensureFirebaseReadyErrorAr()?.let { return@withContext ObdDtcAiExplainUiState.Error(it) }
         val prompt = buildDtcExplainPrompt(code, offlineEntry, ctx)
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
@@ -514,6 +529,7 @@ class VehicleSmartAdvisorService {
         nowMillis: Long = System.currentTimeMillis(),
         isBackgroundAutoRefresh: Boolean = false
     ): PeriodicTipsUiState = withContext(Dispatchers.IO) {
+        ensureFirebaseReadyErrorAr()?.let { return@withContext PeriodicTipsUiState.Error(it) }
         val prompt = buildPeriodicTipsBatchPrompt(ctx, previousTitles, nowMillis)
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
@@ -677,11 +693,11 @@ class VehicleSmartAdvisorService {
         val cleanedPrev = previousTitles
             .map { sanitizePromptField(it, 80) }
             .filter { it.isNotBlank() }
-            .take(8)
+            .take(24)
 
         return buildString {
-            appendLine("أنت تعدّ حزمة «التحديث الدوري كل 3 أيام» لقسم المستشار الذكي والصيانة (الدورة رقم #$cycleIndex).")
-            appendLine("المطلوب توليد 6 عناصر عربية متجددة ومفيدة جداً (الحد الأدنى الإلزامي 5 عناصر) ومخصّصة للسيارة التالية:")
+            appendLine("أنت تعدّ دفعة «التحديث التلقائي كل 3 أيام» لقسم المكتبة الذكية والصيانة (الدورة رقم #$cycleIndex).")
+            appendLine("المطلوب توليد 5 نصائح عربية جديدة ومختلفة تماماً ومخصّصة للسيارة التالية (النصائح القديمة ستبقى محفوظة في المكتبة، لذا قدّم 5 أفكار جديدة كلياً):")
             appendLine("- السيارة: $safeVehicleName ($safeModelId)")
             if (safeVin.isNotBlank()) appendLine("- رقم الشاصي (VIN): $safeVin")
             val vinIdentity = listOf(safeVinMake, safeVinModel, safeVinYear, safeVinEngine).filter { it.isNotBlank() }
@@ -690,21 +706,24 @@ class VehicleSmartAdvisorService {
             appendLine("- حرارة المحرك: ${ctx.engineTempC}°C | حرارة القير: ${ctx.gearboxTempC}°C | أقل ضغط إطارات: ${ctx.minTirePsi} PSI")
             appendLine("- حالة الصيانة الأعلى استهلاكاً: $safeMaint")
             appendLine()
-            appendLine("توزيع العناصر الـ 6 المطلوبة:")
-            appendLine("أولاً (3 إلى 4 نصائح): نصائح عامة وصيانة وقائية وعناية بالسيارة وقيادة آمنة متجددة ومختلفة عن النصائح التقليدية المكررة، ومناسبة للممشى الحالي والأجواء الخليجية.")
-            appendLine("ثانياً (2 إلى 3 ملاحظات متكررة من ملاك السيارة في السوشال ميديا والمنتديات وقروبات الملاك):")
-            appendLine("  - اجمع أشهر المشاكل أو نقاط الضعف الميكانيكية/البلاستيكية/الحساسات التي أجمع وتكرر حديث ملاك هذا الطراز وسنة الصنع عنها على السوشال ميديا وتحتاج فحصاً أو استبدالاً وقائياً ضمن الصيانة (مثال توضيحي: في هافال H9 2022 يتكرر حديث الملاك عن كوع الماء البلاستيكي خلف المكينة المعرض للتشقق والكسر، ومثلها في باقي الطرازات حسب مشاكلها المعروفة فعلاً بين الملاك).")
+            appendLine("توزيع الـ 5 نصائح الجديدة المطلوبة:")
+            appendLine("أولاً (3 إلى 4 نصائح): نصائح عامة وصيانة وقائية وعناية بالسيارة وقيادة آمنة متجددة ومختلفة، ومناسبة للممشى الحالي والأجواء الخليجية.")
+            appendLine("ثانياً (1 إلى 2 ملاحظة متكررة من ملاك السيارة في السوشال ميديا والمنتديات وقروبات الملاك):")
+            appendLine("  - اجمع أشهر المشاكل أو نقاط الضعف الميكانيكية/البلاستيكية/الحساسات التي أجمع وتكرر حديث ملاك هذا الطراز وسنة الصنع عنها على السوشال ميديا وتحتاج فحصاً أو استبدالاً وقائياً ضمن الصيانة.")
             appendLine("  - لا تختلق عيوباً غير معروفة؛ اقتصر على الملاحظات المتكررة المعروفة فعلاً بين ملاك هذا الطراز أو فئة محركه.")
             appendLine("  - لكل ملاحظة ملاك: اجعل categoryId = \"community_reports\" و isCommunityReport = true، واكتب بوضوح داخل fullBodyAr و verificationNoteAr العبارة الإلزامية التالية نصاً: «أرجو التأكد والبحث للتأكيد».")
             if (cleanedPrev.isNotEmpty()) {
                 appendLine()
-                appendLine("تجنّب تكرار هذه العناوين التي ظهرت في الدورة السابقة وقدّم زوايا ونصائح جديدة:")
+                appendLine("ممنوع تكرار هذه العناوين المحفوظة مسبقاً في أرشيف المكتبة — قدّم 5 زوايا وعناوين جديدة تماماً:")
                 cleanedPrev.forEach { appendLine("- $it") }
             }
         }
     }
 
     companion object {
+        internal const val FIREBASE_NOT_INITIALIZED_ERROR_AR =
+            "تعذر تهيئة خدمة الذكاء الاصطناعي في هذه النسخة من التطبيق بسبب نقص إعدادات Firebase (google-services.json) أثناء البناء. أعد البناء من AI Studio أو أضف سر GOOGLE_SERVICES_JSON_BASE64 في GitHub."
+
         internal fun sanitizePromptField(raw: String, maxLen: Int): String {
             return raw
                 .replace(Regex("[\\r\\n\\t\\p{Cntrl}]"), " ")
@@ -894,6 +913,11 @@ class VehicleSmartAdvisorService {
             val causes = generateSequence<Throwable>(e) { it.cause }.take(6).toList()
             val combinedMessages = causes.joinToString(" | ") { it.message.orEmpty() }.lowercase()
 
+            if (combinedMessages.contains("default firebaseapp is not initialized") ||
+                combinedMessages.contains("firebaseapp.initializeapp")
+            ) {
+                return FIREBASE_NOT_INITIALIZED_ERROR_AR
+            }
             if (combinedMessages.contains("app check") ||
                 combinedMessages.contains("appcheck") ||
                 Regex("\\b403\\b").containsMatchIn(combinedMessages)

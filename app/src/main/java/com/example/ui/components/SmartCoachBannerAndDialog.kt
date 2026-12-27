@@ -1464,7 +1464,7 @@ private fun PeriodicTipsRefreshStatusCard(
                     )
                     Column {
                         Text(
-                            text = "تحديث النصائح كل 3 أيام + ملاحظات ملاك السيارة",
+                            text = "توليد تلقائي بالذكاء الاصطناعي: 5 نصائح جديدة كل 3 أيام",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                             color = textColors.heading
                         )
@@ -1517,10 +1517,10 @@ private fun PeriodicTipsRefreshStatusCard(
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = if (cachedCount >= SmartVehicleLibrary.PERIODIC_TIPS_MIN_COUNT) {
-                            "$cachedCount نصائح محدّثة جاهزة"
+                        text = if (cachedCount > 0) {
+                            "$cachedCount نصيحة ذكية محفوظة (القديم يبقى ويتكرر)"
                         } else {
-                            "5+ نصائح متجددة كل 3 أيام"
+                            "5 نصائح جديدة كل 3 أيام (القديم يبقى ويتكرر)"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = StatusOptimal,

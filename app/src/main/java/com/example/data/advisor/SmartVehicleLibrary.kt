@@ -68,7 +68,10 @@ object SmartVehicleLibrary {
     const val ATHKAR_TRAVEL_TEXT = "اللهم إنا نسألك في سفرنا هذا البر والتقوى، ومن العمل ما ترضى، اللهم هون علينا سفرنا هذا واطوِ عنا بعده"
     const val HOME_RADIUS_METERS = 250.0
     const val PERIODIC_TIPS_REFRESH_INTERVAL_MS = 3L * 24L * 60L * 60L * 1_000L
+    const val PERIODIC_TIPS_NEW_BATCH_COUNT = 5
     const val PERIODIC_TIPS_MIN_COUNT = 5
+    const val PERIODIC_TIPS_MAX_ARCHIVE_COUNT = 45
+    const val PERIODIC_TIPS_MAX_JSON_CHARS = 131_072
     const val REQUIRED_VERIFICATION_PHRASE_AR = "أرجو التأكد والبحث للتأكيد"
     const val COMMUNITY_VERIFICATION_DISCLAIMER_AR =
         "ملاحظة متكررة من تجارب ملاك السيارة على السوشال ميديا — أرجو التأكد والبحث للتأكيد ومراجعة فني مختص قبل التغيير."
@@ -154,9 +157,32 @@ object SmartVehicleLibrary {
         }
     }
 
+    /**
+     * Merges a newly generated AI batch (5 fresh tips every 3 days, or a manual AI tip) at the top
+     * while preserving all previous AI-generated tips so older advice stays in the library and
+     * continues rotating periodically without duplicates.
+     */
+    fun mergeAccumulatedPeriodicTips(
+        newBatch: List<SmartAdviceItem>,
+        existingArchive: List<SmartAdviceItem>,
+        maxArchiveSize: Int = PERIODIC_TIPS_MAX_ARCHIVE_COUNT
+    ): List<SmartAdviceItem> {
+        val seenTitles = HashSet<String>()
+        val result = ArrayList<SmartAdviceItem>(maxArchiveSize.coerceAtLeast(1))
+        for (item in newBatch + existingArchive) {
+            val normalizedTitle = item.titleAr.trim().lowercase().replace(Regex("\\s+"), " ")
+            if (normalizedTitle.isEmpty()) continue
+            if (seenTitles.add(normalizedTitle)) {
+                result.add(item)
+                if (result.size >= maxArchiveSize) break
+            }
+        }
+        return result
+    }
+
     fun serializeDynamicAdviceList(items: List<SmartAdviceItem>): String {
         val arr = JSONArray()
-        items.take(12).forEach { item ->
+        items.take(PERIODIC_TIPS_MAX_ARCHIVE_COUNT).forEach { item ->
             val obj = JSONObject().apply {
                 put("id", item.id.take(80))
                 put("categoryId", item.category.id)
@@ -178,11 +204,11 @@ object SmartVehicleLibrary {
 
     fun deserializeDynamicAdviceList(rawJson: String): List<SmartAdviceItem> {
         val trimmed = rawJson.trim()
-        if (trimmed.isEmpty() || trimmed.length > 65_536) return emptyList()
+        if (trimmed.isEmpty() || trimmed.length > PERIODIC_TIPS_MAX_JSON_CHARS) return emptyList()
         return try {
             val arr = JSONArray(trimmed)
             buildList {
-                val limit = arr.length().coerceAtMost(12)
+                val limit = arr.length().coerceAtMost(PERIODIC_TIPS_MAX_ARCHIVE_COUNT)
                 for (i in 0 until limit) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val title = obj.optString("titleAr", "").trim().take(140)
@@ -693,6 +719,9 @@ object SmartVehicleLibrary {
             catalog.firstOrNull { it.id == priorityId }?.let { return it }
         }
 
+        // First cycle through unseen accumulated AI tips (newest 5 first, then older archived batches),
+        // then cycle through unseen built-in vehicle/general tips; once the entire pool has been seen,
+        // the caller resets the cycle so both older and newer tips keep repeating periodically.
         val unseenDynamic = dynamicRefreshedTips.filterNot { it.id in recentlyShownIds }
         if (unseenDynamic.isNotEmpty()) {
             return unseenDynamic.first()
