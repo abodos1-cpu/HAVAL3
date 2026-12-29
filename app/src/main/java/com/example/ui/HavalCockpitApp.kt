@@ -1608,6 +1608,7 @@ private fun OffRoadFullScreenHost(
     val fuelMultiplier by viewModel.offRoadFuelMultiplier.collectAsStateWithLifecycle()
     val phoneBridgeState by viewModel.phoneTiltBridgeState.collectAsStateWithLifecycle()
     val bluetoothTiltState by viewModel.bluetoothTiltSensorState.collectAsStateWithLifecycle()
+    val offRoadCalibrationState by viewModel.offRoadCalibrationState.collectAsStateWithLifecycle()
     var showInclinometerHub by remember { mutableStateOf(false) }
 
     val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
@@ -1658,10 +1659,9 @@ private fun OffRoadFullScreenHost(
         onExitToNormalMode = onExitToNormalMode,
         onToggleNightVision = viewModel::setOffRoadNightVisionEnabled,
         onToggleSandTireMode = viewModel::setOffRoadSandTireModeEnabled,
-        onToggleTiltAudioAlarm = viewModel::setOffRoadTiltAudioAlarmEnabled,
+        onToggleTiltAudioAlarm = viewModel::setInclinometerAudibleAlertEnabled,
         onCalibrateZero = {
             viewModel.calibrateOffRoadTiltNow()
-            Toast.makeText(context, "تم تصفير الميزان على الوضع الحالي ✓", Toast.LENGTH_SHORT).show()
         },
         onResetPeakTilt = viewModel::resetOffRoadPeakTilt,
         onCycleInclinometerMountMode = {
@@ -1703,6 +1703,7 @@ private fun OffRoadFullScreenHost(
         onChangeManualFuelPercent = viewModel::setOffRoadManualFuelPercent,
         onChangeTankLiters = viewModel::setOffRoadTankLiters,
         onChangeFuelMultiplier = viewModel::setOffRoadFuelMultiplier,
+        calibrationState = offRoadCalibrationState,
         modifier = modifier
     )
 
@@ -1717,7 +1718,6 @@ private fun OffRoadFullScreenHost(
             onDismiss = { showInclinometerHub = false },
             onCalibrateZero = {
                 viewModel.calibrateOffRoadTiltNow()
-                Toast.makeText(context, "تم تصفير الميزان على الوضع الحالي ✓", Toast.LENGTH_SHORT).show()
             },
             onSelectPreferredMode = viewModel::setOffRoadInclinometerPreferredMode,
             onSelectMountMode = viewModel::setOffRoadInclinometerMountMode,
@@ -1742,7 +1742,23 @@ private fun OffRoadFullScreenHost(
             onStartBluetoothBleScan = viewModel::startBluetoothTiltBleScan,
             onStopBluetoothBleScan = viewModel::stopBluetoothTiltBleScan,
             onConnectBluetoothDevice = viewModel::connectBluetoothTiltDevice,
-            onDisconnectBluetoothDevice = viewModel::disconnectBluetoothTiltDevice
+            onDisconnectBluetoothDevice = viewModel::disconnectBluetoothTiltDevice,
+            swapAxes = state.settings.inclinometerSwapAxes,
+            invertPitch = state.settings.inclinometerInvertPitch,
+            invertRoll = state.settings.inclinometerInvertRoll,
+            rollWarningDeg = state.settings.inclinometerRollWarningDeg,
+            rollDangerDeg = state.settings.inclinometerRollDangerDeg,
+            pitchDangerDeg = state.settings.inclinometerPitchDangerDeg,
+            audibleAlertEnabled = state.settings.inclinometerAudibleAlertEnabled,
+            calibrationState = offRoadCalibrationState,
+            onToggleSwapAxes = viewModel::setInclinometerSwapAxes,
+            onToggleInvertPitch = viewModel::setInclinometerInvertPitch,
+            onToggleInvertRoll = viewModel::setInclinometerInvertRoll,
+            onChangeRollWarningDeg = viewModel::setInclinometerRollWarningDeg,
+            onChangeRollDangerDeg = viewModel::setInclinometerRollDangerDeg,
+            onChangePitchDangerDeg = viewModel::setInclinometerPitchDangerDeg,
+            onToggleAudibleAlert = viewModel::setInclinometerAudibleAlertEnabled,
+            onConnectLastSavedBluetoothDevice = viewModel::connectLastSavedBluetoothTiltDevice
         )
     }
 }

@@ -146,6 +146,54 @@ class RoadHazardVoiceAnnouncer(
         }
     }
 
+    fun announceRolloverDanger(spokenArabic: String) {
+        if (isReleased.get() || isAthkarBusy()) return
+        val cleanText = spokenArabic.trim()
+        if (cleanText.isEmpty()) return
+
+        ensureTtsInitialized()
+
+        scope.launch(Dispatchers.Default) {
+            if (isReleased.get() || isAthkarBusy()) return@launch
+            requestDuckFocus()
+            onSpeechDuckActive(true)
+
+            synchronized(toneLock) {
+                runCatching {
+                    val gen = toneGenerator ?: ToneGenerator(AudioManager.STREAM_ALARM, 95).also {
+                        toneGenerator = it
+                    }
+                    gen.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 420)
+                }
+            }
+
+            if (isTtsReady && isArabicAvailable && !isAthkarBusy()) {
+                delay(260L)
+                val spoke = synchronized(ttsLock) {
+                    val engine = tts
+                    if (engine != null && !isReleased.get()) {
+                        runCatching {
+                            engine.speak(
+                                cleanText,
+                                TextToSpeech.QUEUE_FLUSH,
+                                null,
+                                "offroad_rollover_${System.currentTimeMillis()}"
+                            ) == TextToSpeech.SUCCESS
+                        }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                }
+                if (spoke) {
+                    scheduleSafetyRelease(4_500L)
+                    return@launch
+                }
+            }
+
+            scheduleSafetyRelease(950L)
+        }
+    }
+
     fun playSavedConfirmationChime() {
         if (isReleased.get() || isAthkarBusy()) return
         scope.launch(Dispatchers.Default) {

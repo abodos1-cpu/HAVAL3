@@ -3,6 +3,8 @@ package com.example.data.telemetry
 import com.example.data.preferences.CockpitPreferencesRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,19 +16,33 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+data class InclinometerCalibrationState(
+    val isCalibrating: Boolean = false,
+    val progress: Float = 0f,
+    val sampleCount: Int = 0,
+    val statusTextAr: String = ""
+)
+
 /**
  * Self-contained controller for Off-Road 4x4 state and calculations:
  * waypoints, offline GPS breadcrumb trail, fuel guard tracking, incline peaks,
- * sand-exit deflation reminder, and checklist state.
+ * 2-second averaged 3D/angular calibration, sand-exit deflation reminder, and checklist state.
  */
 class OffRoadStateController(
     private val scope: CoroutineScope,
     private val prefsRepo: CockpitPreferencesRepository,
     private val telemetryState: StateFlow<VehicleTelemetryState>,
     private val onPlayTiltWarningBeep: () -> Unit,
-    private val onSandExitReminderTriggered: () -> Unit
+    private val onSandExitReminderTriggered: () -> Unit,
+    private val provideLatestDisplayGravityVector: () -> FloatArray? = { null },
+    private val onApply3DCalibrationToTelemetry: (Float, Float, Float) -> Unit = { _, _, _ -> },
+    private val onTiltDangerAlert: (TiltDangerKind) -> Unit = { onPlayTiltWarningBeep() }
 ) {
     private val isOffRoadModeActiveFlow = MutableStateFlow(false)
+
+    private val calibrationStateFlow = MutableStateFlow(InclinometerCalibrationState())
+    val calibrationState: StateFlow<InclinometerCalibrationState> = calibrationStateFlow.asStateFlow()
+    private var calibrationJob: Job? = null
 
     private val waypointsFlow = MutableStateFlow<List<OffRoadWaypoint>>(emptyList())
     val waypoints: StateFlow<List<OffRoadWaypoint>> = waypointsFlow.asStateFlow()
@@ -93,7 +109,12 @@ class OffRoadStateController(
     private data class OffRoadTrackingConfig(
         val pitchOffsetDeg: Float,
         val rollOffsetDeg: Float,
-        val tiltAlarmEnabled: Boolean,
+        val swapAxes: Boolean,
+        val invertPitch: Boolean,
+        val invertRoll: Boolean,
+        val rollDangerDeg: Float,
+        val pitchDangerDeg: Float,
+        val audibleAlertEnabled: Boolean,
         val trailRecordingEnabled: Boolean
     )
 
@@ -140,7 +161,12 @@ class OffRoadStateController(
                     OffRoadTrackingConfig(
                         pitchOffsetDeg = s.offRoadPitchOffsetDeg,
                         rollOffsetDeg = s.offRoadRollOffsetDeg,
-                        tiltAlarmEnabled = s.offRoadTiltAudioAlarmEnabled,
+                        swapAxes = s.inclinometerSwapAxes,
+                        invertPitch = s.inclinometerInvertPitch,
+                        invertRoll = s.inclinometerInvertRoll,
+                        rollDangerDeg = s.inclinometerRollDangerDeg,
+                        pitchDangerDeg = s.inclinometerPitchDangerDeg,
+                        audibleAlertEnabled = s.inclinometerAudibleAlertEnabled && s.offRoadTiltAudioAlarmEnabled,
                         trailRecordingEnabled = s.offRoadTrailRecordingEnabled
                     )
                 }
@@ -155,8 +181,18 @@ class OffRoadStateController(
             }.collect { (telemetry, cfg, offRoadActive) ->
                 val now = System.currentTimeMillis()
 
-                val calPitch = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - cfg.pitchOffsetDeg))
-                val calRoll = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - cfg.rollOffsetDeg))
+                val (calPitchSigned, calRollSigned) = OffRoadInclinometerMath.resolveCalibratedAndTransformedTilt(
+                    rawPitchDeg = telemetry.pitchDeg,
+                    rawRollDeg = telemetry.rollDeg,
+                    isUsing3DGravityCalibration = telemetry.isUsing3DGravityCalibration,
+                    pitchOffsetDeg = cfg.pitchOffsetDeg,
+                    rollOffsetDeg = cfg.rollOffsetDeg,
+                    swapAxes = cfg.swapAxes,
+                    invertPitch = cfg.invertPitch,
+                    invertRoll = cfg.invertRoll
+                )
+                val calPitch = abs(calPitchSigned)
+                val calRoll = abs(calRollSigned)
                 if (calPitch > peakPitchDegFlow.value) {
                     peakPitchDegFlow.value = calPitch
                 }
@@ -164,11 +200,17 @@ class OffRoadStateController(
                     peakRollDegFlow.value = calRoll
                 }
 
-                // Audio danger warning when active in Off-Road mode and tilt >= 25 deg
-                if (offRoadActive && cfg.tiltAlarmEnabled && maxOf(calPitch, calRoll) >= 25f) {
-                    if (now - lastTiltBeepMillis >= 4_000L) {
+                // Voice + tone rollover/pitch danger warning when active in Off-Road mode (6-second cooldown)
+                val dangerKind = OffRoadNavigationMath.evaluateTiltDangerKind(
+                    pitchDeg = calPitchSigned,
+                    rollDeg = calRollSigned,
+                    rollDangerDeg = cfg.rollDangerDeg,
+                    pitchDangerDeg = cfg.pitchDangerDeg
+                )
+                if (offRoadActive && cfg.audibleAlertEnabled && dangerKind != TiltDangerKind.NONE) {
+                    if (now - lastTiltBeepMillis >= 6_000L) {
                         lastTiltBeepMillis = now
-                        onPlayTiltWarningBeep()
+                        onTiltDangerAlert(dangerKind)
                     }
                 }
 
@@ -261,15 +303,97 @@ class OffRoadStateController(
     }
 
     fun calibrateOffRoadTiltNow() {
-        val tel = telemetryState.value
-        scope.launch {
-            prefsRepo.setOffRoadCalibration(tel.pitchDeg, tel.rollDeg)
+        calibrationJob?.cancel()
+        calibrationJob = scope.launch(Dispatchers.Default) {
+            val totalSamples = 25
+            val stepDelayMs = 80L // 25 * 80ms = 2.0 seconds averaging window
+            var sumGx = 0.0
+            var sumGy = 0.0
+            var sumGz = 0.0
+            var gravitySamples = 0
+            var sumPitch = 0.0
+            var sumRoll = 0.0
+            var angleSamples = 0
+
+            val initialSource = telemetryState.value.inclinometerSource
+            val isExternalOrGps = initialSource == InclinometerSource.EXTERNAL_BLUETOOTH_IMU ||
+                initialSource == InclinometerSource.PHONE_WIFI_BRIDGE ||
+                initialSource == InclinometerSource.GPS_SLOPE_FALLBACK
+
+            calibrationStateFlow.value = InclinometerCalibrationState(
+                isCalibrating = true,
+                progress = 0.04f,
+                sampleCount = 0,
+                statusTextAr = "جاري التصفير... ثبت السيارة"
+            )
+
+            for (i in 1..totalSamples) {
+                val tel = telemetryState.value
+                if (!isExternalOrGps) {
+                    val gVec = provideLatestDisplayGravityVector()
+                    if (gVec != null && gVec.size >= 3 &&
+                        gVec[0].isFinite() && gVec[1].isFinite() && gVec[2].isFinite()
+                    ) {
+                        sumGx += gVec[0].toDouble()
+                        sumGy += gVec[1].toDouble()
+                        sumGz += gVec[2].toDouble()
+                        gravitySamples++
+                    }
+                }
+                if (tel.pitchDeg.isFinite() && tel.rollDeg.isFinite()) {
+                    sumPitch += tel.pitchDeg.toDouble()
+                    sumRoll += tel.rollDeg.toDouble()
+                    angleSamples++
+                }
+
+                val progress = i.toFloat() / totalSamples.toFloat()
+                calibrationStateFlow.value = InclinometerCalibrationState(
+                    isCalibrating = true,
+                    progress = progress,
+                    sampleCount = i,
+                    statusTextAr = "جاري التصفير... ثبت السيارة (${(progress * 100f).roundToInt()}%)"
+                )
+                if (i < totalSamples) {
+                    delay(stepDelayMs)
+                }
+            }
+
+            if (!isExternalOrGps && gravitySamples >= 5) {
+                val avgGx = (sumGx / gravitySamples).toFloat()
+                val avgGy = (sumGy / gravitySamples).toFloat()
+                val avgGz = (sumGz / gravitySamples).toFloat()
+                onApply3DCalibrationToTelemetry(avgGx, avgGy, avgGz)
+                prefsRepo.setOffRoad3DCalibration(avgGx, avgGy, avgGz)
+                prefsRepo.setOffRoadCalibration(0f, 0f)
+            } else if (angleSamples > 0) {
+                val avgPitch = (sumPitch / angleSamples).toFloat()
+                val avgRoll = (sumRoll / angleSamples).toFloat()
+                if (!isExternalOrGps) {
+                    onApply3DCalibrationToTelemetry(0f, 0f, 0f)
+                    prefsRepo.setOffRoad3DCalibration(0f, 0f, 0f)
+                }
+                prefsRepo.setOffRoadCalibration(avgPitch, avgRoll)
+            }
+
+            calibrationStateFlow.value = InclinometerCalibrationState(
+                isCalibrating = false,
+                progress = 1f,
+                sampleCount = totalSamples,
+                statusTextAr = "تم التصفير بدقة (متوسط ثانيتين) ✓"
+            )
+            delay(2_000L)
+            calibrationStateFlow.value = InclinometerCalibrationState()
         }
     }
 
     fun resetOffRoadCalibration() {
+        calibrationJob?.cancel()
+        calibrationJob = null
+        calibrationStateFlow.value = InclinometerCalibrationState()
+        onApply3DCalibrationToTelemetry(0f, 0f, 0f)
         scope.launch {
             prefsRepo.setOffRoadCalibration(0f, 0f)
+            prefsRepo.setOffRoad3DCalibration(0f, 0f, 0f)
         }
     }
 

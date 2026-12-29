@@ -19,6 +19,12 @@ enum class TiltSafetyLevel(val labelAr: String) {
     DANGER("خطر — ميلان حاد!")
 }
 
+enum class TiltDangerKind(val spokenAlertAr: String) {
+    NONE(""),
+    ROLL_DANGER("تحذير: ميلان جانبي خطر"),
+    PITCH_DANGER("تحذير: انحدار شديد")
+}
+
 data class OffRoadWaypointResult(
     val distanceMeters: Double,
     val bearingDeg: Float,
@@ -173,6 +179,44 @@ object OffRoadNavigationMath {
             maxTilt >= 25f -> TiltSafetyLevel.DANGER
             maxTilt >= 15f -> TiltSafetyLevel.CAUTION
             else -> TiltSafetyLevel.SAFE
+        }
+    }
+
+    fun evaluateTiltSafety(
+        pitchDeg: Float,
+        rollDeg: Float,
+        rollWarningDeg: Float,
+        rollDangerDeg: Float,
+        pitchDangerDeg: Float
+    ): TiltSafetyLevel {
+        val safeRollWarn = rollWarningDeg.coerceIn(10f, 35f)
+        val safeRollDanger = rollDangerDeg.coerceIn(safeRollWarn + 2f, 42f)
+        val safePitchDanger = pitchDangerDeg.coerceIn(15f, 42f)
+        val safePitchWarn = (safePitchDanger * 0.72f).coerceIn(12f, safePitchDanger - 2f)
+
+        val absRoll = abs(clampTiltDeg(rollDeg))
+        val absPitch = abs(clampTiltDeg(pitchDeg))
+        return when {
+            absRoll >= safeRollDanger || absPitch >= safePitchDanger -> TiltSafetyLevel.DANGER
+            absRoll >= safeRollWarn || absPitch >= safePitchWarn -> TiltSafetyLevel.CAUTION
+            else -> TiltSafetyLevel.SAFE
+        }
+    }
+
+    fun evaluateTiltDangerKind(
+        pitchDeg: Float,
+        rollDeg: Float,
+        rollDangerDeg: Float = 28f,
+        pitchDangerDeg: Float = 30f
+    ): TiltDangerKind {
+        val safeRollDanger = rollDangerDeg.coerceIn(15f, 42f)
+        val safePitchDanger = pitchDangerDeg.coerceIn(15f, 42f)
+        val absRoll = abs(clampTiltDeg(rollDeg))
+        val absPitch = abs(clampTiltDeg(pitchDeg))
+        return when {
+            absRoll >= safeRollDanger -> TiltDangerKind.ROLL_DANGER
+            absPitch >= safePitchDanger -> TiltDangerKind.PITCH_DANGER
+            else -> TiltDangerKind.NONE
         }
     }
 

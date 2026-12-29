@@ -569,6 +569,19 @@ data class CockpitSettings(
     // Off-road inclinometer calibration, multi-waypoints, sand tire mode, night vision & offline trail
     val offRoadPitchOffsetDeg: Float = 0f,
     val offRoadRollOffsetDeg: Float = 0f,
+    val offRoadRefGx: Float = 0f,
+    val offRoadRefGy: Float = 0f,
+    val offRoadRefGz: Float = 0f,
+    val inclinometerSwapAxes: Boolean = false,
+    val inclinometerInvertPitch: Boolean = false,
+    val inclinometerInvertRoll: Boolean = false,
+    val inclinometerRollWarningDeg: Float = 20f,
+    val inclinometerRollDangerDeg: Float = 28f,
+    val inclinometerPitchDangerDeg: Float = 30f,
+    val inclinometerAudibleAlertEnabled: Boolean = true,
+    val btTiltLastDeviceAddress: String = "",
+    val btTiltLastDeviceName: String = "",
+    val btTiltLastDeviceIsBle: Boolean = false,
     val campLatitude: Double? = null,
     val campLongitude: Double? = null,
     val campLabelAr: String = "موقع المخيم / السيارة",
@@ -777,6 +790,19 @@ class CockpitPreferencesRepository(private val context: Context) {
         val OFFROAD_SAND_TIRE_MODE = booleanPreferencesKey("offroad_sand_tire_mode")
         val OFFROAD_NIGHT_VISION = booleanPreferencesKey("offroad_night_vision")
         val OFFROAD_TILT_AUDIO_ALARM = booleanPreferencesKey("offroad_tilt_audio_alarm")
+        val OFFROAD_REF_GX = floatPreferencesKey("offroad_ref_gx")
+        val OFFROAD_REF_GY = floatPreferencesKey("offroad_ref_gy")
+        val OFFROAD_REF_GZ = floatPreferencesKey("offroad_ref_gz")
+        val INCLINOMETER_SWAP_AXES = booleanPreferencesKey("inclinometer_swap_axes")
+        val INCLINOMETER_INVERT_PITCH = booleanPreferencesKey("inclinometer_invert_pitch")
+        val INCLINOMETER_INVERT_ROLL = booleanPreferencesKey("inclinometer_invert_roll")
+        val INCLINOMETER_ROLL_WARNING_DEG = floatPreferencesKey("inclinometer_roll_warning_deg")
+        val INCLINOMETER_ROLL_DANGER_DEG = floatPreferencesKey("inclinometer_roll_danger_deg")
+        val INCLINOMETER_PITCH_DANGER_DEG = floatPreferencesKey("inclinometer_pitch_danger_deg")
+        val INCLINOMETER_AUDIBLE_ALERT_ENABLED = booleanPreferencesKey("inclinometer_audible_alert_enabled")
+        val BT_TILT_LAST_ADDRESS = stringPreferencesKey("bt_tilt_last_address")
+        val BT_TILT_LAST_NAME = stringPreferencesKey("bt_tilt_last_name")
+        val BT_TILT_LAST_IS_BLE = booleanPreferencesKey("bt_tilt_last_is_ble")
         val OFFROAD_WAYPOINTS_JSON = stringPreferencesKey("offroad_waypoints_json")
         val OFFROAD_TRAIL_JSON = stringPreferencesKey("offroad_trail_json")
         val OFFROAD_TRAIL_RECORDING = booleanPreferencesKey("offroad_trail_recording")
@@ -1076,6 +1102,20 @@ class CockpitPreferencesRepository(private val context: Context) {
             vinSpecsReportJson = prefs[Keys.VIN_SPECS_REPORT_JSON].orEmpty(),
             offRoadPitchOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] ?: 0f, 0f).coerceIn(-85f, 85f),
             offRoadRollOffsetDeg = finiteFloat(prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] ?: 0f, 0f).coerceIn(-85f, 85f),
+            offRoadRefGx = finiteFloat(prefs[Keys.OFFROAD_REF_GX] ?: 0f, 0f).coerceIn(-25f, 25f),
+            offRoadRefGy = finiteFloat(prefs[Keys.OFFROAD_REF_GY] ?: 0f, 0f).coerceIn(-25f, 25f),
+            offRoadRefGz = finiteFloat(prefs[Keys.OFFROAD_REF_GZ] ?: 0f, 0f).coerceIn(-25f, 25f),
+            inclinometerSwapAxes = prefs[Keys.INCLINOMETER_SWAP_AXES] ?: false,
+            inclinometerInvertPitch = prefs[Keys.INCLINOMETER_INVERT_PITCH] ?: false,
+            inclinometerInvertRoll = prefs[Keys.INCLINOMETER_INVERT_ROLL] ?: false,
+            inclinometerRollWarningDeg = finiteFloat(prefs[Keys.INCLINOMETER_ROLL_WARNING_DEG] ?: 20f, 20f).coerceIn(10f, 35f),
+            inclinometerRollDangerDeg = finiteFloat(prefs[Keys.INCLINOMETER_ROLL_DANGER_DEG] ?: 28f, 28f).coerceIn(15f, 42f),
+            inclinometerPitchDangerDeg = finiteFloat(prefs[Keys.INCLINOMETER_PITCH_DANGER_DEG] ?: 30f, 30f).coerceIn(15f, 42f),
+            inclinometerAudibleAlertEnabled = prefs[Keys.INCLINOMETER_AUDIBLE_ALERT_ENABLED]
+                ?: (prefs[Keys.OFFROAD_TILT_AUDIO_ALARM] ?: true),
+            btTiltLastDeviceAddress = prefs[Keys.BT_TILT_LAST_ADDRESS].orEmpty().trim().take(32),
+            btTiltLastDeviceName = prefs[Keys.BT_TILT_LAST_NAME].orEmpty().trim().take(64),
+            btTiltLastDeviceIsBle = prefs[Keys.BT_TILT_LAST_IS_BLE] ?: false,
             campLatitude = prefs[Keys.CAMP_LATITUDE]?.takeIf {
                 it.isFinite() && it in -90.0..90.0 &&
                     prefs[Keys.CAMP_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
@@ -1087,7 +1127,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             campLabelAr = prefs[Keys.CAMP_LABEL_AR]?.trim()?.take(40)?.takeIf { it.isNotBlank() } ?: "موقع المخيم / السيارة",
             offRoadSandTireModeEnabled = prefs[Keys.OFFROAD_SAND_TIRE_MODE] ?: false,
             offRoadNightVisionEnabled = prefs[Keys.OFFROAD_NIGHT_VISION] ?: false,
-            offRoadTiltAudioAlarmEnabled = prefs[Keys.OFFROAD_TILT_AUDIO_ALARM] ?: true,
+            offRoadTiltAudioAlarmEnabled = prefs[Keys.INCLINOMETER_AUDIBLE_ALERT_ENABLED]
+                ?: (prefs[Keys.OFFROAD_TILT_AUDIO_ALARM] ?: true),
             offRoadWaypointsJson = prefs[Keys.OFFROAD_WAYPOINTS_JSON].orEmpty().take(32_768),
             offRoadTrailJson = prefs[Keys.OFFROAD_TRAIL_JSON].orEmpty().take(96_000),
             offRoadTrailRecordingEnabled = prefs[Keys.OFFROAD_TRAIL_RECORDING] ?: false,
@@ -2151,6 +2192,67 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setOffRoad3DCalibration(refGx: Float, refGy: Float, refGz: Float) {
+        updatePrefs {
+            it[Keys.OFFROAD_REF_GX] = finiteFloat(refGx, 0f).coerceIn(-25f, 25f)
+            it[Keys.OFFROAD_REF_GY] = finiteFloat(refGy, 0f).coerceIn(-25f, 25f)
+            it[Keys.OFFROAD_REF_GZ] = finiteFloat(refGz, 0f).coerceIn(-25f, 25f)
+        }
+    }
+
+    suspend fun setInclinometerSwapAxes(enabled: Boolean) {
+        updatePrefs { it[Keys.INCLINOMETER_SWAP_AXES] = enabled }
+    }
+
+    suspend fun setInclinometerInvertPitch(enabled: Boolean) {
+        updatePrefs { it[Keys.INCLINOMETER_INVERT_PITCH] = enabled }
+    }
+
+    suspend fun setInclinometerInvertRoll(enabled: Boolean) {
+        updatePrefs { it[Keys.INCLINOMETER_INVERT_ROLL] = enabled }
+    }
+
+    suspend fun setInclinometerRollWarningDeg(deg: Float) {
+        val clampedWarn = finiteFloat(deg, 20f).coerceIn(10f, 35f)
+        updatePrefs { prefs ->
+            prefs[Keys.INCLINOMETER_ROLL_WARNING_DEG] = clampedWarn
+            val curDanger = prefs[Keys.INCLINOMETER_ROLL_DANGER_DEG] ?: 28f
+            if (curDanger < clampedWarn + 2f) {
+                prefs[Keys.INCLINOMETER_ROLL_DANGER_DEG] = (clampedWarn + 2f).coerceAtMost(42f)
+            }
+        }
+    }
+
+    suspend fun setInclinometerRollDangerDeg(deg: Float) {
+        val clampedDanger = finiteFloat(deg, 28f).coerceIn(15f, 42f)
+        updatePrefs { prefs ->
+            prefs[Keys.INCLINOMETER_ROLL_DANGER_DEG] = clampedDanger
+            val curWarn = prefs[Keys.INCLINOMETER_ROLL_WARNING_DEG] ?: 20f
+            if (curWarn > clampedDanger - 2f) {
+                prefs[Keys.INCLINOMETER_ROLL_WARNING_DEG] = (clampedDanger - 2f).coerceAtLeast(10f)
+            }
+        }
+    }
+
+    suspend fun setInclinometerPitchDangerDeg(deg: Float) {
+        updatePrefs { it[Keys.INCLINOMETER_PITCH_DANGER_DEG] = finiteFloat(deg, 30f).coerceIn(15f, 42f) }
+    }
+
+    suspend fun setInclinometerAudibleAlertEnabled(enabled: Boolean) {
+        updatePrefs {
+            it[Keys.INCLINOMETER_AUDIBLE_ALERT_ENABLED] = enabled
+            it[Keys.OFFROAD_TILT_AUDIO_ALARM] = enabled
+        }
+    }
+
+    suspend fun saveLastBluetoothTiltDevice(address: String, name: String, isBle: Boolean) {
+        updatePrefs {
+            it[Keys.BT_TILT_LAST_ADDRESS] = address.trim().take(32)
+            it[Keys.BT_TILT_LAST_NAME] = name.trim().take(64)
+            it[Keys.BT_TILT_LAST_IS_BLE] = isBle
+        }
+    }
+
     suspend fun setCampWaypoint(latitude: Double, longitude: Double, labelAr: String = "موقع المخيم / السيارة"): Boolean {
         if (!latitude.isFinite() || !longitude.isFinite()) return false
         if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return false
@@ -2180,7 +2282,10 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setOffRoadTiltAudioAlarmEnabled(enabled: Boolean) {
-        updatePrefs { it[Keys.OFFROAD_TILT_AUDIO_ALARM] = enabled }
+        updatePrefs {
+            it[Keys.OFFROAD_TILT_AUDIO_ALARM] = enabled
+            it[Keys.INCLINOMETER_AUDIBLE_ALERT_ENABLED] = enabled
+        }
     }
 
     suspend fun saveOffRoadWaypointsJson(json: String) {
@@ -2407,6 +2512,20 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.TRAVEL_REST_INTERVAL_MIN] = restored.travelRestIntervalMinutes.coerceIn(30, 240)
             prefs[Keys.OFFROAD_PITCH_OFFSET_DEG] = finiteFloat(restored.offRoadPitchOffsetDeg, 0f).coerceIn(-85f, 85f)
             prefs[Keys.OFFROAD_ROLL_OFFSET_DEG] = finiteFloat(restored.offRoadRollOffsetDeg, 0f).coerceIn(-85f, 85f)
+            prefs[Keys.OFFROAD_REF_GX] = finiteFloat(restored.offRoadRefGx, 0f).coerceIn(-25f, 25f)
+            prefs[Keys.OFFROAD_REF_GY] = finiteFloat(restored.offRoadRefGy, 0f).coerceIn(-25f, 25f)
+            prefs[Keys.OFFROAD_REF_GZ] = finiteFloat(restored.offRoadRefGz, 0f).coerceIn(-25f, 25f)
+            prefs[Keys.INCLINOMETER_SWAP_AXES] = restored.inclinometerSwapAxes
+            prefs[Keys.INCLINOMETER_INVERT_PITCH] = restored.inclinometerInvertPitch
+            prefs[Keys.INCLINOMETER_INVERT_ROLL] = restored.inclinometerInvertRoll
+            prefs[Keys.INCLINOMETER_ROLL_WARNING_DEG] = finiteFloat(restored.inclinometerRollWarningDeg, 20f).coerceIn(10f, 35f)
+            prefs[Keys.INCLINOMETER_ROLL_DANGER_DEG] = finiteFloat(restored.inclinometerRollDangerDeg, 28f).coerceIn(15f, 42f)
+            prefs[Keys.INCLINOMETER_PITCH_DANGER_DEG] = finiteFloat(restored.inclinometerPitchDangerDeg, 30f).coerceIn(15f, 42f)
+            prefs[Keys.INCLINOMETER_AUDIBLE_ALERT_ENABLED] = restored.inclinometerAudibleAlertEnabled
+            prefs[Keys.OFFROAD_TILT_AUDIO_ALARM] = restored.inclinometerAudibleAlertEnabled
+            prefs[Keys.BT_TILT_LAST_ADDRESS] = restored.btTiltLastDeviceAddress.trim().take(32)
+            prefs[Keys.BT_TILT_LAST_NAME] = restored.btTiltLastDeviceName.trim().take(64)
+            prefs[Keys.BT_TILT_LAST_IS_BLE] = restored.btTiltLastDeviceIsBle
             val homeLat = restored.homeLatitude
             val homeLon = restored.homeLongitude
             if (homeLat != null && homeLon != null && homeLat in -90.0..90.0 && homeLon in -180.0..180.0) {

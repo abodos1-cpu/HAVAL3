@@ -5,7 +5,14 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -62,6 +69,7 @@ import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -74,8 +82,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -90,17 +101,20 @@ import com.example.data.prayer.PrayerId
 import com.example.data.prayer.PrayerTimesUiState
 import com.example.data.telemetry.FuelGuardStatus
 import com.example.data.telemetry.HavalTerrainId
+import com.example.data.telemetry.InclinometerCalibrationState
 import com.example.data.telemetry.InclinometerMountMode
 import com.example.data.telemetry.InclinometerSource
 import com.example.data.telemetry.OffRoadChecklistGroup
 import com.example.data.telemetry.OffRoadFuelGuardCalculator
 import com.example.data.telemetry.OffRoadFuelInputMode
+import com.example.data.telemetry.OffRoadInclinometerMath
 import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
 import com.example.data.telemetry.OffRoadWaypointPreset
 import com.example.data.telemetry.OffRoadWaypointResult
 import com.example.data.telemetry.SandFuelMultiplier
+import com.example.data.telemetry.TiltDangerKind
 import com.example.data.telemetry.TiltSafetyLevel
 import com.example.data.telemetry.VehicleTelemetryState
 import com.example.data.telemetry.formatCoordinatesCompact
@@ -169,6 +183,7 @@ fun OffRoadCockpitScreen(
     onChangeManualFuelPercent: (Int) -> Unit,
     onChangeTankLiters: (Int) -> Unit,
     onChangeFuelMultiplier: (SandFuelMultiplier) -> Unit,
+    calibrationState: InclinometerCalibrationState = InclinometerCalibrationState(),
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onExitToNormalMode)
@@ -180,9 +195,29 @@ fun OffRoadCockpitScreen(
     var selectedTab by remember { mutableStateOf(OffRoadDeckTab.TRAIL) }
     var showQrShareDialog by remember { mutableStateOf(false) }
 
-    val calibratedPitch = OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - settings.offRoadPitchOffsetDeg)
-    val calibratedRoll = OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - settings.offRoadRollOffsetDeg)
-    val tiltSafety = OffRoadNavigationMath.evaluateTiltSafety(calibratedPitch, calibratedRoll)
+    val (calibratedPitch, calibratedRoll) = OffRoadInclinometerMath.resolveCalibratedAndTransformedTilt(
+        rawPitchDeg = telemetry.pitchDeg,
+        rawRollDeg = telemetry.rollDeg,
+        isUsing3DGravityCalibration = telemetry.isUsing3DGravityCalibration,
+        pitchOffsetDeg = settings.offRoadPitchOffsetDeg,
+        rollOffsetDeg = settings.offRoadRollOffsetDeg,
+        swapAxes = settings.inclinometerSwapAxes,
+        invertPitch = settings.inclinometerInvertPitch,
+        invertRoll = settings.inclinometerInvertRoll
+    )
+    val tiltSafety = OffRoadNavigationMath.evaluateTiltSafety(
+        pitchDeg = calibratedPitch,
+        rollDeg = calibratedRoll,
+        rollWarningDeg = settings.inclinometerRollWarningDeg,
+        rollDangerDeg = settings.inclinometerRollDangerDeg,
+        pitchDangerDeg = settings.inclinometerPitchDangerDeg
+    )
+    val tiltDangerKind = OffRoadNavigationMath.evaluateTiltDangerKind(
+        pitchDeg = calibratedPitch,
+        rollDeg = calibratedRoll,
+        rollDangerDeg = settings.inclinometerRollDangerDeg,
+        pitchDangerDeg = settings.inclinometerPitchDangerDeg
+    )
     val slopeGradePct = OffRoadNavigationMath.computeSlopeGradePercent(calibratedPitch)
 
     val activeWaypoint = remember(waypoints, activeWaypointId) {
@@ -359,6 +394,12 @@ fun OffRoadCockpitScreen(
                                 peakPitchDeg = peakPitchDeg,
                                 peakRollDeg = peakRollDeg,
                                 tiltSafety = tiltSafety,
+                                tiltDangerKind = tiltDangerKind,
+                                rollWarningDeg = settings.inclinometerRollWarningDeg,
+                                rollDangerDeg = settings.inclinometerRollDangerDeg,
+                                pitchDangerDeg = settings.inclinometerPitchDangerDeg,
+                                isUsing3DCalibration = telemetry.isUsing3DGravityCalibration,
+                                calibrationState = calibrationState,
                                 inclinometerSource = telemetry.inclinometerSource,
                                 mountMode = telemetry.inclinometerMountMode,
                                 resolvedMountMode = telemetry.resolvedInclinometerMountMode,
@@ -397,6 +438,12 @@ fun OffRoadCockpitScreen(
                             peakPitchDeg = peakPitchDeg,
                             peakRollDeg = peakRollDeg,
                             tiltSafety = tiltSafety,
+                            tiltDangerKind = tiltDangerKind,
+                            rollWarningDeg = settings.inclinometerRollWarningDeg,
+                            rollDangerDeg = settings.inclinometerRollDangerDeg,
+                            pitchDangerDeg = settings.inclinometerPitchDangerDeg,
+                            isUsing3DCalibration = telemetry.isUsing3DGravityCalibration,
+                            calibrationState = calibrationState,
                             inclinometerSource = telemetry.inclinometerSource,
                             mountMode = telemetry.inclinometerMountMode,
                             resolvedMountMode = telemetry.resolvedInclinometerMountMode,
@@ -485,6 +532,14 @@ fun OffRoadCockpitScreen(
                 }
             }
 
+            // Soft pulsing red screen-edge rollover/pitch danger vignette (non-touchable)
+            if (tiltSafety == TiltSafetyLevel.DANGER) {
+                OffRoadRolloverDangerEdgePulseOverlay(
+                    dangerColor = palette.danger,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
             if (showQrShareDialog) {
                 OffRoadQrShareDialog(
                     telemetry = telemetry,
@@ -495,6 +550,77 @@ fun OffRoadCockpitScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun OffRoadRolloverDangerEdgePulseOverlay(
+    dangerColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "offroad_rollover_edge_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.62f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 620, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "rollover_edge_alpha"
+    )
+
+    Canvas(
+        modifier = modifier.testTag("offroad_rollover_danger_edge_pulse")
+    ) {
+        val edgeThickness = (size.minDimension * 0.085f).coerceIn(22.dp.toPx(), 64.dp.toPx())
+        val strong = dangerColor.copy(alpha = pulseAlpha)
+        val transparent = Color.Transparent
+
+        // Top edge glow
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(strong, transparent),
+                startY = 0f,
+                endY = edgeThickness
+            ),
+            topLeft = Offset.Zero,
+            size = Size(size.width, edgeThickness)
+        )
+        // Bottom edge glow
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(transparent, strong),
+                startY = size.height - edgeThickness,
+                endY = size.height
+            ),
+            topLeft = Offset(0f, size.height - edgeThickness),
+            size = Size(size.width, edgeThickness)
+        )
+        // Left edge glow
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(strong, transparent),
+                startX = 0f,
+                endX = edgeThickness
+            ),
+            topLeft = Offset.Zero,
+            size = Size(edgeThickness, size.height)
+        )
+        // Right edge glow
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(transparent, strong),
+                startX = size.width - edgeThickness,
+                endX = size.width
+            ),
+            topLeft = Offset(size.width - edgeThickness, 0f),
+            size = Size(edgeThickness, size.height)
+        )
+        // Crisp pulsing inner frame stroke
+        drawRect(
+            color = dangerColor.copy(alpha = (pulseAlpha * 1.25f).coerceAtMost(0.92f)),
+            style = Stroke(width = 4.dp.toPx())
+        )
     }
 }
 
@@ -1145,6 +1271,12 @@ private fun OffRoadInclinometerPanel(
     peakPitchDeg: Float,
     peakRollDeg: Float,
     tiltSafety: TiltSafetyLevel,
+    tiltDangerKind: TiltDangerKind,
+    rollWarningDeg: Float,
+    rollDangerDeg: Float,
+    pitchDangerDeg: Float,
+    isUsing3DCalibration: Boolean,
+    calibrationState: InclinometerCalibrationState,
     inclinometerSource: InclinometerSource,
     mountMode: InclinometerMountMode,
     resolvedMountMode: InclinometerMountMode,
@@ -1165,10 +1297,18 @@ private fun OffRoadInclinometerPanel(
         inclinometerSource == InclinometerSource.GPS_SLOPE_FALLBACK -> palette.caution
         else -> palette.textSecondary
     }
-    val mountBadgeText = if (mountMode == InclinometerMountMode.AUTO) {
+    val mountBadgeText = if (isUsing3DCalibration) {
+        "معايرة 3D ✓"
+    } else if (mountMode == InclinometerMountMode.AUTO) {
         "الوضع: تلقائي (${resolvedMountMode.labelAr})"
     } else {
         "الوضع: ${mountMode.labelAr}"
+    }
+    val pitchWarningDeg = (pitchDangerDeg * 0.72f).coerceIn(12f, (pitchDangerDeg - 2f).coerceAtLeast(12f))
+    val headerLabel = if (tiltDangerKind != TiltDangerKind.NONE) {
+        tiltDangerKind.spokenAlertAr
+    } else {
+        tiltSafety.labelAr
     }
 
     Column(
@@ -1189,14 +1329,19 @@ private fun OffRoadInclinometerPanel(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = tiltSafety.labelAr,
+                    text = headerLabel,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = safetyColor
+                    color = safetyColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "تنبيه الخطر ≥ 25°",
+                    text = "خطر ≥ ${rollDangerDeg.roundToInt()}° / ${pitchDangerDeg.roundToInt()}°",
                     style = MaterialTheme.typography.labelSmall,
-                    color = palette.textSecondary
+                    color = palette.textSecondary,
+                    maxLines = 1
                 )
             }
         }
@@ -1211,6 +1356,8 @@ private fun OffRoadInclinometerPanel(
                 peakAngleDeg = peakRollDeg,
                 isPitch = false,
                 palette = palette,
+                warningThresholdDeg = rollWarningDeg,
+                dangerThresholdDeg = rollDangerDeg,
                 modifier = Modifier.weight(1f)
             )
             TacticalInclinometerGauge(
@@ -1219,8 +1366,45 @@ private fun OffRoadInclinometerPanel(
                 peakAngleDeg = peakPitchDeg,
                 isPitch = true,
                 palette = palette,
+                warningThresholdDeg = pitchWarningDeg,
+                dangerThresholdDeg = pitchDangerDeg,
                 modifier = Modifier.weight(1f)
             )
+        }
+
+        if (calibrationState.isCalibrating || calibrationState.statusTextAr.isNotBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("offroad_calibration_progress_banner"),
+                color = palette.accent.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.2.dp, palette.accent)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = calibrationState.statusTextAr.ifBlank { "جاري التصفير... ثبت السيارة" },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = palette.textPrimary
+                    )
+                    if (calibrationState.isCalibrating) {
+                        LinearProgressIndicator(
+                            progress = { calibrationState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = palette.accent,
+                            trackColor = palette.surface
+                        )
+                    }
+                }
+            }
         }
 
         Surface(
@@ -1285,7 +1469,7 @@ private fun OffRoadInclinometerPanel(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "مصادر الميلان والتجربة (جوال / بلوتوث / فلتر)",
+                    text = "مصادر الميلان والمحاور والتحذيرات",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -1303,7 +1487,7 @@ private fun OffRoadInclinometerPanel(
                     .weight(1f)
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onCalibrateZero)
+                    .clickable(enabled = !calibrationState.isCalibrating, onClick = onCalibrateZero)
                     .testTag("offroad_calibrate_zero_button"),
                 color = palette.surfaceElevated,
                 shape = RoundedCornerShape(12.dp),
@@ -1316,7 +1500,11 @@ private fun OffRoadInclinometerPanel(
                 ) {
                     Icon(Icons.Rounded.RestartAlt, contentDescription = "تصفير الميزان", tint = palette.accent, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("تصفير الميزان", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = palette.textPrimary)
+                    Text(
+                        text = if (calibrationState.isCalibrating) "جاري التصفير..." else "تصفير الميزان",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = palette.textPrimary
+                    )
                 }
             }
             Surface(

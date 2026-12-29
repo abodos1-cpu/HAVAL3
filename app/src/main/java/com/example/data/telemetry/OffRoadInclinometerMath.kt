@@ -62,6 +62,24 @@ data class TiltAngleReading(
 )
 
 /**
+ * 3D reference gravity vector captured while the vehicle is parked on level ground.
+ * Builds a true vehicle-aligned orthonormal frame (Right, Forward, Up) so angled dashboard
+ * installations have zero Pitch/Roll cross-axis coupling.
+ */
+data class InclinometerCalibration3D(
+    val refGx: Float = 0f,
+    val refGy: Float = 0f,
+    val refGz: Float = 0f
+) {
+    val isValid: Boolean
+        get() {
+            if (!refGx.isFinite() || !refGy.isFinite() || !refGz.isFinite()) return false
+            val mag = sqrt((refGx * refGx + refGy * refGy + refGz * refGz).toDouble()).toFloat()
+            return mag.isFinite() && mag >= 0.5f
+        }
+}
+
+/**
  * Complementary Gyroscope + Gravity filter with dynamic linear-acceleration & braking rejection.
  * Eliminates false uphill/downhill spikes during hard gas/braking or rough sand washboard bumps,
  * while delivering ultra-fast, low-latency response when a gyroscope is present.
@@ -123,7 +141,9 @@ class ComplementaryTiltFilter {
 
     /**
      * Blends gravity-derived tilt into the fused state, dynamically attenuating accelerometer
-     * influence whenever linear acceleration, braking, or bump shocks distort |a| away from 1g.
+     * influence whenever linear acceleration, braking, or bump shocks distort |a| away from 1g,
+     * and subtracting measured longitudinal dv/dt acceleration from pitch to eliminate fake
+     * uphill/downhill spikes during throttle and braking (especially without a gyroscope).
      */
     fun onGravityTiltSample(
         gravityPitchDeg: Float,
@@ -131,13 +151,25 @@ class ComplementaryTiltFilter {
         accelMagnitudeMs2: Float? = null,
         isDynamicLinearMotion: Boolean = false,
         antiVibrationEnabled: Boolean = true,
-        gyroActiveNow: Boolean = hasFreshGyro
+        gyroActiveNow: Boolean = hasFreshGyro,
+        longitudinalAccelMs2: Float = 0f
     ): Pair<Float, Float> {
         if (!gravityPitchDeg.isFinite() || !gravityRollDeg.isFinite()) {
             return fusedPitchDeg to fusedRollDeg
         }
+        val safeALong = if (longitudinalAccelMs2.isFinite()) {
+            longitudinalAccelMs2.coerceIn(-6f, 6f)
+        } else {
+            0f
+        }
+        val effectiveGravityPitchDeg = if (antiVibrationEnabled && abs(safeALong) > 0.05f) {
+            OffRoadInclinometerMath.compensatePitchForLongitudinalAccel(gravityPitchDeg, safeALong)
+        } else {
+            gravityPitchDeg
+        }
+
         if (!hasInitialized) {
-            fusedPitchDeg = gravityPitchDeg.coerceIn(-89f, 89f)
+            fusedPitchDeg = effectiveGravityPitchDeg.coerceIn(-89f, 89f)
             fusedRollDeg = gravityRollDeg.coerceIn(-89f, 89f)
             hasInitialized = true
             return fusedPitchDeg to fusedRollDeg
@@ -148,7 +180,8 @@ class ComplementaryTiltFilter {
         } else {
             0f
         }
-        val highDisturbance = antiVibrationEnabled && (isDynamicLinearMotion || gDeviation > 1.35f)
+        val linearAccelActive = abs(safeALong) >= 0.85f
+        val highDisturbance = antiVibrationEnabled && (isDynamicLinearMotion || linearAccelActive || gDeviation > 1.35f)
         val mediumDisturbance = antiVibrationEnabled && !highDisturbance && gDeviation > 0.55f
 
         val gravityWeight = when {
@@ -161,7 +194,7 @@ class ComplementaryTiltFilter {
             else -> 0.28f
         }
 
-        fusedPitchDeg = (fusedPitchDeg + (gravityPitchDeg - fusedPitchDeg) * gravityWeight).coerceIn(-89f, 89f)
+        fusedPitchDeg = (fusedPitchDeg + (effectiveGravityPitchDeg - fusedPitchDeg) * gravityWeight).coerceIn(-89f, 89f)
         fusedRollDeg = (fusedRollDeg + (gravityRollDeg - fusedRollDeg) * gravityWeight).coerceIn(-89f, 89f)
         return fusedPitchDeg to fusedRollDeg
     }
@@ -363,6 +396,183 @@ object OffRoadInclinometerMath {
             rollDeg = rollDeg,
             resolvedMountMode = resolvedMode
         )
+    }
+
+    /**
+     * 3D vehicle-frame tilt calculation using a saved level-ground gravity reference vector
+     * `(refGx, refGy, refGz)` in display-aligned coordinates.
+     *
+     * Constructs an orthonormal right-handed vehicle basis `(Right, Forward, Up)` around the
+     * true level-ground UP vector so tilted dashboard screens measure pure Pitch and pure Roll
+     * with zero cross-axis leakage. Falls back to [computeTiltFromGravity] if not calibrated.
+     */
+    fun computeTiltFromGravity3D(
+        sx: Float,
+        sy: Float,
+        sz: Float,
+        calibration: InclinometerCalibration3D,
+        requestedMode: InclinometerMountMode = InclinometerMountMode.AUTO,
+        previousResolvedMode: InclinometerMountMode = InclinometerMountMode.DASHBOARD_UPRIGHT
+    ): TiltAngleReading? {
+        if (!calibration.isValid) {
+            return computeTiltFromGravity(
+                sx = sx,
+                sy = sy,
+                sz = sz,
+                requestedMode = requestedMode,
+                previousResolvedMode = previousResolvedMode
+            )
+        }
+        if (!sx.isFinite() || !sy.isFinite() || !sz.isFinite()) return null
+        val norm = sqrt((sx * sx + sy * sy + sz * sz).toDouble())
+        if (!norm.isFinite() || norm < 0.05) return null
+        val gx = sx / norm
+        val gy = sy / norm
+        val gz = sz / norm
+
+        val refNorm = sqrt(
+            (calibration.refGx * calibration.refGx +
+                calibration.refGy * calibration.refGy +
+                calibration.refGz * calibration.refGz).toDouble()
+        )
+        if (!refNorm.isFinite() || refNorm < 0.05) {
+            return computeTiltFromGravity(sx, sy, sz, requestedMode, previousResolvedMode)
+        }
+        // Vehicle UP unit vector when parked on level ground
+        val ux = calibration.refGx / refNorm
+        val uy = calibration.refGy / refNorm
+        val uz = calibration.refGz / refNorm
+
+        // Screen right reference axis (+X = screen right; fallback to +Y only if screen is sideways)
+        val useFallbackRef = abs(ux) >= 0.92
+        val rx0 = if (useFallbackRef) 0.0 else 1.0
+        val ry0 = if (useFallbackRef) 1.0 else 0.0
+        val rz0 = 0.0
+
+        // Orthogonalize Right vector against Up: r = normalize(refRight - (refRight·u)*u)
+        val dotRefU = rx0 * ux + ry0 * uy + rz0 * uz
+        val rRawX = rx0 - dotRefU * ux
+        val rRawY = ry0 - dotRefU * uy
+        val rRawZ = rz0 - dotRefU * uz
+        val rNorm = sqrt(rRawX * rRawX + rRawY * rRawY + rRawZ * rRawZ)
+        if (!rNorm.isFinite() || rNorm < 1e-4) {
+            return computeTiltFromGravity(sx, sy, sz, requestedMode, previousResolvedMode)
+        }
+        val rx = rRawX / rNorm
+        val ry = rRawY / rNorm
+        val rz = rRawZ / rNorm
+
+        // Vehicle FORWARD unit vector: f = u × r
+        // Upright (+Y up, +X right) -> f = (0, 0, -1) into screen toward hood.
+        // Flat (+Z up, +X right) -> f = (0, 1, 0) toward top of screen / hood.
+        val fx = uy * rz - uz * ry
+        val fy = uz * rx - ux * rz
+        val fz = ux * ry - uy * rx
+
+        // Project current normalized world-UP vector onto vehicle basis (Right, Forward, Up)
+        val gRight = gx * rx + gy * ry + gz * rz
+        val gForward = gx * fx + gy * fy + gz * fz
+        val gUp = gx * ux + gy * uy + gz * uz
+
+        // Climb uphill (+pitch) tilts world-UP backward (-Forward); right lean (+roll) tilts world-UP left (-Right)
+        val urMag = sqrt(gUp * gUp + gRight * gRight).coerceAtLeast(0.0001)
+        val pitchRad = atan2(-gForward, urMag)
+        val rollRad = atan2(-gRight, abs(gUp).coerceAtLeast(0.0001))
+
+        val pitchDeg = Math.toDegrees(pitchRad).toFloat().takeIf { it.isFinite() }?.coerceIn(-89f, 89f) ?: 0f
+        val rollDeg = Math.toDegrees(rollRad).toFloat().takeIf { it.isFinite() }?.coerceIn(-89f, 89f) ?: 0f
+        val resolvedMode = when (requestedMode) {
+            InclinometerMountMode.DASHBOARD_UPRIGHT -> InclinometerMountMode.DASHBOARD_UPRIGHT
+            InclinometerMountMode.FLAT_CONSOLE -> InclinometerMountMode.FLAT_CONSOLE
+            InclinometerMountMode.AUTO -> if (abs(uy) >= abs(uz)) {
+                InclinometerMountMode.DASHBOARD_UPRIGHT
+            } else {
+                InclinometerMountMode.FLAT_CONSOLE
+            }
+        }
+        return TiltAngleReading(
+            pitchDeg = pitchDeg,
+            rollDeg = rollDeg,
+            resolvedMountMode = resolvedMode
+        )
+    }
+
+    /**
+     * Computes vehicle longitudinal acceleration `a_long = dv/dt` in m/s² from consecutive OBD or GPS
+     * speed readings, clamped to [-6, +6] m/s² to reject outlier spikes.
+     */
+    fun computeLongitudinalAccelMs2(
+        prevSpeedKmh: Float,
+        currentSpeedKmh: Float,
+        dtSec: Float
+    ): Float? {
+        if (!prevSpeedKmh.isFinite() || !currentSpeedKmh.isFinite() || !dtSec.isFinite()) return null
+        if (dtSec !in 0.15f..3.5f) return null
+        if (prevSpeedKmh < 0f || currentSpeedKmh < 0f) return null
+        val dvMs = (currentSpeedKmh - prevSpeedKmh) / 3.6f
+        val accelMs2 = dvMs / dtSec
+        return if (accelMs2.isFinite()) accelMs2.coerceIn(-6f, 6f) else null
+    }
+
+    /**
+     * Removes apparent uphill/downhill pitch distortion caused by longitudinal vehicle acceleration
+     * (`a_long > 0` during throttle creates false uphill; `a_long < 0` during braking creates false downhill).
+     */
+    fun compensatePitchForLongitudinalAccel(
+        gravityPitchDeg: Float,
+        longitudinalAccelMs2: Float
+    ): Float {
+        if (!gravityPitchDeg.isFinite()) return 0f
+        val safeA = if (longitudinalAccelMs2.isFinite()) longitudinalAccelMs2.coerceIn(-6f, 6f) else 0f
+        val fakePitchDeg = Math.toDegrees(atan2(safeA.toDouble(), 9.80665)).toFloat()
+        return (gravityPitchDeg - fakePitchDeg).coerceIn(-89f, 89f)
+    }
+
+    /**
+     * Applies user axis swap (Pitch ↔ Roll) and sign inversion uniformly across all tilt sources.
+     */
+    fun applyAxisTransform(
+        pitchDeg: Float,
+        rollDeg: Float,
+        swapAxes: Boolean,
+        invertPitch: Boolean,
+        invertRoll: Boolean
+    ): Pair<Float, Float> {
+        val safeP = if (pitchDeg.isFinite()) pitchDeg else 0f
+        val safeR = if (rollDeg.isFinite()) rollDeg else 0f
+        val swappedP = if (swapAxes) safeR else safeP
+        val swappedR = if (swapAxes) safeP else safeR
+        val finalP = if (invertPitch) -swappedP else swappedP
+        val finalR = if (invertRoll) -swappedR else swappedR
+        return finalP to finalR
+    }
+
+    /**
+     * Unified tilt calibration + axis transform pipeline for all 4 inclinometer sources:
+     * - Built-in IMU with active 3D gravity calibration already has zeroing baked into the 3D basis.
+     * - External Bluetooth IMU, Phone Wi-Fi Bridge, and GPS Slope apply scalar angular zero offsets.
+     * - Axis swap & pitch/roll inversions apply identically to every source.
+     */
+    fun resolveCalibratedAndTransformedTilt(
+        rawPitchDeg: Float,
+        rawRollDeg: Float,
+        isUsing3DGravityCalibration: Boolean,
+        pitchOffsetDeg: Float,
+        rollOffsetDeg: Float,
+        swapAxes: Boolean,
+        invertPitch: Boolean,
+        invertRoll: Boolean
+    ): Pair<Float, Float> {
+        val zeroedP = if (isUsing3DGravityCalibration) rawPitchDeg else (rawPitchDeg - pitchOffsetDeg)
+        val zeroedR = if (isUsing3DGravityCalibration) rawRollDeg else (rawRollDeg - rollOffsetDeg)
+        val (txP, txR) = applyAxisTransform(
+            pitchDeg = zeroedP,
+            rollDeg = zeroedR,
+            swapAxes = swapAxes,
+            invertPitch = invertPitch,
+            invertRoll = invertRoll
+        )
+        return OffRoadNavigationMath.clampTiltDeg(txP) to OffRoadNavigationMath.clampTiltDeg(txR)
     }
 
     /**

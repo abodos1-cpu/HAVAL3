@@ -44,8 +44,14 @@ data class BluetoothTiltSensorState(
     val isScanningBle: Boolean = false,
     val isConnecting: Boolean = false,
     val isConnected: Boolean = false,
+    val isReconnecting: Boolean = false,
+    val reconnectAttempt: Int = 0,
+    val maxReconnectAttempts: Int = BluetoothTiltSensorManager.MAX_RECONNECT_ATTEMPTS,
     val connectedDeviceName: String? = null,
     val connectedDeviceAddress: String? = null,
+    val lastSavedDeviceAddress: String? = null,
+    val lastSavedDeviceName: String? = null,
+    val lastSavedDeviceIsBle: Boolean = false,
     val availableDevices: List<BluetoothTiltDeviceItem> = emptyList(),
     val lastPitchDeg: Float = 0f,
     val lastRollDeg: Float = 0f,
@@ -57,11 +63,13 @@ data class BluetoothTiltSensorState(
  * Real external Bluetooth 6-axis Inclinometer client supporting BOTH:
  * - Bluetooth Classic SPP sensors (WitMotion BWT61CL / BWT901CL / HC-05 / ESP32 ASCII)
  * - Bluetooth Low Energy GATT sensors (WitMotion WT901BLECL / WT9011DCL / BLE IMU notify)
+ * Includes automatic stepped-backoff reconnection on unintended drops (3s -> 6s -> 12s, max 5 attempts).
  */
 class BluetoothTiltSensorManager(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val onBluetoothTiltSample: (pitchDeg: Float, rollDeg: Float) -> Unit
+    private val onBluetoothTiltSample: (pitchDeg: Float, rollDeg: Float) -> Unit,
+    private val onDeviceConnectedPersisted: (BluetoothTiltDeviceItem) -> Unit = {}
 ) {
     private val appContext = context.applicationContext
     private val bluetoothManager: BluetoothManager? by lazy {
@@ -74,11 +82,18 @@ class BluetoothTiltSensorManager(
 
     private var sppJob: Job? = null
     private var scanTimeoutJob: Job? = null
+    private var reconnectJob: Job? = null
     @Volatile
     private var activeSocket: BluetoothSocket? = null
     @Volatile
     private var activeGatt: BluetoothGatt? = null
     private var activeScanCallback: ScanCallback? = null
+    @Volatile
+    private var userRequestedDisconnect: Boolean = false
+    @Volatile
+    private var activeConnectionSessionId: Long = 0L
+    @Volatile
+    private var lastConnectedItem: BluetoothTiltDeviceItem? = null
 
     private val discoveredMap = LinkedHashMap<String, BluetoothTiltDeviceItem>()
 
@@ -110,6 +125,61 @@ class BluetoothTiltSensorManager(
             upper.contains("HC-05") ||
             upper.contains("HC-06") ||
             upper.contains("ESP32")
+    }
+
+    fun restoreLastSavedDevice(
+        address: String,
+        name: String,
+        isBle: Boolean,
+        autoConnectIfPossible: Boolean = false
+    ) {
+        val cleanAddr = address.trim()
+        if (cleanAddr.isEmpty()) return
+        val cleanName = name.trim().ifBlank { cleanAddr }
+        val item = BluetoothTiltDeviceItem(
+            name = cleanName,
+            address = cleanAddr,
+            isBle = isBle,
+            isLikelyImu = true
+        )
+        if (!discoveredMap.containsKey(cleanAddr)) {
+            discoveredMap[cleanAddr] = item
+        }
+        val sorted = discoveredMap.values.sortedWith(
+            compareByDescending<BluetoothTiltDeviceItem> { it.address == cleanAddr }
+                .thenByDescending { it.isLikelyImu }
+                .thenByDescending { it.isBle }
+                .thenBy { it.name.lowercase(Locale.US) }
+        )
+        _state.update {
+            it.copy(
+                lastSavedDeviceAddress = cleanAddr,
+                lastSavedDeviceName = cleanName,
+                lastSavedDeviceIsBle = isBle,
+                availableDevices = sorted
+            )
+        }
+        if (autoConnectIfPossible &&
+            !_state.value.isConnected &&
+            !_state.value.isConnecting &&
+            !_state.value.isReconnecting &&
+            hasConnectPermission() &&
+            bluetoothAdapter?.isEnabled == true
+        ) {
+            connectToDevice(item)
+        }
+    }
+
+    fun connectToLastSavedDevice() {
+        val cur = _state.value
+        val addr = cur.lastSavedDeviceAddress?.takeIf { it.isNotBlank() } ?: return
+        val item = BluetoothTiltDeviceItem(
+            name = cur.lastSavedDeviceName?.takeIf { it.isNotBlank() } ?: addr,
+            address = addr,
+            isBle = cur.lastSavedDeviceIsBle,
+            isLikelyImu = true
+        )
+        connectToDevice(item)
     }
 
     @SuppressLint("MissingPermission")
@@ -160,8 +230,10 @@ class BluetoothTiltSensorManager(
                 isLikelyImu = isLikelyImuName(name)
             )
         }
+        val savedAddr = _state.value.lastSavedDeviceAddress
         val sorted = discoveredMap.values.sortedWith(
-            compareByDescending<BluetoothTiltDeviceItem> { it.isLikelyImu }
+            compareByDescending<BluetoothTiltDeviceItem> { it.address == savedAddr }
+                .thenByDescending { it.isLikelyImu }
                 .thenByDescending { it.isBle }
                 .thenBy { it.name.lowercase(Locale.US) }
         )
@@ -172,7 +244,7 @@ class BluetoothTiltSensorManager(
                 availableDevices = sorted,
                 statusMessageAr = if (sorted.isEmpty()) {
                     "لا توجد أجهزة مقترنة — اضغط «بحث BLE» أو أقرن الحساس من إعدادات البلوتوث"
-                } else if (!it.isConnected && !it.isConnecting) {
+                } else if (!it.isConnected && !it.isConnecting && !it.isReconnecting) {
                     "اختر حساس الميلان الخارجي للاتصال المباشر (${sorted.size} أجهزة)"
                 } else {
                     it.statusMessageAr
@@ -206,8 +278,10 @@ class BluetoothTiltSensorManager(
                     isBle = true,
                     isLikelyImu = isLikelyImuName(name)
                 )
+                val savedAddr = _state.value.lastSavedDeviceAddress
                 val sorted = discoveredMap.values.sortedWith(
-                    compareByDescending<BluetoothTiltDeviceItem> { it.isLikelyImu }
+                    compareByDescending<BluetoothTiltDeviceItem> { it.address == savedAddr }
+                        .thenByDescending { it.isLikelyImu }
                         .thenByDescending { it.isBle }
                         .thenBy { it.name.lowercase(Locale.US) }
                 )
@@ -252,7 +326,7 @@ class BluetoothTiltSensorManager(
             if (it.isScanningBle) {
                 it.copy(
                     isScanningBle = false,
-                    statusMessageAr = if (it.isConnected) it.statusMessageAr else "انتهى البحث — اختر الحساس للاتصال"
+                    statusMessageAr = if (it.isConnected || it.isReconnecting) it.statusMessageAr else "انتهى البحث — اختر الحساس للاتصال"
                 )
             } else {
                 it
@@ -263,10 +337,30 @@ class BluetoothTiltSensorManager(
     @SuppressLint("MissingPermission")
     fun connectToDevice(item: BluetoothTiltDeviceItem) {
         stopBleScan()
-        disconnect()
+        closeActiveTransportOnly()
+        reconnectJob?.cancel()
+        reconnectJob = null
+        userRequestedDisconnect = false
+        val sessionId = ++activeConnectionSessionId
+        lastConnectedItem = item
+        connectInternal(item = item, sessionId = sessionId, isReconnectAttempt = false, attemptNumber = 0)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectInternal(
+        item: BluetoothTiltDeviceItem,
+        sessionId: Long,
+        isReconnectAttempt: Boolean,
+        attemptNumber: Int
+    ) {
+        if (userRequestedDisconnect || sessionId != activeConnectionSessionId) return
         val adapter = bluetoothAdapter ?: return
         if (!hasConnectPermission() || !adapter.isEnabled) {
-            refreshPairedDevices()
+            if (isReconnectAttempt) {
+                scheduleAutoReconnect(item, sessionId, "البلوتوث غير مفعّل")
+            } else {
+                refreshPairedDevices()
+            }
             return
         }
         val remote = runCatching { adapter.getRemoteDevice(item.address) }.getOrNull() ?: return
@@ -275,25 +369,105 @@ class BluetoothTiltSensorManager(
             it.copy(
                 isConnecting = true,
                 isConnected = false,
+                isReconnecting = isReconnectAttempt,
+                reconnectAttempt = attemptNumber,
                 connectedDeviceName = item.name,
                 connectedDeviceAddress = item.address,
-                packetCount = 0L,
-                statusMessageAr = "جاري الاتصال بحساس ${item.name}…"
+                packetCount = if (isReconnectAttempt) it.packetCount else 0L,
+                statusMessageAr = if (isReconnectAttempt) {
+                    "جاري إعادة الاتصال بحساس ${item.name} (محاولة $attemptNumber/$MAX_RECONNECT_ATTEMPTS)…"
+                } else {
+                    "جاري الاتصال بحساس ${item.name}…"
+                }
             )
         }
 
         if (item.isBle) {
-            connectBleGatt(remote, item)
+            connectBleGatt(remote, item, sessionId)
         } else {
-            connectClassicSpp(remote, item)
+            connectClassicSpp(remote, item, sessionId)
+        }
+    }
+
+    private fun markConnectedSuccessfully(item: BluetoothTiltDeviceItem, transportLabel: String) {
+        reconnectJob?.cancel()
+        reconnectJob = null
+        lastConnectedItem = item
+        onDeviceConnectedPersisted(item)
+        _state.update {
+            it.copy(
+                isConnecting = false,
+                isConnected = true,
+                isReconnecting = false,
+                reconnectAttempt = 0,
+                connectedDeviceName = item.name,
+                connectedDeviceAddress = item.address,
+                lastSavedDeviceAddress = item.address,
+                lastSavedDeviceName = item.name,
+                lastSavedDeviceIsBle = item.isBle,
+                statusMessageAr = "متصل مباشر بحساس ${item.name} ($transportLabel) ✓"
+            )
+        }
+    }
+
+    private fun scheduleAutoReconnect(
+        item: BluetoothTiltDeviceItem,
+        sessionId: Long,
+        reasonAr: String? = null
+    ) {
+        if (userRequestedDisconnect || sessionId != activeConnectionSessionId) return
+        val nextAttempt = _state.value.reconnectAttempt + 1
+        if (nextAttempt > MAX_RECONNECT_ATTEMPTS) {
+            reconnectJob?.cancel()
+            reconnectJob = null
+            _state.update {
+                it.copy(
+                    isConnecting = false,
+                    isConnected = false,
+                    isReconnecting = false,
+                    reconnectAttempt = 0,
+                    statusMessageAr = "تعذر إعادة الاتصال بـ ${item.name} بعد $MAX_RECONNECT_ATTEMPTS محاولات — اضغط للاتصال يدوياً"
+                )
+            }
+            return
+        }
+
+        val delayMs = reconnectDelayForAttemptMs(nextAttempt)
+        val delaySec = (delayMs / 1000L).coerceAtLeast(1L)
+        val prefix = if (!reasonAr.isNullOrBlank()) "$reasonAr — " else "انقطع الاتصال بالحساس ${item.name} — "
+        _state.update {
+            it.copy(
+                isConnecting = false,
+                isConnected = false,
+                isReconnecting = true,
+                reconnectAttempt = nextAttempt,
+                statusMessageAr = "${prefix}إعادة الاتصال تلقائياً بعد $delaySec ث (محاولة $nextAttempt/$MAX_RECONNECT_ATTEMPTS)…"
+            )
+        }
+
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            delay(delayMs)
+            if (userRequestedDisconnect || sessionId != activeConnectionSessionId) return@launch
+            closeActiveTransportOnly()
+            connectInternal(
+                item = item,
+                sessionId = sessionId,
+                isReconnectAttempt = true,
+                attemptNumber = nextAttempt
+            )
         }
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectBleGatt(device: BluetoothDevice, item: BluetoothTiltDeviceItem) {
+    private fun connectBleGatt(device: BluetoothDevice, item: BluetoothTiltDeviceItem, sessionId: Long) {
         var packetCounter = 0L
         val callback = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
+                if (sessionId != activeConnectionSessionId) {
+                    runCatching { gatt.close() }
+                    return
+                }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
                     _state.update {
                         it.copy(
@@ -305,25 +479,19 @@ class BluetoothTiltSensorManager(
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                     runCatching { gatt.close() }
                     if (activeGatt === gatt) activeGatt = null
-                    _state.update {
-                        it.copy(
-                            isConnecting = false,
-                            isConnected = false,
-                            statusMessageAr = "انقطع الاتصال بالحساس ${item.name}"
-                        )
+                    if (!userRequestedDisconnect && sessionId == activeConnectionSessionId) {
+                        scheduleAutoReconnect(item, sessionId)
                     }
                 }
             }
 
             override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+                if (sessionId != activeConnectionSessionId || userRequestedDisconnect) return
                 if (status != BluetoothGatt.GATT_SUCCESS) {
-                    _state.update {
-                        it.copy(
-                            isConnecting = false,
-                            isConnected = false,
-                            statusMessageAr = "لم يتم العثور على خدمة قراءة الميلان في ${item.name}"
-                        )
-                    }
+                    runCatching { gatt.disconnect() }
+                    runCatching { gatt.close() }
+                    if (activeGatt === gatt) activeGatt = null
+                    scheduleAutoReconnect(item, sessionId, "تعذر اكتشاف خدمة الميلان")
                     return
                 }
                 val allChars = gatt.services.flatMap { it.characteristics }
@@ -340,6 +508,7 @@ class BluetoothTiltSensorManager(
                         it.copy(
                             isConnecting = false,
                             isConnected = false,
+                            isReconnecting = false,
                             statusMessageAr = "هذا الجهاز لا يبث بيانات ميلان BLE"
                         )
                     }
@@ -360,17 +529,12 @@ class BluetoothTiltSensorManager(
                         }
                     }
                 }
-                _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        isConnected = true,
-                        statusMessageAr = "متصل مباشر بحساس ${item.name} (BLE) ✓"
-                    )
-                }
+                markConnectedSuccessfully(item, "BLE")
             }
 
             @Deprecated("Deprecated in API 33")
             override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+                if (sessionId != activeConnectionSessionId) return
                 @Suppress("DEPRECATION")
                 val data = characteristic.value ?: return
                 handleIncomingBleBytes(data, item.name) { packetCounter++ }
@@ -381,6 +545,7 @@ class BluetoothTiltSensorManager(
                 characteristic: BluetoothGattCharacteristic,
                 value: ByteArray
             ) {
+                if (sessionId != activeConnectionSessionId) return
                 handleIncomingBleBytes(value, item.name) { packetCounter++ }
             }
         }
@@ -389,13 +554,7 @@ class BluetoothTiltSensorManager(
             device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
         }.getOrNull()
         if (gatt == null) {
-            _state.update {
-                it.copy(
-                    isConnecting = false,
-                    isConnected = false,
-                    statusMessageAr = "تعذر فتح اتصال BLE مع ${item.name}"
-                )
-            }
+            scheduleAutoReconnect(item, sessionId, "تعذر فتح اتصال BLE مع ${item.name}")
         } else {
             activeGatt = gatt
         }
@@ -417,6 +576,8 @@ class BluetoothTiltSensorManager(
                 it.copy(
                     isConnecting = false,
                     isConnected = true,
+                    isReconnecting = false,
+                    reconnectAttempt = 0,
                     lastPitchDeg = pitch,
                     lastRollDeg = roll,
                     packetCount = seq,
@@ -427,21 +588,18 @@ class BluetoothTiltSensorManager(
     }
 
     @SuppressLint("MissingPermission")
-    private fun connectClassicSpp(device: BluetoothDevice, item: BluetoothTiltDeviceItem) {
+    private fun connectClassicSpp(device: BluetoothDevice, item: BluetoothTiltDeviceItem, sessionId: Long) {
         sppJob = scope.launch(Dispatchers.IO) {
             var socket: BluetoothSocket? = null
+            var disconnectedUnexpectedly = false
+            var failureReasonAr: String? = null
             try {
                 socket = device.createRfcommSocketToServiceRecord(SPP_UUID)
                 activeSocket = socket
                 socket.connect()
 
-                _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        isConnected = true,
-                        statusMessageAr = "متصل مباشر بحساس ${item.name} (SPP) ✓"
-                    )
-                }
+                if (userRequestedDisconnect || sessionId != activeConnectionSessionId) return@launch
+                markConnectedSuccessfully(item, "SPP")
 
                 val input = socket.inputStream
                 val readBuf = ByteArray(128)
@@ -450,9 +608,12 @@ class BluetoothTiltSensorManager(
                 val lineBuilder = StringBuilder()
                 var count = 0L
 
-                while (isActive) {
+                while (isActive && !userRequestedDisconnect && sessionId == activeConnectionSessionId) {
                     val n = input.read(readBuf)
-                    if (n <= 0) break
+                    if (n <= 0) {
+                        disconnectedUnexpectedly = true
+                        break
+                    }
 
                     for (i in 0 until n) {
                         val b = readBuf[i]
@@ -518,22 +679,20 @@ class BluetoothTiltSensorManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update {
-                    it.copy(
-                        isConnecting = false,
-                        isConnected = false,
-                        statusMessageAr = "تعذر الاتصال بالحساس ${item.name}: ${e.message ?: "تأكد أنه قريب ويعمل"}"
-                    )
-                }
+                disconnectedUnexpectedly = true
+                failureReasonAr = "تعذر الاتصال بالحساس ${item.name}"
             } finally {
                 runCatching { socket?.close() }
                 if (activeSocket === socket) activeSocket = null
+                if (disconnectedUnexpectedly && !userRequestedDisconnect && sessionId == activeConnectionSessionId) {
+                    scheduleAutoReconnect(item, sessionId, failureReasonAr)
+                }
             }
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun disconnect() {
+    private fun closeActiveTransportOnly() {
         sppJob?.cancel()
         sppJob = null
         val sock = activeSocket
@@ -543,13 +702,24 @@ class BluetoothTiltSensorManager(
         activeGatt = null
         runCatching { gatt?.disconnect() }
         runCatching { gatt?.close() }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun disconnect() {
+        userRequestedDisconnect = true
+        activeConnectionSessionId++
+        reconnectJob?.cancel()
+        reconnectJob = null
+        closeActiveTransportOnly()
         _state.update {
             it.copy(
                 isConnecting = false,
                 isConnected = false,
+                isReconnecting = false,
+                reconnectAttempt = 0,
                 connectedDeviceName = null,
                 connectedDeviceAddress = null,
-                statusMessageAr = "غير متصل — اختر حساس ميلان خارجي للاتصال"
+                statusMessageAr = "تم فصل الحساس الخارجي — اختر حساس ميلان للاتصال"
             )
         }
     }
@@ -560,7 +730,18 @@ class BluetoothTiltSensorManager(
     }
 
     companion object {
+        const val MAX_RECONNECT_ATTEMPTS = 5
+        private val RECONNECT_DELAYS_MS = longArrayOf(3_000L, 6_000L, 12_000L, 12_000L, 12_000L)
         private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
         private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+
+        /**
+         * Stepped backoff schedule for unintended Bluetooth tilt sensor disconnects:
+         * Attempt 1 -> 3s, Attempt 2 -> 6s, Attempt 3..5 -> 12s.
+         */
+        fun reconnectDelayForAttemptMs(attemptNumber: Int): Long {
+            val idx = (attemptNumber - 1).coerceIn(0, RECONNECT_DELAYS_MS.lastIndex)
+            return RECONNECT_DELAYS_MS[idx]
+        }
     }
 }

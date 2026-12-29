@@ -60,12 +60,14 @@ import com.example.data.telemetry.BluetoothTiltDeviceItem
 import com.example.data.telemetry.BluetoothTiltSensorManager
 import com.example.data.telemetry.BluetoothTiltSensorState
 import com.example.data.telemetry.HavalTerrainId
+import com.example.data.telemetry.InclinometerCalibrationState
 import com.example.data.telemetry.InclinometerMountMode
 import com.example.data.telemetry.InclinometerPreferredMode
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.OffRoadFuelInputMode
 import com.example.data.telemetry.OffRoadStateController
+import com.example.data.telemetry.TiltDangerKind
 import com.example.data.telemetry.PhoneTiltBridgeManager
 import com.example.data.telemetry.PhoneTiltBridgeState
 import com.example.data.telemetry.SandFuelMultiplier
@@ -406,6 +408,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         scope = viewModelScope,
         onBluetoothTiltSample = { pitchDeg, rollDeg ->
             telemetryManager.applyExternalBluetoothTilt(pitchDeg, rollDeg)
+        },
+        onDeviceConnectedPersisted = { item ->
+            viewModelScope.launch(Dispatchers.IO) {
+                prefsRepo.saveLastBluetoothTiltDevice(
+                    address = item.address,
+                    name = item.name,
+                    isBle = item.isBle
+                )
+            }
         }
     )
     val bluetoothTiltSensorState: StateFlow<BluetoothTiltSensorState> = bluetoothTiltSensorManager.state
@@ -468,6 +479,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 )
             )
             playShortOffRoadWarningBeep()
+        },
+        provideLatestDisplayGravityVector = { telemetryManager.getLatestDisplayGravityVector() },
+        onApply3DCalibrationToTelemetry = { gx, gy, gz ->
+            telemetryManager.setInclinometer3DCalibration(gx, gy, gz)
+        },
+        onTiltDangerAlert = { kind ->
+            if (kind != TiltDangerKind.NONE) {
+                roadHazardVoiceAnnouncer.announceRolloverDanger(kind.spokenAlertAr)
+            }
         }
     )
 
@@ -501,6 +521,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val refreshedPeriodicTips: StateFlow<List<SmartAdviceItem>> = refreshedPeriodicTipsFlow.asStateFlow()
 
     // Standalone Off-Road 4x4 flows (delegated to OffRoadStateController)
+    val offRoadCalibrationState: StateFlow<InclinometerCalibrationState> = offRoadController.calibrationState
     val offRoadWaypoints: StateFlow<List<OffRoadWaypoint>> = offRoadController.waypoints
     val activeOffRoadWaypointId: StateFlow<String?> = offRoadController.activeWaypointId
     val offRoadTrailPoints: StateFlow<List<OffRoadTrailPoint>> = offRoadController.trailPoints
@@ -715,7 +736,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 rpm = 750,
                 compassBearingDeg = 0f,
                 pitchDeg = 0f,
-                rollDeg = 0f
+                rollDeg = 0f,
+                longitudinalAccelMs2 = 0f
             )
         }
         .distinctUntilChanged()
@@ -860,6 +882,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
+            telemetryManager.setInclinometer3DCalibration(
+                initialSettings.offRoadRefGx,
+                initialSettings.offRoadRefGy,
+                initialSettings.offRoadRefGz
+            )
+            if (initialSettings.btTiltLastDeviceAddress.isNotBlank()) {
+                bluetoothTiltSensorManager.restoreLastSavedDevice(
+                    address = initialSettings.btTiltLastDeviceAddress,
+                    name = initialSettings.btTiltLastDeviceName,
+                    isBle = initialSettings.btTiltLastDeviceIsBle,
+                    autoConnectIfPossible = false
+                )
+            }
             maintenanceRepo.ensureSeeded(initialSettings.odometerKm)
             delay(750L)
             connectivityMonitor.startMonitoring()
@@ -883,7 +918,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         startTravelRestMonitor()
         observePeriodicTipsCacheAndAutoRefresh()
         offRoadController.startObserving()
+        observeInclinometer3DCalibration()
         observeRoadHazardRadar()
+    }
+
+    private fun observeInclinometer3DCalibration() {
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { Triple(it.offRoadRefGx, it.offRoadRefGy, it.offRoadRefGz) }
+                .distinctUntilChanged()
+                .collect { (gx, gy, gz) ->
+                    telemetryManager.setInclinometer3DCalibration(gx, gy, gz)
+                }
+        }
     }
 
     private data class ObdConfigKey(
@@ -2927,6 +2974,34 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         telemetryManager.setAntiVibrationTiltFilterEnabled(enabled)
     }
 
+    fun setInclinometerSwapAxes(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setInclinometerSwapAxes(enabled) }
+    }
+
+    fun setInclinometerInvertPitch(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setInclinometerInvertPitch(enabled) }
+    }
+
+    fun setInclinometerInvertRoll(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setInclinometerInvertRoll(enabled) }
+    }
+
+    fun setInclinometerRollWarningDeg(deg: Float) {
+        viewModelScope.launch { prefsRepo.setInclinometerRollWarningDeg(deg) }
+    }
+
+    fun setInclinometerRollDangerDeg(deg: Float) {
+        viewModelScope.launch { prefsRepo.setInclinometerRollDangerDeg(deg) }
+    }
+
+    fun setInclinometerPitchDangerDeg(deg: Float) {
+        viewModelScope.launch { prefsRepo.setInclinometerPitchDangerDeg(deg) }
+    }
+
+    fun setInclinometerAudibleAlertEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefsRepo.setInclinometerAudibleAlertEnabled(enabled) }
+    }
+
     fun refreshPhoneTiltBridgeIp() {
         phoneTiltBridgeManager.refreshLocalIp()
     }
@@ -2957,6 +3032,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun connectBluetoothTiltDevice(item: BluetoothTiltDeviceItem) {
         bluetoothTiltSensorManager.connectToDevice(item)
+    }
+
+    fun connectLastSavedBluetoothTiltDevice() {
+        bluetoothTiltSensorManager.connectToLastSavedDevice()
     }
 
     fun disconnectBluetoothTiltDevice() {

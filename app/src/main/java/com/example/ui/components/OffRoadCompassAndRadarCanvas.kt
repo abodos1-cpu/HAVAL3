@@ -382,8 +382,12 @@ fun TacticalInclinometerGauge(
     peakAngleDeg: Float,
     isPitch: Boolean,
     palette: OffRoadPalette,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    warningThresholdDeg: Float = 20f,
+    dangerThresholdDeg: Float = 28f
 ) {
+    val safeWarn = warningThresholdDeg.coerceIn(10f, 35f)
+    val safeDanger = dangerThresholdDeg.coerceIn(safeWarn + 2f, 42f)
     val clamped = OffRoadNavigationMath.clampTiltDeg(angleDeg)
     val smoothAngle by animateFloatAsState(
         targetValue = clamped,
@@ -392,8 +396,8 @@ fun TacticalInclinometerGauge(
     )
     val absDeg = abs(clamped)
     val statusColor = when {
-        absDeg >= 25f -> palette.danger
-        absDeg >= 15f -> palette.caution
+        absDeg >= safeDanger -> palette.danger
+        absDeg >= safeWarn -> palette.caution
         else -> palette.safe
     }
     val dirLabel = when {
@@ -454,11 +458,11 @@ fun TacticalInclinometerGauge(
                         style = Stroke(width = 1.6.dp.toPx())
                     )
 
-                    // Warning tick marks at ±15° and ±25°
-                    listOf(-25f, -15f, 0f, 15f, 25f).forEach { mark ->
+                    // Warning and danger tick marks at configured thresholds
+                    listOf(-safeDanger, -safeWarn, 0f, safeWarn, safeDanger).forEach { mark ->
                         val tickCol = when {
-                            abs(mark) >= 25f -> palette.danger
-                            abs(mark) >= 15f -> palette.caution
+                            abs(mark) >= safeDanger - 0.1f -> palette.danger
+                            abs(mark) >= safeWarn - 0.1f -> palette.caution
                             else -> palette.textSecondary.copy(alpha = 0.5f)
                         }
                         listOf(0f, 180f).forEach { side ->

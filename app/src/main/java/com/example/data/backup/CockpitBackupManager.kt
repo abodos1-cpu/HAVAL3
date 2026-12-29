@@ -308,6 +308,19 @@ object CockpitBackupManager {
         put("travelRestIntervalMinutes", s.travelRestIntervalMinutes)
         put("offRoadPitchOffsetDeg", s.offRoadPitchOffsetDeg.toDouble())
         put("offRoadRollOffsetDeg", s.offRoadRollOffsetDeg.toDouble())
+        put("offRoadRefGx", s.offRoadRefGx.toDouble())
+        put("offRoadRefGy", s.offRoadRefGy.toDouble())
+        put("offRoadRefGz", s.offRoadRefGz.toDouble())
+        put("inclinometerSwapAxes", s.inclinometerSwapAxes)
+        put("inclinometerInvertPitch", s.inclinometerInvertPitch)
+        put("inclinometerInvertRoll", s.inclinometerInvertRoll)
+        put("inclinometerRollWarningDeg", s.inclinometerRollWarningDeg.toDouble())
+        put("inclinometerRollDangerDeg", s.inclinometerRollDangerDeg.toDouble())
+        put("inclinometerPitchDangerDeg", s.inclinometerPitchDangerDeg.toDouble())
+        put("inclinometerAudibleAlertEnabled", s.inclinometerAudibleAlertEnabled)
+        put("btTiltLastDeviceAddress", s.btTiltLastDeviceAddress)
+        put("btTiltLastDeviceName", s.btTiltLastDeviceName)
+        put("btTiltLastDeviceIsBle", s.btTiltLastDeviceIsBle)
         s.homeLatitude?.let { put("homeLatitude", it) }
         s.homeLongitude?.let { put("homeLongitude", it) }
         s.campLatitude?.let { put("campLatitude", it) }
@@ -425,6 +438,20 @@ object CockpitBackupManager {
             travelRestIntervalMinutes = o.optInt("travelRestIntervalMinutes", defaults.travelRestIntervalMinutes).coerceIn(30, 240),
             offRoadPitchOffsetDeg = safeFloat("offRoadPitchOffsetDeg", 0f).coerceIn(-85f, 85f),
             offRoadRollOffsetDeg = safeFloat("offRoadRollOffsetDeg", 0f).coerceIn(-85f, 85f),
+            offRoadRefGx = safeFloat("offRoadRefGx", 0f).coerceIn(-25f, 25f),
+            offRoadRefGy = safeFloat("offRoadRefGy", 0f).coerceIn(-25f, 25f),
+            offRoadRefGz = safeFloat("offRoadRefGz", 0f).coerceIn(-25f, 25f),
+            inclinometerSwapAxes = o.optBoolean("inclinometerSwapAxes", defaults.inclinometerSwapAxes),
+            inclinometerInvertPitch = o.optBoolean("inclinometerInvertPitch", defaults.inclinometerInvertPitch),
+            inclinometerInvertRoll = o.optBoolean("inclinometerInvertRoll", defaults.inclinometerInvertRoll),
+            inclinometerRollWarningDeg = safeFloat("inclinometerRollWarningDeg", defaults.inclinometerRollWarningDeg).coerceIn(10f, 35f),
+            inclinometerRollDangerDeg = safeFloat("inclinometerRollDangerDeg", defaults.inclinometerRollDangerDeg).coerceIn(15f, 42f),
+            inclinometerPitchDangerDeg = safeFloat("inclinometerPitchDangerDeg", defaults.inclinometerPitchDangerDeg).coerceIn(15f, 42f),
+            inclinometerAudibleAlertEnabled = o.optBoolean("inclinometerAudibleAlertEnabled", defaults.inclinometerAudibleAlertEnabled),
+            offRoadTiltAudioAlarmEnabled = o.optBoolean("inclinometerAudibleAlertEnabled", defaults.offRoadTiltAudioAlarmEnabled),
+            btTiltLastDeviceAddress = o.optString("btTiltLastDeviceAddress", "").trim().take(32),
+            btTiltLastDeviceName = o.optString("btTiltLastDeviceName", "").trim().take(64),
+            btTiltLastDeviceIsBle = o.optBoolean("btTiltLastDeviceIsBle", false),
             homeLatitude = if (validHome) homeLat else null,
             homeLongitude = if (validHome) homeLon else null,
             campLatitude = if (validCamp) campLat else null,

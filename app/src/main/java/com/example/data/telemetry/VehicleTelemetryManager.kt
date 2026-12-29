@@ -144,6 +144,8 @@ data class VehicleTelemetryState(
     val inclinometerMountMode: InclinometerMountMode = InclinometerMountMode.AUTO,
     val resolvedInclinometerMountMode: InclinometerMountMode = InclinometerMountMode.DASHBOARD_UPRIGHT,
     val antiVibrationTiltFilterEnabled: Boolean = true,
+    val isUsing3DGravityCalibration: Boolean = false,
+    val longitudinalAccelMs2: Float = 0f,
     val sensorInventory: DeviceSensorInventory = DeviceSensorInventory(),
     val altitudeMeters: Double? = null,
     val barometricPressureHpa: Float? = null,
@@ -283,6 +285,25 @@ class VehicleTelemetryManager(
     @Volatile
     private var isManualHazardOn = false
 
+    // 3D level-ground gravity reference + latest display-aligned gravity sample for 2-second averaging
+    @Volatile
+    private var calibration3D = InclinometerCalibration3D()
+    @Volatile
+    private var latestDisplayGravityVec: FloatArray? = null
+    @Volatile
+    private var latestDisplayGravityMillis: Long = 0L
+
+    // Longitudinal vehicle acceleration dv/dt (m/s^2) from OBD or GPS speed for pitch compensation
+    private val longAccelLock = Any()
+    @Volatile
+    private var estimatedLongitudinalAccelMs2: Float = 0f
+    @Volatile
+    private var lastLongAccelUpdateMillis: Long = 0L
+    private var lastObdSpeedForAccelKmh: Float? = null
+    private var lastObdSpeedForAccelMillis: Long = 0L
+    private var lastGpsSpeedForAccelKmh: Float? = null
+    private var lastGpsSpeedForAccelMillis: Long = 0L
+
     fun setInclinometerMountMode(mode: InclinometerMountMode) {
         requestedMountMode = mode
         if (mode != InclinometerMountMode.AUTO) {
@@ -307,6 +328,84 @@ class VehicleTelemetryManager(
         antiVibrationFilterEnabled = enabled
         complementaryFilter.reset()
         _state.update { it.copy(antiVibrationTiltFilterEnabled = enabled) }
+    }
+
+    fun setInclinometer3DCalibration(refGx: Float, refGy: Float, refGz: Float) {
+        val next = InclinometerCalibration3D(refGx, refGy, refGz)
+        if (next == calibration3D) return
+        calibration3D = next
+        hasSmoothedTilt = false
+        complementaryFilter.reset()
+        val isBuiltInActive = _state.value.inclinometerSource !in setOf(
+            InclinometerSource.EXTERNAL_BLUETOOTH_IMU,
+            InclinometerSource.PHONE_WIFI_BRIDGE,
+            InclinometerSource.GPS_SLOPE_FALLBACK,
+            InclinometerSource.NONE
+        )
+        _state.update {
+            it.copy(isUsing3DGravityCalibration = next.isValid && isBuiltInActive)
+        }
+    }
+
+    /**
+     * Returns a defensive copy of the most recent display-aligned gravity vector (if fresh within 2s)
+     * for 2-second averaged 3D level-ground calibration.
+     */
+    fun getLatestDisplayGravityVector(): FloatArray? {
+        val vec = latestDisplayGravityVec ?: return null
+        val age = System.currentTimeMillis() - latestDisplayGravityMillis
+        if (age > 2_000L || vec.size < 3) return null
+        return vec.copyOf()
+    }
+
+    private fun updateLongitudinalAccelSample(speedKmh: Float, now: Long, fromObd: Boolean) {
+        if (!speedKmh.isFinite() || speedKmh < 0f) return
+        synchronized(longAccelLock) {
+            val prevSpeed: Float?
+            val prevTime: Long
+            if (fromObd) {
+                prevSpeed = lastObdSpeedForAccelKmh
+                prevTime = lastObdSpeedForAccelMillis
+                lastObdSpeedForAccelKmh = speedKmh
+                lastObdSpeedForAccelMillis = now
+            } else {
+                prevSpeed = lastGpsSpeedForAccelKmh
+                prevTime = lastGpsSpeedForAccelMillis
+                lastGpsSpeedForAccelKmh = speedKmh
+                lastGpsSpeedForAccelMillis = now
+            }
+
+            if (prevSpeed == null || prevTime <= 0L || now <= prevTime) {
+                if (speedKmh < 1.5f) {
+                    estimatedLongitudinalAccelMs2 = 0f
+                    lastLongAccelUpdateMillis = now
+                }
+                return
+            }
+            val dtSec = ((now - prevTime) / 1000.0).toFloat()
+            val rawAccel = OffRoadInclinometerMath.computeLongitudinalAccelMs2(
+                prevSpeedKmh = prevSpeed,
+                currentSpeedKmh = speedKmh,
+                dtSec = dtSec
+            )
+            if (rawAccel != null) {
+                // Zero out low-speed GPS/OBD quantization noise when nearly stopped
+                val effectiveRaw = if (speedKmh < 2f && prevSpeed < 2f) 0f else rawAccel
+                val smoothed = estimatedLongitudinalAccelMs2 * 0.55f + effectiveRaw * 0.45f
+                estimatedLongitudinalAccelMs2 = if (abs(smoothed) < 0.06f) 0f else smoothed.coerceIn(-6f, 6f)
+                lastLongAccelUpdateMillis = now
+            } else if (dtSec > 3.5f || speedKmh < 1.5f) {
+                estimatedLongitudinalAccelMs2 = 0f
+                lastLongAccelUpdateMillis = now
+            }
+        }
+    }
+
+    private fun activeLongitudinalAccelMs2(now: Long): Float {
+        val age = now - lastLongAccelUpdateMillis
+        if (age > 2_200L) return 0f
+        val cur = estimatedLongitudinalAccelMs2
+        return if (cur.isFinite()) cur.coerceIn(-6f, 6f) else 0f
     }
 
     fun getCurrentLocalFilteredTilt(): Pair<Float, Float> =
@@ -335,7 +434,8 @@ class VehicleTelemetryManager(
                 pitchDeg = clampedP,
                 rollDeg = clampedR,
                 hasInclinometerSensor = true,
-                inclinometerSource = InclinometerSource.PHONE_WIFI_BRIDGE
+                inclinometerSource = InclinometerSource.PHONE_WIFI_BRIDGE,
+                isUsing3DGravityCalibration = false
             )
         }
     }
@@ -359,7 +459,8 @@ class VehicleTelemetryManager(
                 pitchDeg = clampedP,
                 rollDeg = clampedR,
                 hasInclinometerSensor = true,
-                inclinometerSource = InclinometerSource.EXTERNAL_BLUETOOTH_IMU
+                inclinometerSource = InclinometerSource.EXTERNAL_BLUETOOTH_IMU,
+                isUsing3DGravityCalibration = false
             )
         }
     }
@@ -388,9 +489,12 @@ class VehicleTelemetryManager(
         }
         val clampedP = pitchDeg.coerceIn(-89f, 89f)
         val clampedR = rollDeg.coerceIn(-89f, 89f)
+        val using3D = calibration3D.isValid
+        val aLong = activeLongitudinalAccelMs2(now)
         val sourceChanged = !current.hasInclinometerSensor ||
             current.inclinometerSource != source ||
-            current.resolvedInclinometerMountMode != mountMode
+            current.resolvedInclinometerMountMode != mountMode ||
+            current.isUsing3DGravityCalibration != using3D
         val tiltChanged = abs(clampedP - current.pitchDeg) >= 0.25f ||
             abs(clampedR - current.rollDeg) >= 0.25f
         if (sourceChanged || (tiltChanged && (now - lastTiltUiEmitMillis) >= 55L)) {
@@ -401,7 +505,9 @@ class VehicleTelemetryManager(
                     rollDeg = clampedR,
                     hasInclinometerSensor = true,
                     inclinometerSource = source,
-                    resolvedInclinometerMountMode = mountMode
+                    resolvedInclinometerMountMode = mountMode,
+                    isUsing3DGravityCalibration = using3D,
+                    longitudinalAccelMs2 = aLong
                 )
             }
         }
@@ -615,10 +721,13 @@ class VehicleTelemetryManager(
                         rawZ = rawGravityZ,
                         displayRotation = currentDisplayRotation()
                     )
-                    val reading = OffRoadInclinometerMath.computeTiltFromGravity(
+                    latestDisplayGravityVec = remapped.copyOf()
+                    latestDisplayGravityMillis = now
+                    val reading = OffRoadInclinometerMath.computeTiltFromGravity3D(
                         sx = remapped[0],
                         sy = remapped[1],
                         sz = remapped[2],
+                        calibration = calibration3D,
                         requestedMode = requestedMountMode,
                         previousResolvedMode = resolvedMountMode
                     )
@@ -630,13 +739,15 @@ class VehicleTelemetryManager(
                         val gyroFreshNow = antiVibrationFilterEnabled && (now - lastGyroSampleMillis) < 500L
                         val isDynamicLinear = _state.value.isBraking ||
                             ((now - lastLinearDecelMillis) < 900L && lastLinearDecelPeakMs2 >= 1.55f)
+                        val aLong = activeLongitudinalAccelMs2(now)
                         val (filteredP, filteredR) = complementaryFilter.onGravityTiltSample(
                             gravityPitchDeg = reading.pitchDeg,
                             gravityRollDeg = reading.rollDeg,
                             accelMagnitudeMs2 = lastRawAccelMagMs2,
                             isDynamicLinearMotion = isDynamicLinear,
                             antiVibrationEnabled = antiVibrationFilterEnabled,
-                            gyroActiveNow = gyroFreshNow
+                            gyroActiveNow = gyroFreshNow,
+                            longitudinalAccelMs2 = aLong
                         )
                         smoothedPitch = filteredP
                         smoothedRoll = filteredR
@@ -833,6 +944,14 @@ class VehicleTelemetryManager(
                 lastGpsDynamicsBearingDeg = movementBearing
             }
             lastGpsDynamicsTimeMillis = now
+            if (!_state.value.isObdConnected) {
+                val preciseSpeedKmh = if (location.hasSpeed() && location.speed >= 0f) {
+                    (location.speed * 3.6f).coerceIn(0f, 220f)
+                } else {
+                    stabilizedSpeedKmh.toFloat()
+                }
+                updateLongitudinalAccelSample(preciseSpeedKmh, now, fromObd = false)
+            }
         }
 
         // GPS / Barometer elevation slope fallback (when head unit lacks IMU OR user explicitly selects GPS slope mode)
@@ -897,6 +1016,8 @@ class VehicleTelemetryManager(
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
                     pitchDeg = resolvedGpsPitch ?: current.pitchDeg,
                     inclinometerSource = if (resolvedGpsPitch != null) InclinometerSource.GPS_SLOPE_FALLBACK else current.inclinometerSource,
+                    isUsing3DGravityCalibration = if (resolvedGpsPitch != null) false else current.isUsing3DGravityCalibration,
+                    longitudinalAccelMs2 = activeLongitudinalAccelMs2(now),
                     altitudeMeters = updatedAlt,
                     latitude = location.latitude,
                     longitude = location.longitude,
@@ -925,6 +1046,9 @@ class VehicleTelemetryManager(
     }
 
     fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
+        if (snapshot.isConnected && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
+            updateLongitudinalAccelSample(snapshot.speedKmh.toFloat(), System.currentTimeMillis(), fromObd = true)
+        }
         _state.update { current ->
             if (current.isDemoSimulationActive) {
                 return@update current.copy(

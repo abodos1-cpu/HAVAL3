@@ -3414,4 +3414,178 @@ class ExampleUnitTest {
         // 6. Settings search discovers unified Auto Day/Night card via brightness keyword
         assertTrue(SettingsCardKey.AUTO_DAY_NIGHT in SettingsSearchHelper.matchingCardKeys("سطوع الليل"))
     }
+
+    @Test
+    fun offRoadInclinometer3DCalibrationAccelCompAxesThresholdsAndReconnectWork() {
+        // 1. 3D level-ground calibration eliminates Pitch/Roll cross-axis coupling on a 30° angled dashboard
+        val g = 9.80665f
+        val mountRad = Math.toRadians(30.0)
+        val uy = kotlin.math.cos(mountRad)
+        val uz = kotlin.math.sin(mountRad)
+        val calibration3D = com.example.data.telemetry.InclinometerCalibration3D(
+            refGx = 0f,
+            refGy = (uy * g).toFloat(),
+            refGz = (uz * g).toFloat()
+        )
+        assertTrue(calibration3D.isValid)
+
+        // Level ground should read ~0° pitch and ~0° roll
+        val levelReading = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity3D(
+            sx = calibration3D.refGx,
+            sy = calibration3D.refGy,
+            sz = calibration3D.refGz,
+            calibration = calibration3D
+        )
+        assertNotNull(levelReading)
+        assertEquals(0f, levelReading!!.pitchDeg, 0.1f)
+        assertEquals(0f, levelReading.rollDeg, 0.1f)
+
+        // Pure 20° right roll around vehicle forward axis: g_vec = cos(20°)*u - sin(20°)*r
+        // where u = (0, cos 30°, sin 30°), r = (1, 0, 0)
+        val rollRad = Math.toRadians(20.0)
+        val pureRollReading = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity3D(
+            sx = (-kotlin.math.sin(rollRad) * g).toFloat(),
+            sy = (kotlin.math.cos(rollRad) * uy * g).toFloat(),
+            sz = (kotlin.math.cos(rollRad) * uz * g).toFloat(),
+            calibration = calibration3D
+        )
+        assertNotNull(pureRollReading)
+        assertEquals(0f, pureRollReading!!.pitchDeg, 0.2f)
+        assertEquals(20f, pureRollReading.rollDeg, 0.2f)
+
+        // Pure 15° uphill climb: g_vec = cos(15°)*u - sin(15°)*f
+        // where f = u x r = (0, sin 30°, -cos 30°)
+        val fy = kotlin.math.sin(mountRad)
+        val fz = -kotlin.math.cos(mountRad)
+        val pitchRad = Math.toRadians(15.0)
+        val purePitchReading = com.example.data.telemetry.OffRoadInclinometerMath.computeTiltFromGravity3D(
+            sx = 0f,
+            sy = ((kotlin.math.cos(pitchRad) * uy - kotlin.math.sin(pitchRad) * fy) * g).toFloat(),
+            sz = ((kotlin.math.cos(pitchRad) * uz - kotlin.math.sin(pitchRad) * fz) * g).toFloat(),
+            calibration = calibration3D
+        )
+        assertNotNull(purePitchReading)
+        assertEquals(15f, purePitchReading!!.pitchDeg, 0.2f)
+        assertEquals(0f, purePitchReading.rollDeg, 0.2f)
+
+        // 2. Longitudinal acceleration dv/dt & braking pitch compensation
+        val accel5 = com.example.data.telemetry.OffRoadInclinometerMath.computeLongitudinalAccelMs2(
+            prevSpeedKmh = 0f,
+            currentSpeedKmh = 36f,
+            dtSec = 2.0f
+        )
+        assertNotNull(accel5)
+        assertEquals(5.0f, accel5!!, 0.01f)
+        assertEquals(
+            6.0f,
+            com.example.data.telemetry.OffRoadInclinometerMath.computeLongitudinalAccelMs2(0f, 180f, 1.0f)!!,
+            0.01f
+        )
+        assertEquals(
+            -6.0f,
+            com.example.data.telemetry.OffRoadInclinometerMath.computeLongitudinalAccelMs2(180f, 0f, 1.0f)!!,
+            0.01f
+        )
+        assertNull(com.example.data.telemetry.OffRoadInclinometerMath.computeLongitudinalAccelMs2(20f, 30f, 0.05f))
+        assertNull(com.example.data.telemetry.OffRoadInclinometerMath.computeLongitudinalAccelMs2(20f, 30f, 5.0f))
+
+        // 2.81 m/s² throttle creates ~16° false uphill pitch -> compensation removes it
+        val compensatedPitch = com.example.data.telemetry.OffRoadInclinometerMath.compensatePitchForLongitudinalAccel(
+            gravityPitchDeg = 16.0f,
+            longitudinalAccelMs2 = 2.81f
+        )
+        assertEquals(0f, compensatedPitch, 0.25f)
+
+        // ComplementaryTiltFilter without gyro rejects throttle pitch spike when dv/dt is supplied
+        val filter = com.example.data.telemetry.ComplementaryTiltFilter()
+        filter.onGravityTiltSample(
+            gravityPitchDeg = 0f,
+            gravityRollDeg = 0f,
+            gyroActiveNow = false,
+            longitudinalAccelMs2 = 0f
+        )
+        val (filteredPitch, _) = filter.onGravityTiltSample(
+            gravityPitchDeg = 14.0f,
+            gravityRollDeg = 0f,
+            accelMagnitudeMs2 = 10.1f,
+            isDynamicLinearMotion = true,
+            antiVibrationEnabled = true,
+            gyroActiveNow = false,
+            longitudinalAccelMs2 = 2.45f
+        )
+        assertTrue("Expected longitudinal accel compensation to prevent pitch spike, got $filteredPitch", kotlin.math.abs(filteredPitch) < 1.0f)
+
+        // 3. Axis swap & invert + unified resolveCalibratedAndTransformedTilt
+        val (builtInP, builtInR) = com.example.data.telemetry.OffRoadInclinometerMath.resolveCalibratedAndTransformedTilt(
+            rawPitchDeg = 10f,
+            rawRollDeg = -4f,
+            isUsing3DGravityCalibration = true,
+            pitchOffsetDeg = 7f,
+            rollOffsetDeg = 5f,
+            swapAxes = true,
+            invertPitch = true,
+            invertRoll = false
+        )
+        // 3D mode skips scalar offsets: (10, -4) -> swap (-4, 10) -> invertPitch (4, 10)
+        assertEquals(4f, builtInP, 0.01f)
+        assertEquals(10f, builtInR, 0.01f)
+
+        val (extP, extR) = com.example.data.telemetry.OffRoadInclinometerMath.resolveCalibratedAndTransformedTilt(
+            rawPitchDeg = 17f,
+            rawRollDeg = 1f,
+            isUsing3DGravityCalibration = false,
+            pitchOffsetDeg = 7f,
+            rollOffsetDeg = 5f,
+            swapAxes = false,
+            invertPitch = false,
+            invertRoll = true
+        )
+        // External mode applies scalar offsets: (17-7=10, 1-5=-4) -> invertRoll (10, +4)
+        assertEquals(10f, extP, 0.01f)
+        assertEquals(4f, extR, 0.01f)
+
+        // 4. Custom rollover thresholds & TiltDangerKind
+        assertEquals(
+            com.example.data.telemetry.TiltSafetyLevel.SAFE,
+            com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltSafety(
+                pitchDeg = 5f,
+                rollDeg = 19f,
+                rollWarningDeg = 20f,
+                rollDangerDeg = 28f,
+                pitchDangerDeg = 30f
+            )
+        )
+        assertEquals(
+            com.example.data.telemetry.TiltDangerKind.NONE,
+            com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltDangerKind(5f, 19f, 28f, 30f)
+        )
+        assertEquals(
+            com.example.data.telemetry.TiltSafetyLevel.CAUTION,
+            com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltSafety(5f, 21f, 20f, 28f, 30f)
+        )
+        assertEquals(
+            com.example.data.telemetry.TiltSafetyLevel.DANGER,
+            com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltSafety(5f, 28f, 20f, 28f, 30f)
+        )
+        val rollDanger = com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltDangerKind(5f, 28f, 28f, 30f)
+        assertEquals(com.example.data.telemetry.TiltDangerKind.ROLL_DANGER, rollDanger)
+        assertEquals("تحذير: ميلان جانبي خطر", rollDanger.spokenAlertAr)
+
+        assertEquals(
+            com.example.data.telemetry.TiltSafetyLevel.DANGER,
+            com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltSafety(30f, 4f, 20f, 28f, 30f)
+        )
+        val pitchDanger = com.example.data.telemetry.OffRoadNavigationMath.evaluateTiltDangerKind(30f, 4f, 28f, 30f)
+        assertEquals(com.example.data.telemetry.TiltDangerKind.PITCH_DANGER, pitchDanger)
+        assertEquals("تحذير: انحدار شديد", pitchDanger.spokenAlertAr)
+
+        // 5. Bluetooth tilt sensor stepped auto-reconnect backoff (3s -> 6s -> 12s, max 5 attempts)
+        assertEquals(5, com.example.data.telemetry.BluetoothTiltSensorManager.MAX_RECONNECT_ATTEMPTS)
+        assertEquals(3_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(1))
+        assertEquals(6_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(2))
+        assertEquals(12_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(3))
+        assertEquals(12_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(4))
+        assertEquals(12_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(5))
+    }
 }
+

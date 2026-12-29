@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.BluetoothSearching
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BluetoothConnected
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -33,13 +34,18 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.StopCircle
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -69,14 +75,16 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.telemetry.BluetoothTiltDeviceItem
 import com.example.data.telemetry.BluetoothTiltSensorState
 import com.example.data.telemetry.DeviceSensorInventory
+import com.example.data.telemetry.InclinometerCalibrationState
 import com.example.data.telemetry.InclinometerMountMode
 import com.example.data.telemetry.InclinometerPreferredMode
-import com.example.data.telemetry.OffRoadNavigationMath
+import com.example.data.telemetry.OffRoadInclinometerMath
 import com.example.data.telemetry.PhoneBridgeRole
 import com.example.data.telemetry.PhoneTiltBridgeState
 import com.example.data.telemetry.VehicleTelemetryState
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -101,7 +109,23 @@ fun OffRoadInclinometerHubDialog(
     onStartBluetoothBleScan: () -> Unit,
     onStopBluetoothBleScan: () -> Unit,
     onConnectBluetoothDevice: (BluetoothTiltDeviceItem) -> Unit,
-    onDisconnectBluetoothDevice: () -> Unit
+    onDisconnectBluetoothDevice: () -> Unit,
+    swapAxes: Boolean = false,
+    invertPitch: Boolean = false,
+    invertRoll: Boolean = false,
+    rollWarningDeg: Float = 20f,
+    rollDangerDeg: Float = 28f,
+    pitchDangerDeg: Float = 30f,
+    audibleAlertEnabled: Boolean = true,
+    calibrationState: InclinometerCalibrationState = InclinometerCalibrationState(),
+    onToggleSwapAxes: (Boolean) -> Unit = {},
+    onToggleInvertPitch: (Boolean) -> Unit = {},
+    onToggleInvertRoll: (Boolean) -> Unit = {},
+    onChangeRollWarningDeg: (Float) -> Unit = {},
+    onChangeRollDangerDeg: (Float) -> Unit = {},
+    onChangePitchDangerDeg: (Float) -> Unit = {},
+    onToggleAudibleAlert: (Boolean) -> Unit = {},
+    onConnectLastSavedBluetoothDevice: () -> Unit = {}
 ) {
     var manualHostIp by rememberSaveable { mutableStateOf(phoneBridgeState.targetHostIp) }
 
@@ -110,8 +134,16 @@ fun OffRoadInclinometerHubDialog(
         onRefreshBluetoothDevices()
     }
 
-    val calibratedPitch = OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - pitchOffsetDeg)
-    val calibratedRoll = OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - rollOffsetDeg)
+    val (calibratedPitch, calibratedRoll) = OffRoadInclinometerMath.resolveCalibratedAndTransformedTilt(
+        rawPitchDeg = telemetry.pitchDeg,
+        rawRollDeg = telemetry.rollDeg,
+        isUsing3DGravityCalibration = telemetry.isUsing3DGravityCalibration,
+        pitchOffsetDeg = pitchOffsetDeg,
+        rollOffsetDeg = rollOffsetDeg,
+        swapAxes = swapAxes,
+        invertPitch = invertPitch,
+        invertRoll = invertRoll
+    )
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -183,6 +215,8 @@ fun OffRoadInclinometerHubDialog(
                         rollDeg = calibratedRoll,
                         activeSourceLabel = telemetry.inclinometerSource.labelAr,
                         isHardwareActive = telemetry.inclinometerSource.isHardware,
+                        isUsing3DCalibration = telemetry.isUsing3DGravityCalibration,
+                        calibrationState = calibrationState,
                         palette = palette,
                         onCalibrateZero = onCalibrateZero
                     )
@@ -536,7 +570,7 @@ fun OffRoadInclinometerHubDialog(
                                     1.dp,
                                     when {
                                         bluetoothState.isConnected -> palette.safe
-                                        bluetoothState.isConnecting || bluetoothState.isScanningBle -> palette.caution
+                                        bluetoothState.isConnecting || bluetoothState.isReconnecting || bluetoothState.isScanningBle -> palette.caution
                                         else -> palette.border
                                     }
                                 )
@@ -608,16 +642,32 @@ fun OffRoadInclinometerHubDialog(
                                     )
                                 }
 
-                                if (bluetoothState.isConnected || bluetoothState.isConnecting) {
+                                if (bluetoothState.isConnected || bluetoothState.isConnecting || bluetoothState.isReconnecting) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     HubActionButton(
-                                        labelAr = "قطع اتصال حساس البلوتوث",
+                                        labelAr = if (bluetoothState.isReconnecting) {
+                                            "فصل وإلغاء إعادة الاتصال التلقائي"
+                                        } else {
+                                            "قطع اتصال حساس البلوتوث"
+                                        },
                                         icon = Icons.Rounded.StopCircle,
                                         active = false,
                                         accentColor = palette.danger,
                                         palette = palette,
                                         tag = "offroad_bt_disconnect_button",
                                         onClick = onDisconnectBluetoothDevice,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (!bluetoothState.lastSavedDeviceAddress.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    HubActionButton(
+                                        labelAr = "اتصال سريع بآخر حساس: ${bluetoothState.lastSavedDeviceName ?: bluetoothState.lastSavedDeviceAddress}",
+                                        icon = Icons.Rounded.BluetoothConnected,
+                                        active = true,
+                                        accentColor = palette.safe,
+                                        palette = palette,
+                                        tag = "offroad_bt_reconnect_last_button",
+                                        onClick = onConnectLastSavedBluetoothDevice,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
@@ -697,6 +747,99 @@ fun OffRoadInclinometerHubDialog(
                                 }
                             }
                         }
+
+                        // 5) Axis Swap & Invert Controls (applied uniformly to all 4 inclinometer sources)
+                        HubSectionCard(
+                            titleAr = "5) ضبط المحاور والاتجاه (لجميع المصادر)",
+                            icon = Icons.Rounded.SwapHoriz,
+                            palette = palette
+                        ) {
+                            Text(
+                                text = "إذا كانت الشاشة أو حساس البلوتوث مركّباً باتجاه مقلوب أو جانبي، عدّل المحاور هنا لتتطابق القراءة مع حركة السيارة الحقيقية.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HubToggleRow(
+                                    titleAr = "تبديل المحاور (الصعود ↔ الجانبي)",
+                                    subtitleAr = "يبادل بين Pitch و Roll عند تثبيت الحساس بزاوية 90°",
+                                    checked = swapAxes,
+                                    palette = palette,
+                                    tag = "offroad_hub_swap_axes_switch",
+                                    onCheckedChange = onToggleSwapAxes
+                                )
+                                HubToggleRow(
+                                    titleAr = "عكس الصعود / النزول (Pitch)",
+                                    subtitleAr = "يعكس إشارة الصعود والنزول إذا ظهرت معكوسة",
+                                    checked = invertPitch,
+                                    palette = palette,
+                                    tag = "offroad_hub_invert_pitch_switch",
+                                    onCheckedChange = onToggleInvertPitch
+                                )
+                                HubToggleRow(
+                                    titleAr = "عكس الميلان الجانبي (Roll)",
+                                    subtitleAr = "يعكس اتجاه اليمين واليسار إذا ظهر معكوساً",
+                                    checked = invertRoll,
+                                    palette = palette,
+                                    tag = "offroad_hub_invert_roll_switch",
+                                    onCheckedChange = onToggleInvertRoll
+                                )
+                            }
+                        }
+
+                        // 6) Rollover & Steep Slope Warning Thresholds + Voice Alert
+                        HubSectionCard(
+                            titleAr = "6) تحذيرات زاوية الانقلاب والانحدار والصوت",
+                            icon = Icons.Rounded.Warning,
+                            palette = palette
+                        ) {
+                            HubToggleRow(
+                                titleAr = "التحذير الصوتي والنبض الأحمر عند الخطر",
+                                subtitleAr = "ينطق «تحذير: ميلان جانبي خطر» أو «تحذير: انحدار شديد» مع نبض أحمر على حواف الشاشة",
+                                checked = audibleAlertEnabled,
+                                palette = palette,
+                                tag = "offroad_hub_audible_alert_switch",
+                                onCheckedChange = onToggleAudibleAlert
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            ThresholdSliderRow(
+                                titleAr = "تحذير الميلان الجانبي (أصفر)",
+                                valueDeg = rollWarningDeg,
+                                valueRange = 10f..35f,
+                                accentColor = palette.caution,
+                                palette = palette,
+                                tag = "offroad_hub_roll_warn_slider",
+                                onValueChange = onChangeRollWarningDeg
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            val minRollDanger = (rollWarningDeg + 2f).coerceIn(15f, 40f)
+                            ThresholdSliderRow(
+                                titleAr = "خطر الميلان الجانبي (أحمر + صوت)",
+                                valueDeg = rollDangerDeg.coerceIn(minRollDanger, 42f),
+                                valueRange = minRollDanger..42f,
+                                accentColor = palette.danger,
+                                palette = palette,
+                                tag = "offroad_hub_roll_danger_slider",
+                                onValueChange = onChangeRollDangerDeg
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            ThresholdSliderRow(
+                                titleAr = "خطر الصعود والنزول (أحمر + صوت)",
+                                valueDeg = pitchDangerDeg.coerceIn(15f, 42f),
+                                valueRange = 15f..42f,
+                                accentColor = palette.danger,
+                                palette = palette,
+                                tag = "offroad_hub_pitch_danger_slider",
+                                onValueChange = onChangePitchDangerDeg
+                            )
+                        }
                     }
                 }
             }
@@ -710,6 +853,8 @@ private fun LiveTiltPreviewCard(
     rollDeg: Float,
     activeSourceLabel: String,
     isHardwareActive: Boolean,
+    isUsing3DCalibration: Boolean,
+    calibrationState: InclinometerCalibrationState,
     palette: OffRoadPalette,
     onCalibrateZero: () -> Unit
 ) {
@@ -718,56 +863,192 @@ private fun LiveTiltPreviewCard(
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, if (isHardwareActive) palette.safe.copy(alpha = 0.65f) else palette.border)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = buildString {
+                            append("المصدر الفعّال الآن: ")
+                            append(activeSourceLabel)
+                            if (isUsing3DCalibration) append(" • معايرة 3D ✓")
+                        },
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (isHardwareActive) palette.safe else palette.caution,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "الصعود/النزول: ${formatSignedAngle(pitchDeg)}  •  الميلان الجانبي: ${formatSignedAngle(rollDeg)}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = palette.textPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(enabled = !calibrationState.isCalibrating, onClick = onCalibrateZero)
+                        .testTag("offroad_hub_calibrate_zero_button"),
+                    color = palette.accent.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, palette.accent)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RestartAlt,
+                            contentDescription = "تصفير الميزان",
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (calibrationState.isCalibrating) "جاري..." else "تصفير",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = palette.accent
+                        )
+                    }
+                }
+            }
+
+            if (calibrationState.isCalibrating || calibrationState.statusTextAr.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = calibrationState.statusTextAr.ifBlank { "جاري التصفير... ثبت السيارة" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = palette.accent
+                    )
+                    if (calibrationState.isCalibrating) {
+                        LinearProgressIndicator(
+                            progress = { calibrationState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = palette.accent,
+                            trackColor = palette.surface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HubToggleRow(
+    titleAr: String,
+    subtitleAr: String,
+    checked: Boolean,
+    palette: OffRoadPalette,
+    tag: String,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        color = palette.surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (checked) palette.accent.copy(alpha = 0.65f) else palette.border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "المصدر الفعّال الآن: $activeSourceLabel",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = if (isHardwareActive) palette.safe else palette.caution,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = titleAr,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary
                 )
                 Text(
-                    text = "الصعود/النزول: ${formatSignedAngle(pitchDeg)}  •  الميلان الجانبي: ${formatSignedAngle(rollDeg)}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = palette.textPrimary
+                    text = subtitleAr,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary
                 )
             }
             Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable(onClick = onCalibrateZero)
-                    .testTag("offroad_hub_calibrate_zero_button"),
-                color = palette.accent.copy(alpha = 0.18f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, palette.accent)
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color(0xFF0A0D12),
+                    checkedTrackColor = palette.accent
+                ),
+                modifier = Modifier.testTag(tag)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThresholdSliderRow(
+    titleAr: String,
+    valueDeg: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    accentColor: Color,
+    palette: OffRoadPalette,
+    tag: String,
+    onValueChange: (Float) -> Unit
+) {
+    Surface(
+        color = palette.surface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Text(
+                    text = titleAr,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = palette.textPrimary
+                )
+                Surface(
+                    color = accentColor.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.RestartAlt,
-                        contentDescription = "تصفير الميزان",
-                        tint = palette.accent,
-                        modifier = Modifier.size(18.dp)
-                    )
                     Text(
-                        text = "تصفير",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = palette.accent
+                        text = "${valueDeg.roundToInt()}°",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
             }
+            Slider(
+                value = valueDeg.coerceIn(valueRange.start, valueRange.endInclusive),
+                onValueChange = { onValueChange(it.roundToInt().toFloat()) },
+                valueRange = valueRange,
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = palette.border
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(tag)
+            )
         }
     }
 }
