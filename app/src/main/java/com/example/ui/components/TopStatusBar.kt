@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
@@ -57,6 +58,7 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Thunderstorm
 import androidx.compose.material.icons.rounded.WbSunny
@@ -86,6 +88,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -117,6 +120,7 @@ import com.example.data.preferences.VehicleBrand
 import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
+import com.example.data.preferences.clampCompassScale
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.compassDirectionAr
@@ -469,13 +473,18 @@ fun LiveCompassIndicator(
 ) {
     val normalizedTarget = ((bearingDeg % 360f) + 360f) % 360f
     val continuousAngleHolder = remember { floatArrayOf(normalizedTarget) }
-    var pinchScale by remember(compassScale) { mutableFloatStateOf(compassScale.coerceIn(0.78f, 1.45f)) }
+    var pinchScale by remember(compassScale) { mutableFloatStateOf(clampCompassScale(compassScale)) }
     var showCompassSizeDialog by remember { mutableStateOf(false) }
 
-    val activeScale = pinchScale.coerceIn(0.78f, 1.45f)
-    val baseDialDp = if (compactTopBar) (27f * iconScale.coerceIn(0.75f, 1.45f)) else (32f * activeScale)
+    val activeScale = clampCompassScale(pinchScale)
+    val effectiveScale = if (compactTopBar) {
+        (iconScale.coerceIn(0.75f, 1.35f) * activeScale).coerceIn(0.68f, 1.80f)
+    } else {
+        activeScale
+    }
+    val baseDialDp = if (compactTopBar) (27f * effectiveScale) else (32f * activeScale)
     val dialSize by animateDpAsState(
-        targetValue = baseDialDp.dp,
+        targetValue = baseDialDp.dp.coerceIn(20.dp, 54.dp),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "compass_dial_size"
     )
@@ -496,15 +505,26 @@ fun LiveCompassIndicator(
     val directionAr = compassDirectionAr(normalizedTarget)
     val degInt = normalizedTarget.roundToInt() % 360
     val coordsText = formatCoordinatesCompact(latitude, longitude)
+    val hollowShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.90f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 4f
+        )
+    }
 
-    val uiStyle = LocalCockpitUiStyle.current
-    val compassShape = uiStyle.cardShape(compact = true)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(
+        Box(
             modifier = modifier
                 .heightIn(min = 48.dp)
-                .then(if (compactTopBar) Modifier.widthIn(min = 124.dp, max = 188.dp) else Modifier.widthIn(min = 160.dp))
-                .clip(compassShape)
+                .then(
+                    if (compactTopBar) {
+                        Modifier.widthIn(min = (92f * effectiveScale.coerceIn(0.72f, 1.45f)).dp)
+                    } else {
+                        Modifier.widthIn(min = (145f * activeScale.coerceIn(0.78f, 1.45f)).dp)
+                    }
+                )
+                .clip(RoundedCornerShape(12.dp))
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         var zoomed = false
@@ -514,7 +534,7 @@ fun LiveCompassIndicator(
                                 val zoom = event.calculateZoom()
                                 if (abs(zoom - 1f) > 0.005f) {
                                     zoomed = true
-                                    pinchScale = (pinchScale * zoom).coerceIn(0.78f, 1.45f)
+                                    pinchScale = clampCompassScale(pinchScale * zoom)
                                     event.changes.forEach { it.consume() }
                                 }
                             }
@@ -525,39 +545,24 @@ fun LiveCompassIndicator(
                     }
                 }
                 .clickable { showCompassSizeDialog = true }
+                .padding(
+                    horizontal = if (compactTopBar) (5f * effectiveScale.coerceIn(0.8f, 1.3f)).dp else (6f * activeScale.coerceIn(0.85f, 1.25f)).dp,
+                    vertical = 4.dp
+                )
                 .testTag("live_compass_indicator"),
-            color = if (compactTopBar) surfaceColor else surfaceColor.copy(alpha = (surfaceColor.alpha + 0.16f).coerceAtMost(0.86f)),
-            shape = compassShape,
-            border = BorderStroke(
-                uiStyle.borderWidthDp.dp,
-                if (hasGpsLock) StatusOptimal.copy(alpha = 0.55f) else accentColor.copy(alpha = 0.45f)
-            )
+            contentAlignment = Alignment.Center
         ) {
             Row(
-                modifier = Modifier
-                    .themeSurfaceDecorator(
-                        mode = uiStyle.surfaceDecoratorMode,
-                        highlightColor = if (hasGpsLock) StatusOptimal else accentColor,
-                        isActive = hasGpsLock
-                    )
-                    .padding(
-                        horizontal = if (compactTopBar) (6f * iconScale).dp else (8f * activeScale.coerceIn(0.85f, 1.25f)).dp,
-                        vertical = 4.dp
-                    ),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) 5.dp else 7.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactTopBar) (5f * effectiveScale.coerceIn(0.8f, 1.3f)).dp else 7.dp)
             ) {
-                // Compact Rotating Compass Dial integrated above vehicle hero
+                // Hollow Rotating Compass Dial (zero filled backdrop or outer card frame)
                 val northArrowPath = remember { Path() }
                 val southTailPath = remember { Path() }
                 Canvas(modifier = Modifier.size(dialSize)) {
                     val radius = size.minDimension / 2f
                     drawCircle(
-                        color = Color(0x99080E18),
-                        radius = radius
-                    )
-                    drawCircle(
-                        color = (if (hasGpsLock) StatusOptimal else accentColor).copy(alpha = 0.65f),
+                        color = (if (hasGpsLock) StatusOptimal else accentColor).copy(alpha = 0.78f),
                         radius = radius - 1.dp.toPx(),
                         style = Stroke(width = 1.6.dp.toPx())
                     )
@@ -565,10 +570,10 @@ fun LiveCompassIndicator(
                     for (i in 0 until 8) {
                         val tickRad = (i * 45.0) * (PI / 180.0)
                         val isNorth = i == 6
-                        val outerR = radius - 2.5.dp.toPx()
-                        val innerR = outerR - if (i % 2 == 0) 5.dp.toPx() else 2.8.dp.toPx()
+                        val outerR = radius - 2.2.dp.toPx()
+                        val innerR = outerR - if (i % 2 == 0) (radius * 0.24f) else (radius * 0.14f)
                         drawLine(
-                            color = if (isNorth) StatusCritical else Color.White.copy(alpha = 0.45f),
+                            color = if (isNorth) StatusCritical else Color.White.copy(alpha = 0.58f),
                             start = Offset(
                                 center.x + (cos(tickRad) * innerR).toFloat(),
                                 center.y + (sin(tickRad) * innerR).toFloat()
@@ -583,9 +588,9 @@ fun LiveCompassIndicator(
                     }
 
                     rotate(degrees = animatedAngle, pivot = center) {
-                        val tipLen = radius - 5.dp.toPx()
-                        val tailLen = radius * 0.42f
-                        val halfW = (3.8f * activeScale).dp.toPx()
+                        val tipLen = (radius - 4.dp.toPx()).coerceAtLeast(radius * 0.55f)
+                        val tailLen = radius * 0.44f
+                        val halfW = (radius * 0.23f).coerceIn(2.4.dp.toPx(), 6.5.dp.toPx())
 
                         northArrowPath.reset()
                         northArrowPath.moveTo(center.x, center.y - tipLen)
@@ -599,13 +604,14 @@ fun LiveCompassIndicator(
                         southTailPath.lineTo(center.x + halfW * 0.8f, center.y)
                         southTailPath.lineTo(center.x - halfW * 0.8f, center.y)
                         southTailPath.close()
-                        drawPath(southTailPath, color = accentColor.copy(alpha = 0.78f))
+                        drawPath(southTailPath, color = accentColor.copy(alpha = 0.85f))
                     }
 
-                    drawCircle(color = Color.White, radius = 2.2.dp.toPx(), center = center)
+                    drawCircle(color = Color.White, radius = (radius * 0.13f).coerceIn(1.8.dp.toPx(), 3.2.dp.toPx()), center = center)
                 }
 
                 if (compactTopBar) {
+                    val textScale = effectiveScale.coerceIn(0.75f, 1.50f)
                     Column(verticalArrangement = Arrangement.Center) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -613,7 +619,7 @@ fun LiveCompassIndicator(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.dp)
+                                    .size((5f * textScale.coerceIn(0.85f, 1.3f)).dp)
                                     .clip(CircleShape)
                                     .background(
                                         when {
@@ -626,8 +632,9 @@ fun LiveCompassIndicator(
                             Text(
                                 text = directionAr,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (9.5f * iconScale).sp
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = (10f * textScale).sp,
+                                    shadow = hollowShadow
                                 ),
                                 color = TextPrimary,
                                 maxLines = 1
@@ -636,9 +643,10 @@ fun LiveCompassIndicator(
                                 text = "${degInt.toString().padStart(3, '0')}°",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = ChakraPetchFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = (9.5f * iconScale).sp,
-                                    fontFeatureSettings = "tnum"
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = (10f * textScale).sp,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = hollowShadow
                                 ),
                                 color = accentColor,
                                 maxLines = 1
@@ -648,10 +656,11 @@ fun LiveCompassIndicator(
                             text = coordsText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = ChakraPetchFontFamily,
-                                fontSize = (8.4f * iconScale).sp,
-                                fontFeatureSettings = "tnum"
+                                fontSize = (8.6f * textScale).sp,
+                                fontFeatureSettings = "tnum",
+                                shadow = hollowShadow
                             ),
-                            color = if (latitude != null) TextPrimary.copy(alpha = 0.90f) else TextSecondary,
+                            color = if (latitude != null) TextPrimary.copy(alpha = 0.92f) else TextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -666,7 +675,8 @@ fun LiveCompassIndicator(
                                 text = directionAr,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp
+                                    fontSize = (13f * activeScale.coerceIn(0.85f, 1.40f)).sp,
+                                    shadow = hollowShadow
                                 ),
                                 color = TextPrimary,
                                 maxLines = 1
@@ -676,8 +686,9 @@ fun LiveCompassIndicator(
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontFamily = ChakraPetchFontFamily,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = (13f * activeScale.coerceIn(0.9f, 1.3f)).sp,
-                                    fontFeatureSettings = "tnum"
+                                    fontSize = (13f * activeScale.coerceIn(0.85f, 1.40f)).sp,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = hollowShadow
                                 ),
                                 color = accentColor
                             )
@@ -702,8 +713,9 @@ fun LiveCompassIndicator(
                                 text = coordsText,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontFamily = ChakraPetchFontFamily,
-                                    fontSize = (10f * activeScale.coerceIn(0.9f, 1.25f)).sp,
-                                    fontFeatureSettings = "tnum"
+                                    fontSize = (10f * activeScale.coerceIn(0.85f, 1.35f)).sp,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = hollowShadow
                                 ),
                                 color = if (latitude != null) TextPrimary else TextSecondary,
                                 maxLines = 1,
@@ -715,7 +727,7 @@ fun LiveCompassIndicator(
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = "تعديل حجم البوصلة",
-                        tint = accentColor.copy(alpha = 0.75f),
+                        tint = accentColor.copy(alpha = 0.85f),
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -733,38 +745,85 @@ fun LiveCompassIndicator(
                 title = { Text("تخصيص البوصلة وحجمها", style = MaterialTheme.typography.titleLarge) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            text = "حجم البوصلة الحالي: ${(activeScale * 100).toInt()}%",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = accentColor
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "حجم البوصلة: ${(activeScale * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = accentColor
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Surface(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val next = clampCompassScale(activeScale - 0.10f)
+                                            pinchScale = next
+                                            onScaleChange(next)
+                                        }
+                                        .testTag("compass_dialog_shrink"),
+                                    color = CockpitCardElevated,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, CockpitOutline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "تصغير البوصلة", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val next = clampCompassScale(activeScale + 0.10f)
+                                            pinchScale = next
+                                            onScaleChange(next)
+                                        }
+                                        .testTag("compass_dialog_enlarge"),
+                                    color = CockpitCardElevated,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, CockpitOutline)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "تكبير البوصلة", tint = TextPrimary, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
                         Slider(
                             value = activeScale,
                             onValueChange = {
-                                pinchScale = it
-                                onScaleChange(it)
+                                val clamped = clampCompassScale(it)
+                                pinchScale = clamped
+                                onScaleChange(clamped)
                             },
-                            valueRange = 0.78f..1.45f,
+                            valueRange = 0.70f..1.65f,
                             colors = SliderDefaults.colors(
                                 thumbColor = accentColor,
                                 activeTrackColor = accentColor,
                                 inactiveTrackColor = CockpitOutline
-                            )
+                            ),
+                            modifier = Modifier.testTag("compass_dialog_slider")
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             listOf(
-                                "مصغرة" to 0.85f,
+                                "مصغرة" to 0.75f,
                                 "متوسطة" to 1.00f,
-                                "كبيرة" to 1.32f
+                                "كبيرة" to 1.30f,
+                                "ضخمة" to 1.55f
                             ).forEach { (label, preset) ->
                                 val selected = abs(activeScale - preset) < 0.08f
                                 Surface(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 44.dp)
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .clickable {
                                             pinchScale = preset
@@ -777,14 +836,14 @@ fun LiveCompassIndicator(
                                         Text(
                                             text = label,
                                             color = if (selected) ObsidianBlack else TextPrimary,
-                                            style = MaterialTheme.typography.labelLarge
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                                         )
                                     }
                                 }
                             }
                         }
                         Text(
-                            text = "الإحداثيات: $coordsText",
+                            text = "الإحداثيات: $coordsText • يمكنك أيضاً التكبير والتصغير بإصبعين على البوصلة أو من شريط تعديل الواجهة.",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary
                         )
@@ -1097,54 +1156,46 @@ private fun ConnectivityStatusChip(
     onClick: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
-    val uiStyle = LocalCockpitUiStyle.current
-    val chipShape = uiStyle.cardShape(compact = true)
     val statusColor = when {
         accent.hasCustomTopIcons -> if (isConnected) accent.topIconColor else accent.topIconColor.copy(alpha = 0.62f)
         isConnected -> StatusOptimal
         neutralWhenDisconnected -> accent.topIconColor
         else -> StatusCritical
     }
-    Surface(
+    val hollowShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.90f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 4f
+        )
+    }
+    Column(
         modifier = Modifier
             .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
-            .widthIn(min = (38f * scale).dp)
-            .clip(chipShape)
+            .widthIn(min = (44f * scale).dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
+            .padding(horizontal = (5f * scale).dp, vertical = (4f * scale.coerceIn(0.85f, 1.25f)).dp)
             .testTag(testTag),
-        color = surfaceColor,
-        shape = chipShape,
-        border = BorderStroke(uiStyle.borderWidthDp.dp, statusColor.copy(alpha = 0.65f))
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .themeSurfaceDecorator(
-                    mode = uiStyle.surfaceDecoratorMode,
-                    highlightColor = statusColor,
-                    isActive = isConnected
-                )
-                .padding(horizontal = (6f * scale).dp, vertical = (4f * scale.coerceIn(0.85f, 1.25f)).dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            ThemeDecoratedIcon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = statusColor,
-                badgeMode = uiStyle.iconBadgeMode,
-                iconSize = (18f * scale).dp,
-                containerSize = (25f * scale).dp
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = statusColor,
-                maxLines = 1
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = statusColor,
+            modifier = Modifier.size((20f * scale).dp.coerceIn(17.dp, 28.dp))
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
+                fontWeight = FontWeight.ExtraBold,
+                shadow = hollowShadow
+            ),
+            color = statusColor,
+            maxLines = 1
+        )
     }
 }
 
@@ -1157,51 +1208,52 @@ private fun MiniGoogleMapShortcut(
     onClick: () -> Unit
 ) {
     val accent = LocalCockpitAccent.current
-    val uiStyle = LocalCockpitUiStyle.current
-    val tileShape = uiStyle.cardShape(compact = true)
     val statusColor = when {
         accent.hasCustomTopIcons -> accent.topIconColor
         isConnected -> StatusOptimal
         else -> StatusCritical
     }
-    Surface(
+    val hollowShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.90f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 4f
+        )
+    }
+    Column(
         modifier = Modifier
             .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
             .widthIn(min = (48f * scale).dp)
-            .clip(tileShape)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
+            .padding(horizontal = (6f * scale).dp, vertical = (3.5f * scale.coerceIn(0.85f, 1.25f)).dp)
             .testTag("mini_map_google_shortcut"),
-        color = if (isSelected) accent.topIconColor.copy(alpha = 0.22f) else surfaceColor,
-        shape = tileShape,
-        border = BorderStroke(
-            width = if (isSelected) 1.8.dp else uiStyle.borderWidthDp.dp,
-            color = if (isSelected) accent.topIconColor else statusColor.copy(alpha = 0.65f)
-        )
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Column(
-            modifier = Modifier
-                .themeSurfaceDecorator(
-                    mode = uiStyle.surfaceDecoratorMode,
-                    highlightColor = if (isSelected) accent.topIconColor else statusColor,
-                    isActive = isSelected
-                )
-                .padding(horizontal = (7f * scale).dp, vertical = (3.5f * scale.coerceIn(0.85f, 1.25f)).dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_google_maps_classic),
-                contentDescription = "الخريطة المصغرة",
-                modifier = Modifier.size((24f * scale).dp.coerceIn(19.dp, 36.dp))
-            )
-            Text(
-                text = "خريطة",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = if (isSelected) accent.topIconColor else statusColor,
-                maxLines = 1
+        Image(
+            painter = painterResource(id = R.drawable.ic_google_maps_classic),
+            contentDescription = "الخريطة المصغرة",
+            modifier = Modifier.size((24f * scale).dp.coerceIn(19.dp, 36.dp))
+        )
+        Text(
+            text = "خريطة",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = (9.5f * scale.coerceIn(0.82f, 1.30f)).sp,
+                fontWeight = FontWeight.ExtraBold,
+                shadow = hollowShadow
+            ),
+            color = if (isSelected) accent.topIconColor else statusColor,
+            maxLines = 1
+        )
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .padding(top = 1.dp)
+                    .width((18f * scale).dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accent.topIconColor)
             )
         }
     }
@@ -1654,48 +1706,52 @@ private fun TopLayoutEditorButton(
 ) {
     val textColors = LocalCockpitTextColors.current
     val uiStyle = LocalCockpitUiStyle.current
-    val editorShape = uiStyle.cardShape(compact = true)
+    val hollowShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.90f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 4f
+        )
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(
+        Column(
             modifier = Modifier
                 .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
-                .clip(editorShape)
+                .widthIn(min = (48f * scale).dp)
+                .clip(RoundedCornerShape(10.dp))
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
+                .padding(horizontal = (6f * scale).dp, vertical = (4f * scale.coerceIn(0.85f, 1.25f)).dp)
                 .testTag("edit_layout_button"),
-            color = if (isEditLayoutMode) accentColor.copy(alpha = 0.24f) else surfaceColor,
-            shape = editorShape,
-            border = BorderStroke(if (isEditLayoutMode) 1.5.dp else uiStyle.borderWidthDp.dp, accentColor.copy(alpha = if (isEditLayoutMode) 0.95f else 0.55f))
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .themeSurfaceDecorator(
-                        mode = uiStyle.surfaceDecoratorMode,
-                        highlightColor = accentColor,
-                        isActive = isEditLayoutMode
-                    )
-                    .padding(horizontal = (8f * scale).dp, vertical = (5f * scale.coerceIn(0.85f, 1.25f)).dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
-            ) {
-                ThemeDecoratedIcon(
-                    imageVector = uiStyle.iconSet.layoutEditor,
-                    contentDescription = "تعديل الواجهة والأيقونات",
-                    tint = accentColor,
-                    badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = (18f * scale).dp,
-                    containerSize = (25f * scale).dp
-                )
-                Text(
-                    text = if (isEditLayoutMode) "إنهاء" else "الواجهة",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = (11f * scale.coerceIn(0.82f, 1.30f)).sp
-                    ),
-                    color = if (isEditLayoutMode) accentColor else textColors.primary,
-                    maxLines = 1
+            Icon(
+                imageVector = uiStyle.iconSet.layoutEditor,
+                contentDescription = "تعديل الواجهة والأيقونات",
+                tint = accentColor,
+                modifier = Modifier.size((20f * scale).dp.coerceIn(17.dp, 28.dp))
+            )
+            Text(
+                text = if (isEditLayoutMode) "إنهاء" else "الواجهة",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = (9.8f * scale.coerceIn(0.82f, 1.30f)).sp,
+                    shadow = hollowShadow
+                ),
+                color = if (isEditLayoutMode) accentColor else textColors.primary,
+                maxLines = 1
+            )
+            if (isEditLayoutMode) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 1.dp)
+                        .width((20f * scale).dp)
+                        .height(2.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accentColor)
                 )
             }
         }
@@ -1711,47 +1767,41 @@ private fun ScreenDimensionsButton(
 ) {
     val textColors = LocalCockpitTextColors.current
     val uiStyle = LocalCockpitUiStyle.current
-    val dimShape = uiStyle.cardShape(compact = true)
+    val hollowShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.90f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 4f
+        )
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        Surface(
+        Column(
             modifier = Modifier
                 .heightIn(min = (48f * scale.coerceAtLeast(1f)).dp)
-                .clip(dimShape)
+                .widthIn(min = (48f * scale).dp)
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onClick)
+                .padding(horizontal = (6f * scale).dp, vertical = (4f * scale.coerceIn(0.85f, 1.25f)).dp)
                 .testTag("screen_dimensions_button"),
-            color = surfaceColor,
-            shape = dimShape,
-            border = BorderStroke(uiStyle.borderWidthDp.dp, accentColor.copy(alpha = 0.45f))
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Row(
-                modifier = Modifier
-                    .themeSurfaceDecorator(
-                        mode = uiStyle.surfaceDecoratorMode,
-                        highlightColor = accentColor,
-                        isActive = false
-                    )
-                    .padding(horizontal = (8f * scale).dp, vertical = (5f * scale.coerceIn(0.85f, 1.25f)).dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy((5f * scale).dp)
-            ) {
-                ThemeDecoratedIcon(
-                    imageVector = uiStyle.iconSet.dimensions,
-                    contentDescription = "تعديل أبعاد الشاشة",
-                    tint = accentColor,
-                    badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = (18f * scale).dp,
-                    containerSize = (25f * scale).dp
-                )
-                Text(
-                    text = "الأبعاد",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (11f * scale.coerceIn(0.82f, 1.30f)).sp
-                    ),
-                    color = textColors.primary,
-                    maxLines = 1
-                )
-            }
+            Icon(
+                imageVector = uiStyle.iconSet.dimensions,
+                contentDescription = "تعديل أبعاد الشاشة",
+                tint = accentColor,
+                modifier = Modifier.size((20f * scale).dp.coerceIn(17.dp, 28.dp))
+            )
+            Text(
+                text = "الأبعاد",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = (9.8f * scale.coerceIn(0.82f, 1.30f)).sp,
+                    shadow = hollowShadow
+                ),
+                color = textColors.primary,
+                maxLines = 1
+            )
         }
     }
 }

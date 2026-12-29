@@ -110,15 +110,14 @@ fun PrayerQiblaWidget(
     )
 
     val legibilityShadow = Shadow(
-        color = Color.Black.copy(alpha = 0.88f),
+        color = Color.Black.copy(alpha = 0.94f),
         offset = Offset(0f, 1.5f),
-        blurRadius = 4f
+        blurRadius = 6f
     )
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
             modifier = modifier
-                .clip(uiStyle.cardShape(compact = false))
                 .then(
                     if (!isEditMode) {
                         Modifier.combinedClickable(
@@ -129,16 +128,7 @@ fun PrayerQiblaWidget(
                         Modifier
                     }
                 )
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            middleAccent.copy(alpha = (hudBackgroundAlpha * 0.28f).coerceIn(0.05f, 0.20f)),
-                            Color.Black.copy(alpha = (hudBackgroundAlpha * 0.36f).coerceIn(0.04f, 0.22f)),
-                            Color.Transparent
-                        )
-                    )
-                )
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
                 .testTag("prayer_qibla_widget")
         ) {
             val boxFactor = minOf(availableWidth.value / 196f, availableHeight.value / 96f).coerceIn(0.62f, 2.00f)
@@ -229,13 +219,9 @@ fun PrayerQiblaWidget(
                         }
                     }
 
-                    // Remaining Time directly underneath Next Prayer
+                    // Remaining Time directly underneath Next Prayer (hollow, no pill background)
                     Row(
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(middleAccent.copy(alpha = 0.16f))
-                            .padding(horizontal = (6f * fontScale.coerceIn(0.8f, 1.2f)).dp, vertical = 2.dp),
+                        modifier = Modifier.padding(top = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -318,27 +304,18 @@ private fun QiblaMiniCompassDial(
         val radius = (minOf(size.width, size.height) / 2f) - 2.dp.toPx()
         if (radius <= 2f) return@Canvas
 
-        // Soft ambient glow behind Qibla dial (borderless aesthetic)
+        // Completely hollow outer compass track (subtle dark halo stroke for wallpaper contrast)
         drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    accentColor.copy(alpha = 0.24f),
-                    accentColor.copy(alpha = 0.06f),
-                    Color.Transparent
-                ),
-                center = Offset(cx, cy),
-                radius = radius * 1.12f
-            ),
-            radius = radius * 1.12f,
-            center = Offset(cx, cy)
-        )
-
-        // Subtle outer compass track
-        drawCircle(
-            color = accentColor.copy(alpha = 0.42f),
+            color = Color.Black.copy(alpha = 0.55f),
             radius = radius,
             center = Offset(cx, cy),
-            style = Stroke(width = 1.8.dp.toPx())
+            style = Stroke(width = 3.2.dp.toPx())
+        )
+        drawCircle(
+            color = accentColor.copy(alpha = 0.72f),
+            radius = radius,
+            center = Offset(cx, cy),
+            style = Stroke(width = 1.6.dp.toPx())
         )
 
         // Tick marks every 45 deg

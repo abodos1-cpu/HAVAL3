@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,7 @@ import com.example.ui.theme.ChakraPetchFontFamily
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
 import com.example.ui.theme.CockpitOutline
+import com.example.ui.theme.LocalCockpitTextColors
 import com.example.ui.theme.LocalCockpitUiStyle
 import com.example.ui.theme.ObsidianBlack
 import com.example.ui.theme.StatusCritical
@@ -103,11 +107,12 @@ fun HomeTripMeterWidget(
     var showTuneDialog by remember { mutableStateOf(false) }
     var confirmOdoReset by remember { mutableStateOf(false) }
 
+    val textColors = LocalCockpitTextColors.current
     val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
     val textScale = mScale.coerceIn(0.84f, 1.26f)
     val activeScale = dragScale.coerceIn(0.75f, 1.40f)
-    val valueSp = if (compactStrip) (12.8f * activeScale.coerceIn(0.85f, 1.15f) * textScale).sp else (15f * activeScale * textScale).sp
-    val labelSp = ((if (compactStrip) 9.8f else 11f) * textScale).sp
+    val valueSp = if (compactStrip) (13.2f * textScale).sp else (15f * activeScale * textScale).sp
+    val labelSp = ((if (compactStrip) 11.5f else 11f) * textScale).sp
     val elapsedFormatted = remember(tripElapsedSeconds) { formatTripElapsedDuration(tripElapsedSeconds) }
     val uiStyle = LocalCockpitUiStyle.current
     val tripShape = uiStyle.cardShape(compact = false)
@@ -115,7 +120,7 @@ fun HomeTripMeterWidget(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Surface(
             modifier = modifier
-                .heightIn(min = ((if (compactStrip) 58f else 66f) * mScale).dp.coerceAtLeast(48.dp))
+                .heightIn(min = ((if (compactStrip) 60f else 66f) * mScale).dp.coerceAtLeast(52.dp))
                 .clip(tripShape)
                 .pointerInput(Unit) {
                     awaitEachGesture {
@@ -147,41 +152,40 @@ fun HomeTripMeterWidget(
                 color = accentColor.copy(alpha = if (isResizing) 0.95f else 0.48f)
             )
         ) {
-            Column(
-                modifier = Modifier
-                    .themeSurfaceDecorator(
-                        mode = uiStyle.surfaceDecoratorMode,
-                        highlightColor = accentColor,
-                        isActive = isResizing
-                    )
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            if (compactStrip) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = accentColor,
+                            isActive = isResizing
+                        )
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         ThemeDecoratedIcon(
                             imageVector = uiStyle.iconSet.tripMeter,
                             contentDescription = "عداد الرحلة",
                             tint = accentColor,
                             badgeMode = uiStyle.iconBadgeMode,
-                            iconSize = (18f * mScale).dp,
-                            containerSize = (25f * mScale).dp
+                            iconSize = (18f * mScale).dp.coerceIn(14.dp, 24.dp),
+                            containerSize = (24f * mScale).dp.coerceIn(20.dp, 32.dp)
                         )
                         Text(
                             text = "الرحلة",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                fontSize = (11f * textScale).sp
+                                fontSize = labelSp
                             ),
-                            color = TextSecondary,
+                            color = textColors.heading,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -194,114 +198,182 @@ fun HomeTripMeterWidget(
                             )
                         }
                     }
-
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "${String.format(Locale.US, "%.1f", tripKm)} كم • $elapsedFormatted",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum",
+                            fontSize = valueSp
+                        ),
+                        color = textColors.primary,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .themeSurfaceDecorator(
+                            mode = uiStyle.surfaceDecoratorMode,
+                            highlightColor = accentColor,
+                            isActive = isResizing
+                        )
+                        .padding(horizontal = 9.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val actionShape = uiStyle.cardShape(compact = true)
-                        Box(
-                            modifier = Modifier
-                                .size((26f * mScale).dp)
-                                .clip(actionShape)
-                                .background(accentColor.copy(alpha = 0.14f))
-                                .clickable { showTuneDialog = true }
-                                .testTag("trip_tune_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = uiStyle.iconSet.tripTune,
-                                contentDescription = "تعديل وتصفير عداد الرحلة",
-                                tint = accentColor,
-                                modifier = Modifier.size((15f * mScale).dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size((26f * mScale).dp)
-                                .clip(actionShape)
-                                .background(secondaryAccentColor.copy(alpha = 0.14f))
-                                .clickable {
-                                    onResetAllTrips()
-                                    Toast.makeText(context, "تم تصفير مسافة ووقت الرحلة", Toast.LENGTH_SHORT).show()
-                                }
-                                .testTag("trip_quick_reset_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = uiStyle.iconSet.tripReset,
-                                contentDescription = "تصفير سريع للرحلة",
-                                tint = accentColor,
-                                modifier = Modifier.size((15f * mScale).dp)
-                            )
-                        }
-                    }
-                }
-
-                // Clean 2-metric layout: Trip Distance (km) + Elapsed Trip Time (HH:MM:SS)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "الكيلوات",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
-                            color = TextSecondary,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "${String.format(Locale.US, "%.1f", tripKm)} كم",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum",
-                                fontSize = valueSp
-                            ),
-                            color = accentColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(
-                        modifier = Modifier
-                            .size(width = 1.dp, height = 22.dp)
-                            .background(CockpitOutline.copy(alpha = 0.65f))
-                    )
-
-                    Column(modifier = Modifier.weight(1.1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Timer,
-                                contentDescription = null,
-                                tint = TextSecondary,
-                                modifier = Modifier.size(10.dp)
+                            ThemeDecoratedIcon(
+                                imageVector = uiStyle.iconSet.tripMeter,
+                                contentDescription = "عداد الرحلة",
+                                tint = accentColor,
+                                badgeMode = uiStyle.iconBadgeMode,
+                                iconSize = (18f * mScale).dp,
+                                containerSize = (25f * mScale).dp
                             )
                             Text(
-                                text = "وقت الرحلة",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
+                                text = "الرحلة",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (11f * textScale).sp
+                                ),
                                 color = TextSecondary,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = elapsedFormatted,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum",
-                                fontSize = valueSp
-                            ),
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val actionShape = uiStyle.cardShape(compact = true)
+                            Box(
+                                modifier = Modifier
+                                    .size((26f * mScale).dp)
+                                    .clip(actionShape)
+                                    .background(accentColor.copy(alpha = 0.14f))
+                                    .clickable { showTuneDialog = true }
+                                    .testTag("trip_tune_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = uiStyle.iconSet.tripTune,
+                                    contentDescription = "تعديل وتصفير عداد الرحلة",
+                                    tint = accentColor,
+                                    modifier = Modifier.size((15f * mScale).dp)
+                                )
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .size((26f * mScale).dp)
+                                    .clip(actionShape)
+                                    .background(secondaryAccentColor.copy(alpha = 0.14f))
+                                    .clickable {
+                                        onResetAllTrips()
+                                        Toast.makeText(context, "تم تصفير مسافة ووقت الرحلة", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("trip_quick_reset_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = uiStyle.iconSet.tripReset,
+                                    contentDescription = "تصفير سريع للرحلة",
+                                    tint = accentColor,
+                                    modifier = Modifier.size((15f * mScale).dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "الكيلوات",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = "${String.format(Locale.US, "%.1f", tripKm)} كم",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                    fontSize = valueSp
+                                ),
+                                color = accentColor,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(
+                            modifier = Modifier
+                                .size(width = 1.dp, height = 22.dp)
+                                .background(CockpitOutline.copy(alpha = 0.65f))
                         )
+
+                        Column(
+                            modifier = Modifier.weight(1.1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timer,
+                                    contentDescription = null,
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "وقت الرحلة",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = labelSp),
+                                    color = TextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                            Text(
+                                text = elapsedFormatted,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum",
+                                    fontSize = valueSp
+                                ),
+                                color = TextPrimary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

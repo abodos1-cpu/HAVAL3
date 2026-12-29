@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,21 +59,29 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.DeviceThermostat
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TireRepair
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UnfoldLess
+import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -121,6 +131,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -142,6 +153,7 @@ import com.example.data.preferences.SpeedometerStyle
 import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
+import com.example.data.preferences.clampCompassScale
 import com.example.data.preferences.clampFreeWidgetOffsetFrac
 import com.example.data.preferences.clampMiddleWidgetScale
 import com.example.data.preferences.maxScaleForMiddleWidget
@@ -312,6 +324,13 @@ fun HomeCockpitStage(
                 ?: orderedVisibleMiddleKeys.lastOrNull()
         )
     }
+    var swapSourceMiddleKey by remember(isEditLayoutMode) { mutableStateOf<String?>(null) }
+    var editBarAtTop by remember(isEditLayoutMode) { mutableStateOf(false) }
+    var isEditBarCollapsed by remember(isEditLayoutMode) { mutableStateOf(false) }
+    var editBarDragOffsetXPx by remember(isEditLayoutMode) { mutableFloatStateOf(0f) }
+    var editBarDragOffsetYPx by remember(isEditLayoutMode) { mutableFloatStateOf(0f) }
+    var measuredEditBarWidthPx by remember(isEditLayoutMode) { mutableFloatStateOf(0f) }
+    var measuredEditBarHeightPx by remember(isEditLayoutMode) { mutableFloatStateOf(0f) }
 
     fun scaleForMiddleKey(key: String): Float = when (key) {
         "vehicle_hero" -> settings.homeCarScale
@@ -406,11 +425,14 @@ fun HomeCockpitStage(
                                         zOrderIndex = idx,
                                         isEditMode = isEditLayoutMode,
                                         allowDirectDragAnytime = (
-                                            key == "smart_library" ||
+                                            key == "prayer_qibla" ||
+                                                key == "smart_library" ||
                                                 key == "offroad_mode" ||
                                                 key == "road_hazard"
                                             ),
                                         isSelected = isEditLayoutMode && activeMiddleEditKey == key,
+                                        isSwapSource = isEditLayoutMode && swapSourceMiddleKey == key,
+                                        isSwapModeActive = isEditLayoutMode && swapSourceMiddleKey != null,
                                         accentColor = if (key == "vehicle_hero") accent.primary else middleAccent,
                                         canvasWidth = canvasW,
                                         canvasHeight = canvasH,
@@ -420,8 +442,24 @@ fun HomeCockpitStage(
                                         centerYFrac = savedPos.second,
                                         persistedScale = persistedScale,
                                         onSelectActive = {
+                                            swapSourceMiddleKey = null
                                             activeMiddleEditKey = key
                                             onBringMiddleWidgetToFront(key)
+                                        },
+                                        onTapInEditMode = {
+                                            val source = swapSourceMiddleKey
+                                            if (source != null) {
+                                                if (source == key) {
+                                                    swapSourceMiddleKey = null
+                                                } else {
+                                                    onSwapHomeMiddleWidgets(source, key)
+                                                    activeMiddleEditKey = key
+                                                    swapSourceMiddleKey = null
+                                                }
+                                            } else {
+                                                activeMiddleEditKey = key
+                                                onBringMiddleWidgetToFront(key)
+                                            }
                                         },
                                         onEnterEditMode = {
                                             activeMiddleEditKey = key
@@ -434,7 +472,10 @@ fun HomeCockpitStage(
                                         onCommitScale = { newScale ->
                                             onSetHomeMiddleWidgetScale(key, newScale)
                                         },
-                                        onRemove = { onToggleHomeWidget(key, false) }
+                                        onRemove = {
+                                            if (swapSourceMiddleKey == key) swapSourceMiddleKey = null
+                                            onToggleHomeWidget(key, false)
+                                        }
                                     ) { liveSlotScale, slotW, slotH, updateSlotLiveScale ->
                                         when (key) {
                                             "vehicle_hero" -> VehicleHeroPanel(
@@ -627,11 +668,28 @@ fun HomeCockpitStage(
                     }
                 }
 
-                // Floating Edit Mode Bar anchored over bottom of middle canvas (zero position jump)
+                // Movable (Top/Bottom + Free 2D Drag anywhere) & Collapsible Edit Mode Bar
+                val canvasWpxForBar = with(density) { measuredCanvasW.toPx() }
+                val canvasHpxForBar = with(density) { measuredCanvasH.toPx() }
+                val barMaxTravelXPx = ((canvasWpxForBar - measuredEditBarWidthPx) / 2f - with(density) { 4.dp.toPx() })
+                    .coerceAtLeast(0f)
+                val barMaxTravelYPx = (canvasHpxForBar - measuredEditBarHeightPx - with(density) { 8.dp.toPx() })
+                    .coerceAtLeast(0f)
+                val clampedBarOffsetX = editBarDragOffsetXPx.coerceIn(-barMaxTravelXPx, barMaxTravelXPx)
+                val clampedBarOffsetY = if (editBarAtTop) {
+                    editBarDragOffsetYPx.coerceIn(0f, barMaxTravelYPx)
+                } else {
+                    editBarDragOffsetYPx.coerceIn(-barMaxTravelYPx, 0f)
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = isEditLayoutMode,
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                        .align(if (editBarAtTop) Alignment.TopCenter else Alignment.BottomCenter)
+                        .offset { IntOffset(clampedBarOffsetX.roundToInt(), clampedBarOffsetY.roundToInt()) }
+                        .onSizeChanged {
+                            measuredEditBarWidthPx = it.width.toFloat()
+                            measuredEditBarHeightPx = it.height.toFloat()
+                        }
                         .padding(horizontal = stagePadding, vertical = 4.dp)
                         .zIndex(100f)
                 ) {
@@ -639,18 +697,62 @@ fun HomeCockpitStage(
                         state = state,
                         orderedVisibleMiddleKeys = orderedVisibleMiddleKeys,
                         activeMiddleKey = activeMiddleEditKey,
+                        swapSourceKey = swapSourceMiddleKey,
+                        isAtTop = editBarAtTop,
+                        isCollapsed = isEditBarCollapsed,
+                        onToggleDockPosition = {
+                            editBarAtTop = !editBarAtTop
+                            editBarDragOffsetXPx = 0f
+                            editBarDragOffsetYPx = 0f
+                        },
+                        onToggleCollapsed = {
+                            isEditBarCollapsed = !isEditBarCollapsed
+                        },
+                        onDragDelta = { deltaX, deltaY ->
+                            editBarDragOffsetXPx = (clampedBarOffsetX + deltaX).coerceIn(-barMaxTravelXPx, barMaxTravelXPx)
+                            val nextY = clampedBarOffsetY + deltaY
+                            editBarDragOffsetYPx = if (editBarAtTop) {
+                                nextY.coerceIn(0f, barMaxTravelYPx)
+                            } else {
+                                nextY.coerceIn(-barMaxTravelYPx, 0f)
+                            }
+                        },
                         onSelectActiveMiddleKey = { selected ->
-                            activeMiddleEditKey = selected
-                            onBringMiddleWidgetToFront(selected)
+                            val source = swapSourceMiddleKey
+                            if (source != null && selected != "top_compass") {
+                                if (source == selected) {
+                                    swapSourceMiddleKey = null
+                                } else {
+                                    onSwapHomeMiddleWidgets(source, selected)
+                                    activeMiddleEditKey = selected
+                                    swapSourceMiddleKey = null
+                                }
+                            } else {
+                                swapSourceMiddleKey = null
+                                activeMiddleEditKey = selected
+                                if (selected != "top_compass") {
+                                    onBringMiddleWidgetToFront(selected)
+                                }
+                            }
+                        },
+                        onToggleSwapSource = { key ->
+                            swapSourceMiddleKey = if (swapSourceMiddleKey == key) null else key
                         },
                         onBringToFront = onBringMiddleWidgetToFront,
                         onMiddleWidgetScaleChange = onSetHomeMiddleWidgetScale,
+                        onCompassScaleChange = onCompassScaleChange,
                         accentColor = accent.primary,
                         glassColor = glassColor,
                         onAddWidget = { key -> onToggleHomeWidget(key, true) },
                         onOpenLayoutEditor = onOpenLayoutEditor,
-                        onResetLayout = onResetLayoutToDefault,
-                        onDone = onExitEditLayoutMode
+                        onResetLayout = {
+                            swapSourceMiddleKey = null
+                            onResetLayoutToDefault()
+                        },
+                        onDone = {
+                            swapSourceMiddleKey = null
+                            onExitEditLayoutMode()
+                        }
                     )
                 }
 
@@ -753,28 +855,13 @@ private fun resolveBaseSizeForMiddleWidget(
         214.dp to 70.dp
     }
 
-    "vehicle_badge" -> if (isWideCanvas) {
-        172.dp to 42.dp
-    } else {
-        154.dp to 38.dp
-    }
-
-    "themes_4k" -> if (isWideCanvas) {
-        140.dp to 44.dp
-    } else {
-        128.dp to 40.dp
-    }
-
-    "smart_library" -> if (isWideCanvas) {
-        122.dp to 36.dp
-    } else {
-        112.dp to 34.dp
-    }
-
+    "vehicle_badge",
+    "themes_4k",
+    "smart_library",
     "offroad_mode" -> if (isWideCanvas) {
-        126.dp to 38.dp
+        156.dp to 42.dp
     } else {
-        116.dp to 36.dp
+        144.dp to 38.dp
     }
 
     "road_hazard" -> if (isWideCanvas) {
@@ -794,6 +881,8 @@ private fun FreeMiddleWidgetSlot(
     isEditMode: Boolean,
     allowDirectDragAnytime: Boolean = false,
     isSelected: Boolean,
+    isSwapSource: Boolean = false,
+    isSwapModeActive: Boolean = false,
     accentColor: Color,
     canvasWidth: Dp,
     canvasHeight: Dp,
@@ -803,6 +892,7 @@ private fun FreeMiddleWidgetSlot(
     centerYFrac: Float,
     persistedScale: Float,
     onSelectActive: () -> Unit,
+    onTapInEditMode: () -> Unit = onSelectActive,
     onEnterEditMode: () -> Unit,
     onCommitPosition: (Float, Float) -> Unit,
     onCommitScale: (Float) -> Unit,
@@ -941,7 +1031,9 @@ private fun FreeMiddleWidgetSlot(
         }
 
         if (isEditMode) {
-            // Unbounded free 2D drag & select-to-front surface
+            val swapHighlight = Color(0xFFFBBF24)
+            val swapTargetHighlight = Color(0xFF38BDF8)
+            // Unbounded free 2D drag & select/swap surface
             Surface(
                 modifier = Modifier
                     .matchParentSize()
@@ -970,16 +1062,51 @@ private fun FreeMiddleWidgetSlot(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = onSelectActive
+                        onClick = onTapInEditMode
                     )
                     .testTag("edit_slot_$slotKey"),
-                color = if (isSelected) accentColor.copy(alpha = 0.12f) else accentColor.copy(alpha = 0.04f),
+                color = when {
+                    isSwapSource -> swapHighlight.copy(alpha = 0.20f)
+                    isSwapModeActive -> swapTargetHighlight.copy(alpha = 0.10f)
+                    isSelected -> accentColor.copy(alpha = 0.12f)
+                    else -> accentColor.copy(alpha = 0.04f)
+                },
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
-                    width = if (isSelected) 2.dp else 1.2.dp,
-                    color = if (isSelected) accentColor else accentColor.copy(alpha = 0.65f)
+                    width = when {
+                        isSwapSource -> 2.4.dp
+                        isSwapModeActive -> 1.8.dp
+                        isSelected -> 2.dp
+                        else -> 1.2.dp
+                    },
+                    color = when {
+                        isSwapSource -> swapHighlight
+                        isSwapModeActive -> swapTargetHighlight.copy(alpha = 0.85f)
+                        isSelected -> accentColor
+                        else -> accentColor.copy(alpha = 0.65f)
+                    }
                 )
             ) {}
+
+            if (isSwapSource) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 2.dp),
+                    color = swapHighlight,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "اختر تبويباً للتبديل",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = ObsidianBlack,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                    )
+                }
+            }
 
             val isCompactSlot = slotHeight < 66.dp || slotWidth < 145.dp
             val removeSize = if (isCompactSlot) 22.dp else 28.dp
@@ -1372,9 +1499,17 @@ private fun HomeEditModeBar(
     state: CockpitUiState,
     orderedVisibleMiddleKeys: List<String>,
     activeMiddleKey: String?,
+    swapSourceKey: String?,
+    isAtTop: Boolean,
+    isCollapsed: Boolean,
+    onToggleDockPosition: () -> Unit,
+    onToggleCollapsed: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
     onSelectActiveMiddleKey: (String) -> Unit,
+    onToggleSwapSource: (String) -> Unit,
     onBringToFront: (String) -> Unit,
     onMiddleWidgetScaleChange: (String, Float) -> Unit,
+    onCompassScaleChange: (Float) -> Unit,
     accentColor: Color,
     glassColor: Color,
     onAddWidget: (String) -> Unit,
@@ -1384,6 +1519,7 @@ private fun HomeEditModeBar(
     modifier: Modifier = Modifier
 ) {
     val s = state.settings
+    val swapHighlight = Color(0xFFFBBF24)
     val hiddenWidgets = buildList {
         if (!s.showHomeVehicleBadge) add("vehicle_badge" to "اسم السيارة")
         if (!s.showHomeThemesShortcut) add("themes_4k" to "الثيمات 4K")
@@ -1409,11 +1545,18 @@ private fun HomeEditModeBar(
         "road_hazard" to Pair("نقاط التحذير", Icons.Rounded.WarningAmber),
         "vehicle_hero" to Pair("السيارة", Icons.Rounded.DirectionsCar),
         "speedometer" to Pair("السرعة", Icons.Rounded.Speed),
-        "prayer_qibla" to Pair("الصلاة", Icons.Rounded.Mosque),
-        "weather_widget" to Pair("الطقس", Icons.Rounded.WbSunny)
+        "prayer_qibla" to Pair("الصلاة والقبلة", Icons.Rounded.Mosque),
+        "weather_widget" to Pair("الطقس", Icons.Rounded.WbSunny),
+        "top_compass" to Pair("البوصلة العلوية", Icons.Rounded.Explore)
     )
-    val selectedKey = activeMiddleKey?.takeIf { it in orderedVisibleMiddleKeys }
-        ?: orderedVisibleMiddleKeys.lastOrNull()
+    val editableKeys = remember(orderedVisibleMiddleKeys, s.showTopCompass) {
+        buildList {
+            addAll(orderedVisibleMiddleKeys)
+            if (s.showTopCompass) add("top_compass")
+        }
+    }
+    val selectedKey = activeMiddleKey?.takeIf { it in editableKeys }
+        ?: editableKeys.lastOrNull()
 
     fun currentScaleFor(key: String): Float = when (key) {
         "vehicle_badge" -> s.homeVehicleBadgeScale
@@ -1425,6 +1568,7 @@ private fun HomeEditModeBar(
         "speedometer" -> s.speedometerCustomScale
         "prayer_qibla" -> s.homePrayerScale
         "weather_widget" -> s.homeWeatherScale
+        "top_compass" -> s.compassCustomScale
         else -> 1.0f
     }
 
@@ -1432,89 +1576,94 @@ private fun HomeEditModeBar(
         Surface(
             color = glassColor.copy(alpha = 0.92f),
             shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.2.dp, accentColor),
+            border = BorderStroke(1.2.dp, if (swapSourceKey != null) swapHighlight else accentColor),
             shadowElevation = 10.dp,
             modifier = modifier
-                .fillMaxWidth()
+                .then(if (isCollapsed) Modifier else Modifier.fillMaxWidth().widthIn(max = 760.dp))
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        onDragDelta(dragAmount.x, dragAmount.y)
+                    }
+                }
                 .testTag("home_edit_mode_bar")
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
+            if (isCollapsed) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = "تحريك حر 2D (يسمح بالتداخل) + تكبير من الزاوية أو باللمس:",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accentColor
+                    Icon(
+                        imageVector = Icons.Rounded.OpenWith,
+                        contentDescription = "اسحب لتحريك الشريط لأي مكان",
+                        tint = accentColor.copy(alpha = 0.95f),
+                        modifier = Modifier.size(18.dp)
                     )
-                    hiddenWidgets.forEach { (key, label) ->
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { onAddWidget(key) }
-                                .testTag("add_hidden_widget_$key"),
-                            color = accentColor.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                                Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
-                            }
-                        }
-                    }
+                    Text(
+                        text = if (swapSourceKey != null) "اختر التبويب البديل" else "اسحب الشريط",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (swapSourceKey != null) swapHighlight else accentColor
+                    )
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onOpenLayoutEditor),
+                            .clickable(onClick = onToggleDockPosition)
+                            .testTag("edit_bar_toggle_position"),
                         color = CockpitCardElevated,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, CockpitOutline)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
-                            Text("التبويبات والشريط", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            Icon(
+                                imageVector = if (isAtTop) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                contentDescription = if (isAtTop) "نقل الشريط للأسفل" else "نقل الشريط للأعلى",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isAtTop) "للأسفل" else "للأعلى",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
                         }
                     }
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onResetLayout)
-                            .testTag("quick_reset_layout_button"),
+                            .clickable(onClick = onToggleCollapsed)
+                            .testTag("edit_bar_expand_button"),
                         color = CockpitCardElevated,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, CockpitOutline)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(Icons.Rounded.RestartAlt, contentDescription = "إعادة الافتراضي", tint = accentColor, modifier = Modifier.size(16.dp))
-                            Text("الافتراضي", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            Icon(
+                                imageVector = Icons.Rounded.UnfoldMore,
+                                contentDescription = "توسيع شريط التعديل",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "توسيع",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = TextPrimary
+                            )
                         }
                     }
                     Surface(
                         modifier = Modifier
-                            .heightIn(min = 36.dp)
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(10.dp))
                             .clickable(onClick = onDone)
                             .testTag("done_edit_layout_button"),
@@ -1522,7 +1671,7 @@ private fun HomeEditModeBar(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -1531,10 +1680,53 @@ private fun HomeEditModeBar(
                         }
                     }
                 }
+            } else {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    // Prominent 2D drag handle bar so user can freely drag Edit Bar anywhere on screen
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(Unit) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    onDragDelta(dragAmount.x, dragAmount.y)
+                                }
+                            }
+                            .padding(vertical = 3.dp)
+                            .testTag("edit_bar_drag_handle"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenWith,
+                                contentDescription = "اسحب الشريط لأي مكان",
+                                tint = accentColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(44.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(accentColor.copy(alpha = 0.72f))
+                            )
+                            Text(
+                                text = "اسحب الشريط لأي مكان",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = accentColor
+                            )
+                        }
+                    }
 
-                if (selectedKey != null && orderedVisibleMiddleKeys.isNotEmpty()) {
-                    val maxKeyScale = maxScaleForMiddleWidget(selectedKey)
-                    val activeScale = clampMiddleWidgetScale(currentScaleFor(selectedKey), selectedKey)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1542,100 +1734,315 @@ private fun HomeEditModeBar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        orderedVisibleMiddleKeys.forEach { key ->
-                            val meta = middleLabels[key] ?: return@forEach
-                            val isSelected = key == selectedKey
+                        // Quick 1-tap Top/Bottom move button
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleDockPosition)
+                                .testTag("edit_bar_toggle_position"),
+                            color = accentColor.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.70f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isAtTop) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                    contentDescription = if (isAtTop) "نقل الشريط للأسفل" else "نقل الشريط للأعلى",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isAtTop) "نقل للأسفل" else "نقل للأعلى",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                            }
+                        }
+
+                        // Quick 1-tap collapse/minimize bar button
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onToggleCollapsed)
+                                .testTag("edit_bar_collapse_button"),
+                            color = CockpitCardElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UnfoldLess,
+                                    contentDescription = "تصغير شريط التعديل",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text("تصغير الشريط", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            }
+                        }
+
+                        // Swap position with another widget button (when a middle widget is selected)
+                        if (selectedKey != null && selectedKey != "top_compass" && orderedVisibleMiddleKeys.size >= 2) {
+                            val isSwapActive = swapSourceKey == selectedKey
                             Surface(
                                 modifier = Modifier
-                                    .heightIn(min = 34.dp)
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        onSelectActiveMiddleKey(key)
-                                        onBringToFront(key)
-                                    },
-                                color = if (isSelected) accentColor else CockpitCardElevated,
+                                    .clickable { onToggleSwapSource(selectedKey) }
+                                    .testTag("edit_bar_swap_widget_button"),
+                                color = if (isSwapActive) swapHighlight else CockpitCardElevated,
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, if (isSelected) accentColor else CockpitOutline)
+                                border = BorderStroke(1.dp, if (isSwapActive) swapHighlight else accentColor.copy(alpha = 0.65f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
-                                        meta.second,
-                                        contentDescription = meta.first,
-                                        tint = if (isSelected) ObsidianBlack else accentColor,
-                                        modifier = Modifier.size(15.dp)
+                                        imageVector = Icons.Rounded.SwapHoriz,
+                                        contentDescription = "تبديل مكان التبويب مع تبويب آخر",
+                                        tint = if (isSwapActive) ObsidianBlack else accentColor,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        meta.first,
+                                        text = if (isSwapActive) "اختر البديل الآن..." else "تبديل مكان",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSelected) ObsidianBlack else TextPrimary
+                                        color = if (isSwapActive) ObsidianBlack else TextPrimary
                                     )
                                 }
                             }
                         }
 
-                        Text(
-                            text = "الحجم ${(activeScale * 100f).roundToInt()}%",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold
-                            ),
-                            color = TextPrimary
-                        )
-                        Surface(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    val step = if (activeScale > 2.2f) 0.25f else 0.12f
-                                    onMiddleWidgetScaleChange(
-                                        selectedKey,
-                                        clampMiddleWidgetScale(activeScale - step, selectedKey)
-                                    )
+                        hiddenWidgets.forEach { (key, label) ->
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onAddWidget(key) }
+                                    .testTag("add_hidden_widget_$key"),
+                                color = accentColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                    Text(label, style = MaterialTheme.typography.labelSmall, color = TextPrimary)
                                 }
-                                .testTag("edit_bar_shrink_active"),
-                            color = CockpitCardElevated,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, CockpitOutline)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Remove, contentDescription = "تصغير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
                             }
                         }
-                        Slider(
-                            value = activeScale,
-                            onValueChange = { onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(it, selectedKey)) },
-                            valueRange = 0.40f..maxKeyScale,
-                            colors = SliderDefaults.colors(
-                                thumbColor = accentColor,
-                                activeTrackColor = accentColor,
-                                inactiveTrackColor = CockpitOutline
-                            ),
-                            modifier = Modifier
-                                .width(155.dp)
-                                .testTag("middle_widget_size_slider")
-                        )
+
                         Surface(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    val step = if (activeScale >= 2.0f) 0.25f else 0.12f
-                                    onMiddleWidgetScaleChange(
-                                        selectedKey,
-                                        clampMiddleWidgetScale(activeScale + step, selectedKey)
-                                    )
-                                }
-                                .testTag("edit_bar_enlarge_active"),
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenLayoutEditor),
                             color = CockpitCardElevated,
-                            shape = CircleShape,
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, CockpitOutline)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Add, contentDescription = "تكبير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.DashboardCustomize, contentDescription = null, tint = accentColor, modifier = Modifier.size(16.dp))
+                                Text("التبويبات والشريط", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onResetLayout)
+                                .testTag("quick_reset_layout_button"),
+                            color = CockpitCardElevated,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, CockpitOutline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.RestartAlt, contentDescription = "إعادة الافتراضي", tint = accentColor, modifier = Modifier.size(16.dp))
+                                Text("الافتراضي", style = MaterialTheme.typography.labelSmall, color = TextPrimary)
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onDone)
+                                .testTag("done_edit_layout_button"),
+                            color = accentColor,
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.Check, contentDescription = "تم", tint = ObsidianBlack, modifier = Modifier.size(16.dp))
+                                Text("تم", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = ObsidianBlack)
+                            }
+                        }
+                    }
+
+                    if (selectedKey != null && editableKeys.isNotEmpty()) {
+                        val isTopCompass = selectedKey == "top_compass"
+                        val minKeyScale = if (isTopCompass) 0.70f else 0.40f
+                        val maxKeyScale = if (isTopCompass) 1.65f else maxScaleForMiddleWidget(selectedKey)
+                        val activeScale = if (isTopCompass) {
+                            clampCompassScale(currentScaleFor(selectedKey))
+                        } else {
+                            clampMiddleWidgetScale(currentScaleFor(selectedKey), selectedKey)
+                        }
+                        val applyScale: (Float) -> Unit = { candidate ->
+                            if (isTopCompass) {
+                                onCompassScaleChange(clampCompassScale(candidate))
+                            } else {
+                                onMiddleWidgetScaleChange(selectedKey, clampMiddleWidgetScale(candidate, selectedKey))
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            editableKeys.forEach { key ->
+                                val meta = middleLabels[key] ?: return@forEach
+                                val isSelected = key == selectedKey
+                                val isSwapSourceChip = swapSourceKey == key
+                                Surface(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onSelectActiveMiddleKey(key)
+                                            if (swapSourceKey == null && key != "top_compass") {
+                                                onBringToFront(key)
+                                            }
+                                        }
+                                        .testTag("edit_bar_chip_$key"),
+                                    color = when {
+                                        isSwapSourceChip -> swapHighlight
+                                        isSelected -> accentColor
+                                        else -> CockpitCardElevated
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        when {
+                                            isSwapSourceChip -> swapHighlight
+                                            swapSourceKey != null && key != "top_compass" -> Color(0xFF38BDF8)
+                                            isSelected -> accentColor
+                                            else -> CockpitOutline
+                                        }
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            meta.second,
+                                            contentDescription = meta.first,
+                                            tint = if (isSelected || isSwapSourceChip) ObsidianBlack else accentColor,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            meta.first,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSelected || isSwapSourceChip) ObsidianBlack else TextPrimary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "الحجم ${(activeScale * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = TextPrimary
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val step = when {
+                                            isTopCompass -> 0.10f
+                                            activeScale > 2.2f -> 0.25f
+                                            else -> 0.12f
+                                        }
+                                        applyScale(activeScale - step)
+                                    }
+                                    .testTag("edit_bar_shrink_active"),
+                                color = CockpitCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "تصغير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Slider(
+                                value = activeScale,
+                                onValueChange = applyScale,
+                                valueRange = minKeyScale..maxKeyScale,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = accentColor,
+                                    activeTrackColor = accentColor,
+                                    inactiveTrackColor = CockpitOutline
+                                ),
+                                modifier = Modifier
+                                    .width(155.dp)
+                                    .testTag("middle_widget_size_slider")
+                            )
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val step = when {
+                                            isTopCompass -> 0.10f
+                                            activeScale >= 2.0f -> 0.25f
+                                            else -> 0.12f
+                                        }
+                                        applyScale(activeScale + step)
+                                    }
+                                    .testTag("edit_bar_enlarge_active"),
+                                color = CockpitCardElevated,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, CockpitOutline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "تكبير العنصر المحدد", tint = TextPrimary, modifier = Modifier.size(15.dp))
+                                }
                             }
                         }
                     }
@@ -1741,7 +2148,7 @@ private fun VehicleNameBadgeWidget(
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onUpdateVehicleName: (String) -> Unit,
-    availableWidth: Dp = 172.dp,
+    availableWidth: Dp = 156.dp,
     availableHeight: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
@@ -1774,20 +2181,21 @@ private fun VehicleNameBadgeWidget(
                 )
                 .testTag("edit_vehicle_name_button")
         ) {
-            val fitScale = minOf(availableWidth.value / 172f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 156f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, badgeScale * 0.85f).coerceIn(0.38f, 2.85f)
-            val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
-            val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
+            val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
+            val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
             val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
-            val iconSize = (13f * eff).dp.coerceIn(8.dp, 34.dp)
+            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
+            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.86f + 0.14f).coerceIn(0.24f, 0.86f)),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
                 shape = cardShape,
                 border = BorderStroke(
                     width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = middleAccent.copy(alpha = 0.45f)
+                    color = middleAccent.copy(alpha = 0.55f)
                 )
             ) {
                 Row(
@@ -1802,23 +2210,26 @@ private fun VehicleNameBadgeWidget(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
+                    ThemeDecoratedIcon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "تعديل اسم السيارة",
+                        tint = middleAccent,
+                        badgeMode = uiStyle.iconBadgeMode,
+                        iconSize = iconSize,
+                        containerSize = badgeSize
+                    )
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = resolvedName,
-                        style = MaterialTheme.typography.labelMedium.copy(
+                        style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = fontSize
                         ),
                         color = TextPrimary,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 12.dp)))
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "تعديل اسم السيارة",
-                        tint = middleAccent,
-                        modifier = Modifier.size(iconSize)
                     )
                 }
             }
@@ -1899,8 +2310,8 @@ private fun ThemesShortcutWidget(
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onOpenThemes: () -> Unit,
-    availableWidth: Dp = 140.dp,
-    availableHeight: Dp = 44.dp,
+    availableWidth: Dp = 156.dp,
+    availableHeight: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -1927,13 +2338,13 @@ private fun ThemesShortcutWidget(
                 )
                 .testTag("open_themes_shortcut")
         ) {
-            val fitScale = minOf(availableWidth.value / 140f, availableHeight.value / 44f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 156f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, tScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
-            val hPad = (9f * eff).dp.coerceIn(4.dp, 26.dp)
-            val vPad = (5f * eff).dp.coerceIn(2.dp, 16.dp)
-            val iconSize = (18f * eff).dp.coerceIn(10.dp, 46.dp)
-            val badgeSize = (24f * eff).dp.coerceIn(14.dp, 58.dp)
-            val fontSize = (12f * eff).coerceIn(6.5f, 32f).sp
+            val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
+            val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
+            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
+            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
+            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -1964,11 +2375,15 @@ private fun ThemesShortcutWidget(
                         iconSize = iconSize,
                         containerSize = badgeSize
                     )
-                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 12.dp)))
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "الثيمات 4K",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = fontSize
+                        ),
                         color = TextPrimary,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1984,12 +2399,12 @@ private fun SmartLibraryMiddleWidget(
     glassColor: Color,
     hudBackgroundAlpha: Float,
     middleBarScale: Float,
-    scale: Float = 0.90f,
+    scale: Float = 1.0f,
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onOpenSmartLibrary: () -> Unit,
-    availableWidth: Dp = 122.dp,
-    availableHeight: Dp = 36.dp,
+    availableWidth: Dp = 156.dp,
+    availableHeight: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -1997,7 +2412,7 @@ private fun SmartLibraryMiddleWidget(
     val uiStyle = LocalCockpitUiStyle.current
     val cardShape = uiStyle.cardShape(compact = true)
     val sScale = clampMiddleWidgetScale(scale, "smart_library")
-    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val mScale = middleBarScale.coerceIn(0.80f, 1.30f)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
@@ -2016,13 +2431,13 @@ private fun SmartLibraryMiddleWidget(
                 )
                 .testTag("home_smart_library_button")
         ) {
-            val fitScale = minOf(availableWidth.value / 122f, availableHeight.value / 36f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 156f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
-            val hPad = (8f * eff).dp.coerceIn(4.dp, 22.dp)
+            val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
             val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
             val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11f * eff).coerceIn(6.5f, 28f).sp
+            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -2053,11 +2468,15 @@ private fun SmartLibraryMiddleWidget(
                         iconSize = iconSize,
                         containerSize = badgeSize
                     )
-                    Spacer(modifier = Modifier.width((4f * eff).dp.coerceIn(2.dp, 10.dp)))
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "المكتبة الذكية",
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = fontSize
+                        ),
                         color = TextPrimary,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2073,19 +2492,19 @@ private fun OffRoadShortcutMiddleWidget(
     glassColor: Color,
     hudBackgroundAlpha: Float,
     middleBarScale: Float,
-    scale: Float = 0.90f,
+    scale: Float = 1.0f,
     isEditMode: Boolean = false,
     onLongPressEdit: (() -> Unit)? = null,
     onOpenOffRoadMode: () -> Unit,
-    availableWidth: Dp = 126.dp,
-    availableHeight: Dp = 38.dp,
+    availableWidth: Dp = 156.dp,
+    availableHeight: Dp = 42.dp,
     modifier: Modifier = Modifier
 ) {
     val offRoadGold = Color(0xFFF59E0B)
     val uiStyle = LocalCockpitUiStyle.current
     val cardShape = uiStyle.cardShape(compact = true)
     val sScale = clampMiddleWidgetScale(scale, "offroad_mode")
-    val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
+    val mScale = middleBarScale.coerceIn(0.80f, 1.30f)
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
@@ -2104,17 +2523,17 @@ private fun OffRoadShortcutMiddleWidget(
                 )
                 .testTag("home_offroad_mode_button")
         ) {
-            val fitScale = minOf(availableWidth.value / 126f, availableHeight.value / 38f).coerceIn(0.36f, 2.85f)
+            val fitScale = minOf(availableWidth.value / 156f, availableHeight.value / 42f).coerceIn(0.36f, 2.85f)
             val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
-            val hPad = (8f * eff).dp.coerceIn(4.dp, 22.dp)
+            val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
             val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
             val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11f * eff).coerceIn(6.5f, 28f).sp
+            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.18f).coerceIn(0.32f, 0.90f)),
+                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
                 shape = cardShape,
                 border = BorderStroke(
                     width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
@@ -2141,14 +2560,15 @@ private fun OffRoadShortcutMiddleWidget(
                         iconSize = iconSize,
                         containerSize = badgeSize
                     )
-                    Spacer(modifier = Modifier.width((4f * eff).dp.coerceIn(2.dp, 10.dp)))
+                    Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "وضع البر 4x4",
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontSize = fontSize,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         ),
                         color = TextPrimary,
+                        textAlign = TextAlign.Center,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -4397,6 +4817,8 @@ private fun HomeBottomTelemetryStrip(
         }
     }
 
+    val uniformTileHeight = (62f * middleBarScale.coerceIn(0.75f, 1.45f)).dp.coerceIn(54.dp, 86.dp)
+
     @Composable
     fun RenderOrderedSlot(key: String, idx: Int, totalCount: Int, slotModifier: Modifier) {
         EditableHomeSlot(
@@ -4413,6 +4835,9 @@ private fun HomeBottomTelemetryStrip(
             onMoveLater = { onMoveTile(key, 1) },
             modifier = slotModifier
         ) {
+            val uniformTileModifier = Modifier
+                .fillMaxWidth()
+                .height(uniformTileHeight)
             when (key) {
                 "trip_meter" -> HomeTripMeterWidget(
                     tripKm = settings.tripKm,
@@ -4432,30 +4857,25 @@ private fun HomeBottomTelemetryStrip(
                     onResetAllIncludingOdometer = onResetAllIncludingOdometer,
                     compactStrip = true,
                     middleBarScale = middleBarScale,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = uniformTileModifier
                 )
                 "tile_engine_temp" -> engineTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = uniformTileModifier)
                 }
                 "tile_gearbox_temp" -> gearboxTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = uniformTileModifier)
                 }
                 "tile_tire_pressure" -> tireTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = uniformTileModifier)
                 }
                 "tile_maintenance" -> maintTile?.let { tile ->
-                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = false, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = Modifier.fillMaxWidth())
+                    QuickStatTile(tile.icon, tile.title, tile.value, tile.color, glassColor, compactTile = true, middleBarScale = middleBarScale, onClick = tile.onClick, modifier = uniformTileModifier)
                 }
             }
         }
     }
 
-    fun weightForTileKey(key: String): Float = when (key) {
-        "trip_meter" -> 1.22f
-        "tile_maintenance" -> 0.96f
-        "tile_tire_pressure" -> 0.78f
-        else -> 0.86f
-    }
+    fun weightForTileKey(@Suppress("UNUSED_PARAMETER") key: String): Float = 1.0f
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         if (isWide) {
@@ -4535,10 +4955,10 @@ private fun QuickStatTile(
     val uiStyle = LocalCockpitUiStyle.current
     val tileShape = uiStyle.cardShape(compact = false)
     val mScale = middleBarScale.coerceIn(0.75f, 1.45f)
-    val textScale = mScale.coerceIn(0.84f, 1.28f)
+    val textScale = mScale.coerceIn(0.84f, 1.26f)
     Surface(
         modifier = modifier
-            .heightIn(min = (58f * mScale).dp.coerceAtLeast(48.dp))
+            .heightIn(min = (60f * mScale).dp.coerceAtLeast(52.dp))
             .clip(tileShape)
             .clickable(onClick = onClick),
         color = glassColor.copy(alpha = (glassColor.alpha + 0.10f).coerceAtMost(0.86f)),
@@ -4547,48 +4967,55 @@ private fun QuickStatTile(
     ) {
         Column(
             modifier = Modifier
+                .fillMaxSize()
                 .themeSurfaceDecorator(
                     mode = uiStyle.surfaceDecoratorMode,
                     highlightColor = color,
                     isActive = false
                 )
-                .padding(horizontal = if (compactTile) 7.dp else 9.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
             ) {
                 ThemeDecoratedIcon(
                     imageVector = icon,
                     contentDescription = title,
                     tint = color,
                     badgeMode = uiStyle.iconBadgeMode,
-                    iconSize = ((if (compactTile) 18f else 20f) * mScale).dp,
-                    containerSize = ((if (compactTile) 25f else 28f) * mScale).dp
+                    iconSize = (18f * mScale).dp.coerceIn(14.dp, 24.dp),
+                    containerSize = (24f * mScale).dp.coerceIn(20.dp, 32.dp)
                 )
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontWeight = FontWeight.Bold,
-                        fontSize = ((if (compactTile) 11.5f else 12.5f) * textScale).sp
+                        fontSize = (11.5f * textScale).sp
                     ),
                     color = textColors.heading,
+                    textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.labelLarge.copy(
                     fontFamily = ChakraPetchFontFamily,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = ((if (compactTile) 14f else 15.5f) * textScale).sp,
+                    fontSize = (13.8f * textScale).sp,
                     fontFeatureSettings = "tnum"
                 ),
                 color = textColors.primary,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
             )
         }
     }

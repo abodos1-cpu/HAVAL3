@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -318,32 +319,35 @@ fun clampFreeWidgetOffsetFrac(value: Float): Float =
 fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair<Float, Float> {
     return if (isWide) {
         when (widgetKey) {
-            "vehicle_badge" -> 0.11f to 0.08f
-            "themes_4k" -> 0.10f to 0.25f
-            "smart_library" -> 0.10f to 0.37f
-            "offroad_mode" -> 0.10f to 0.49f
+            "prayer_qibla" -> 0.10f to 0.13f
+            "vehicle_badge" -> 0.10f to 0.34f
+            "themes_4k" -> 0.10f to 0.49f
+            "smart_library" -> 0.10f to 0.64f
+            "offroad_mode" -> 0.10f to 0.79f
             "road_hazard" -> 0.84f to 0.12f
             "weather_widget" -> 0.46f to 0.16f
-            "vehicle_hero" -> 0.45f to 0.60f
-            "speedometer" -> 0.83f to 0.50f
-            "prayer_qibla" -> 0.13f to 0.68f
+            "vehicle_hero" -> 0.46f to 0.60f
+            "speedometer" -> 0.83f to 0.52f
             else -> 0.50f to 0.50f
         }
     } else {
         when (widgetKey) {
-            "vehicle_badge" -> 0.21f to 0.06f
-            "themes_4k" -> 0.19f to 0.16f
-            "smart_library" -> 0.19f to 0.25f
-            "offroad_mode" -> 0.19f to 0.34f
+            "prayer_qibla" -> 0.22f to 0.08f
+            "vehicle_badge" -> 0.20f to 0.22f
+            "themes_4k" -> 0.20f to 0.33f
+            "smart_library" -> 0.20f to 0.44f
+            "offroad_mode" -> 0.20f to 0.55f
             "road_hazard" -> 0.78f to 0.24f
             "weather_widget" -> 0.68f to 0.11f
-            "vehicle_hero" -> 0.50f to 0.46f
-            "prayer_qibla" -> 0.25f to 0.81f
-            "speedometer" -> 0.76f to 0.81f
+            "vehicle_hero" -> 0.50f to 0.54f
+            "speedometer" -> 0.76f to 0.82f
             else -> 0.50f to 0.50f
         }
     }
 }
+
+fun clampCompassScale(value: Float): Float =
+    finiteFloat(value, 1.0f).coerceIn(0.70f, 1.65f)
 
 fun bringKeyToEnd(currentList: List<String>, defaults: List<String>, key: String): List<String> {
     val current = normalizeOrderedKeys(currentList, defaults).toMutableList()
@@ -489,8 +493,8 @@ data class CockpitSettings(
     val homeWeatherScale: Float = 1.0f,
     val homeVehicleBadgeScale: Float = 1.0f,
     val homeThemesShortcutScale: Float = 1.0f,
-    val homeSmartLibraryScale: Float = 0.90f,
-    val homeOffRoadShortcutScale: Float = 0.90f,
+    val homeSmartLibraryScale: Float = 1.0f,
+    val homeOffRoadShortcutScale: Float = 1.0f,
     val homeRoadHazardShortcutScale: Float = 0.95f,
     val showTileEngineTemp: Boolean = true,
     val showTileGearboxTemp: Boolean = true,
@@ -952,7 +956,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             ),
             hudBackgroundAlpha = finiteFloat(prefs[Keys.HUD_BG_ALPHA] ?: 0.28f, 0.28f).coerceIn(0.05f, 0.85f),
             tabBackgroundAlpha = finiteFloat(prefs[Keys.TAB_BG_ALPHA] ?: 0.34f, 0.34f).coerceIn(0.05f, 0.88f),
-            compassCustomScale = finiteFloat(prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f, 1.0f).coerceIn(0.78f, 1.45f),
+            compassCustomScale = clampCompassScale(prefs[Keys.COMPASS_CUSTOM_SCALE] ?: 1.0f),
             visibleDockTabs = visibleTabs,
             homeBottomTilesOrder = homeTilesOrder,
             homeMiddleWidgetsOrder = homeMiddleOrder,
@@ -973,8 +977,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             homeWeatherScale = clampMiddleWidgetScale(prefs[Keys.HOME_WEATHER_SCALE] ?: 1.0f, "weather_widget"),
             homeVehicleBadgeScale = clampMiddleWidgetScale(prefs[Keys.HOME_VEHICLE_BADGE_SCALE] ?: 1.0f, "vehicle_badge"),
             homeThemesShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] ?: 1.0f, "themes_4k"),
-            homeSmartLibraryScale = clampMiddleWidgetScale(prefs[Keys.HOME_SMART_LIBRARY_SCALE] ?: 0.90f, "smart_library"),
-            homeOffRoadShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] ?: 0.90f, "offroad_mode"),
+            homeSmartLibraryScale = clampMiddleWidgetScale(prefs[Keys.HOME_SMART_LIBRARY_SCALE] ?: 1.0f, "smart_library"),
+            homeOffRoadShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] ?: 1.0f, "offroad_mode"),
             homeRoadHazardShortcutScale = clampMiddleWidgetScale(prefs[Keys.HOME_ROAD_HAZARD_SHORTCUT_SCALE] ?: 0.95f, "road_hazard"),
             showTileEngineTemp = prefs[Keys.SHOW_TILE_ENGINE_TEMP] ?: true,
             showTileGearboxTemp = prefs[Keys.SHOW_TILE_GEARBOX_TEMP] ?: true,
@@ -1355,12 +1359,40 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun swapHomeMiddleWidgets(keyA: String, keyB: String) {
+    private fun positionKeysForMiddleWidget(widgetKey: String): Pair<Preferences.Key<Float>, Preferences.Key<Float>>? = when (widgetKey) {
+        "vehicle_hero" -> Keys.POS_CAR_X to Keys.POS_CAR_Y
+        "speedometer" -> Keys.POS_SPEED_X to Keys.POS_SPEED_Y
+        "prayer_qibla" -> Keys.POS_PRAYER_X to Keys.POS_PRAYER_Y
+        "weather_widget" -> Keys.POS_WEATHER_X to Keys.POS_WEATHER_Y
+        "vehicle_badge" -> Keys.POS_VEHICLE_BADGE_X to Keys.POS_VEHICLE_BADGE_Y
+        "themes_4k" -> Keys.POS_THEMES_4K_X to Keys.POS_THEMES_4K_Y
+        "smart_library" -> Keys.POS_SMART_LIBRARY_X to Keys.POS_SMART_LIBRARY_Y
+        "offroad_mode" -> Keys.POS_OFFROAD_MODE_X to Keys.POS_OFFROAD_MODE_Y
+        "road_hazard" -> Keys.POS_ROAD_HAZARD_X to Keys.POS_ROAD_HAZARD_Y
+        else -> null
+    }
+
+    suspend fun swapHomeMiddleWidgets(keyA: String, keyB: String, isWide: Boolean = true) {
         if (keyA == keyB) return
         updatePrefs { prefs ->
             val current = prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER]?.split(",") ?: DEFAULT_HOME_MIDDLE_WIDGETS_ORDER
             val updated = swapOrderedKeys(current, DEFAULT_HOME_MIDDLE_WIDGETS_ORDER, keyA, keyB)
             prefs[Keys.HOME_MIDDLE_WIDGETS_ORDER] = updated.joinToString(",")
+
+            val keysA = positionKeysForMiddleWidget(keyA)
+            val keysB = positionKeysForMiddleWidget(keyB)
+            if (keysA != null && keysB != null) {
+                val defaultA = resolveDefaultMiddleWidgetPosition(keyA, isWide)
+                val defaultB = resolveDefaultMiddleWidgetPosition(keyB, isWide)
+                val posAX = clampFreeWidgetOffsetFrac(prefs[keysA.first] ?: defaultA.first)
+                val posAY = clampFreeWidgetOffsetFrac(prefs[keysA.second] ?: defaultA.second)
+                val posBX = clampFreeWidgetOffsetFrac(prefs[keysB.first] ?: defaultB.first)
+                val posBY = clampFreeWidgetOffsetFrac(prefs[keysB.second] ?: defaultB.second)
+                prefs[keysA.first] = posBX
+                prefs[keysA.second] = posBY
+                prefs[keysB.first] = posAX
+                prefs[keysB.second] = posAY
+            }
         }
     }
 
@@ -1507,8 +1539,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.HOME_WEATHER_SCALE] = 1.0f
             prefs[Keys.HOME_VEHICLE_BADGE_SCALE] = 1.0f
             prefs[Keys.HOME_THEMES_SHORTCUT_SCALE] = 1.0f
-            prefs[Keys.HOME_SMART_LIBRARY_SCALE] = 0.90f
-            prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] = 0.90f
+            prefs[Keys.HOME_SMART_LIBRARY_SCALE] = 1.0f
+            prefs[Keys.HOME_OFFROAD_SHORTCUT_SCALE] = 1.0f
             prefs[Keys.HOME_ROAD_HAZARD_SHORTCUT_SCALE] = 0.95f
             prefs[Keys.SPEEDOMETER_CUSTOM_SCALE] = 1.18f
             prefs[Keys.SHOW_TILE_ENGINE_TEMP] = true
@@ -1765,7 +1797,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCompassCustomScale(scale: Float) {
-        updatePrefs { it[Keys.COMPASS_CUSTOM_SCALE] = finiteFloat(scale, 1.0f).coerceIn(0.78f, 1.45f) }
+        updatePrefs { it[Keys.COMPASS_CUSTOM_SCALE] = clampCompassScale(scale) }
     }
 
     suspend fun setEyeComfortLevel(level: Float) {

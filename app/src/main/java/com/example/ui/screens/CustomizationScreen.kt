@@ -2186,9 +2186,9 @@ fun CustomizationScreen(
                     )
                 }
                 Slider(
-                    value = settings.compassCustomScale.coerceIn(0.78f, 1.45f),
+                    value = settings.compassCustomScale.coerceIn(0.70f, 1.65f),
                     onValueChange = onCompassScaleChange,
-                    valueRange = 0.78f..1.45f,
+                    valueRange = 0.70f..1.65f,
                     colors = SliderDefaults.colors(
                         thumbColor = accent.primary,
                         activeTrackColor = accent.primary,

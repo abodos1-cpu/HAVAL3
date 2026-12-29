@@ -40,6 +40,7 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.bringKeyToEnd
 import com.example.data.preferences.buildVehicleDisplayName
 import com.example.data.preferences.clampBarIconScale
+import com.example.data.preferences.clampCompassScale
 import com.example.data.preferences.clampFreeWidgetOffsetFrac
 import com.example.data.preferences.clampMiddleWidgetScale
 import com.example.data.preferences.clampMiniMapHeightFraction
@@ -781,14 +782,35 @@ class ExampleUnitTest {
         val wideCarDefault = resolveDefaultMiddleWidgetPosition("vehicle_hero", isWide = true)
         assertTrue(wideWeatherDefault.second < wideCarDefault.second)
 
+        val widePrayerDefault = resolveDefaultMiddleWidgetPosition("prayer_qibla", isWide = true)
         val wideBadgeDefault = resolveDefaultMiddleWidgetPosition("vehicle_badge", isWide = true)
         val wideThemesDefault = resolveDefaultMiddleWidgetPosition("themes_4k", isWide = true)
         val wideSmartLibraryDefault = resolveDefaultMiddleWidgetPosition("smart_library", isWide = true)
+        val wideOffRoadDefault = resolveDefaultMiddleWidgetPosition("offroad_mode", isWide = true)
+        assertTrue(widePrayerDefault.first <= 0.15f && widePrayerDefault.second <= 0.20f)
+        assertTrue(widePrayerDefault.second < wideBadgeDefault.second)
         assertTrue(wideBadgeDefault.first < 0.25f)
-        assertTrue(wideThemesDefault.first < 0.25f)
-        assertTrue(wideThemesDefault.second > wideBadgeDefault.second)
+        assertEquals(wideBadgeDefault.first, wideThemesDefault.first, 0.001f)
         assertEquals(wideThemesDefault.first, wideSmartLibraryDefault.first, 0.001f)
+        assertEquals(wideSmartLibraryDefault.first, wideOffRoadDefault.first, 0.001f)
+        assertTrue(wideThemesDefault.second > wideBadgeDefault.second)
         assertTrue(wideSmartLibraryDefault.second > wideThemesDefault.second)
+        assertTrue(wideOffRoadDefault.second > wideSmartLibraryDefault.second)
+        assertEquals(
+            wideThemesDefault.second - wideBadgeDefault.second,
+            wideSmartLibraryDefault.second - wideThemesDefault.second,
+            0.001f
+        )
+        assertEquals(
+            wideSmartLibraryDefault.second - wideThemesDefault.second,
+            wideOffRoadDefault.second - wideSmartLibraryDefault.second,
+            0.001f
+        )
+
+        assertEquals(0.70f, clampCompassScale(0.30f), 0.001f)
+        assertEquals(1.65f, clampCompassScale(2.50f), 0.001f)
+        assertEquals(1.25f, clampCompassScale(1.25f), 0.001f)
+        assertEquals(1.00f, clampCompassScale(Float.NaN), 0.001f)
 
         val compactBadgeDefault = resolveDefaultMiddleWidgetPosition("vehicle_badge", isWide = false)
         val compactThemesDefault = resolveDefaultMiddleWidgetPosition("themes_4k", isWide = false)
@@ -1151,7 +1173,10 @@ class ExampleUnitTest {
         assertTrue(defaults.athkarScreenToggleAudioEnabled)
         assertTrue(defaults.athkarScreenBannerEnabled)
         assertTrue(defaults.showHomeSmartLibrary)
-        assertEquals(0.90f, defaults.homeSmartLibraryScale, 0.001f)
+        assertEquals(1.0f, defaults.homeVehicleBadgeScale, 0.001f)
+        assertEquals(1.0f, defaults.homeThemesShortcutScale, 0.001f)
+        assertEquals(1.0f, defaults.homeSmartLibraryScale, 0.001f)
+        assertEquals(1.0f, defaults.homeOffRoadShortcutScale, 0.001f)
         assertNull(defaults.homeLatitude)
         assertNull(defaults.homeLongitude)
 
