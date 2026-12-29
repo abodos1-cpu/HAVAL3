@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -44,24 +43,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.DashboardCustomize
-import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Grain
 import androidx.compose.material.icons.rounded.GpsFixed
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Thunderstorm
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,14 +67,17 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
@@ -102,8 +93,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -126,9 +115,6 @@ import com.example.data.telemetry.SystemConnectivityState
 import com.example.data.telemetry.compassDirectionAr
 import com.example.data.telemetry.formatCoordinatesCompact
 import com.example.data.weather.WeatherPresets
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import com.example.data.weather.WeatherUiState
 import com.example.ui.ClockDateState
 import com.example.ui.theme.ChakraPetchFontFamily
@@ -143,8 +129,10 @@ import com.example.ui.theme.StatusCritical
 import com.example.ui.theme.StatusOptimal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.theme.ThemeDecoratedIcon
 import com.example.ui.theme.themeSurfaceDecorator
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -907,6 +895,8 @@ private fun HavalLogoHeader(
     )
     val holdProgress = (holdElapsedMs / 2000f).coerceIn(0f, 1f)
     val showHoldBar = holdElapsedMs >= 280L
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnHold by rememberUpdatedState(onFiveSecondHold)
 
     Column(
         modifier = Modifier
@@ -915,7 +905,7 @@ private fun HavalLogoHeader(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .pointerInput(onClick, onFiveSecondHold) {
+            .pointerInput(Unit) {
                 val maxTouchMove = viewConfiguration.touchSlop * 2.5f
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -933,7 +923,7 @@ private fun HavalLogoHeader(
                                 holdElapsedMs = 0L
                                 isPressed = false
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onFiveSecondHold()
+                                currentOnHold()
                                 break
                             }
                             delay(50L)
@@ -953,7 +943,7 @@ private fun HavalLogoHeader(
                         }
                         val totalHeld = System.currentTimeMillis() - downTime
                         if (!openedByHold && !movedTooFar && totalHeld < 1200L) {
-                            onClick()
+                            currentOnClick()
                         }
                     } finally {
                         holdJob.cancel()
@@ -1056,11 +1046,13 @@ private fun LiveConnectivityStatusCluster(
 
     fun openAndroidSettings(action: String) {
         try {
-            val intent = Intent(action).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {
+                Toast.makeText(context, "تعذر فتح إعدادات النظام على هذه الشاشة", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1385,7 +1377,7 @@ fun AnimatedWeatherGlyph(
     modifier: Modifier = Modifier
 ) {
     val needsSpin = weatherCode == 0 && isDay
-    val needsDrift = weatherCode != 0
+    val needsDrift = weatherCode != 0 || !isDay
     val needsRainDrop = weatherCode in listOf(51, 53, 55, 61, 63, 65, 71, 73, 75, 80, 81, 82, 95, 96, 99)
     val transition = if (needsSpin || needsDrift || needsRainDrop) {
         rememberInfiniteTransition(label = "weather_anim")
@@ -1417,7 +1409,7 @@ fun AnimatedWeatherGlyph(
     } else null
     val boltPath = remember { Path() }
 
-    Canvas(modifier = modifier) {
+    Canvas(modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
         val w = size.width
         val h = size.height
         val cx = w / 2f
@@ -1458,9 +1450,10 @@ fun AnimatedWeatherGlyph(
                         center = Offset(cx - w * 0.04f, cy)
                     )
                     drawCircle(
-                        color = Color(0xFF0A1220),
+                        color = Color.Transparent,
                         radius = w * 0.22f,
-                        center = Offset(cx + w * 0.08f, cy - h * 0.06f)
+                        center = Offset(cx + w * 0.08f, cy - h * 0.06f),
+                        blendMode = BlendMode.Clear
                     )
                     val twinkleAlpha = 0.45f + (abs(drift) / 1.6f) * 0.55f
                     drawCircle(
@@ -1595,7 +1588,7 @@ private fun TopStatusBarOrderedIconsRow(
                             surfaceColor = glassColor,
                             scale = activeIconScale,
                             onClick = if (isEditLayoutMode) {
-                                { onSelectSwapKey(key) }
+                                onToggleDirectEditMode
                             } else {
                                 onOpenLayoutEditor
                             },
@@ -1998,6 +1991,7 @@ fun WeatherCityDialog(
                     onClick = {
                         Toast.makeText(cityCtx, "تم حفظ إعدادات الطقس والمؤثرات ✓", Toast.LENGTH_SHORT).show()
                         onRefresh()
+                        onDismiss()
                     }
                 ) {
                     Icon(Icons.Rounded.Save, contentDescription = "حفظ", tint = accent.primary, modifier = Modifier.size(18.dp))
@@ -2012,19 +2006,4 @@ fun WeatherCityDialog(
             }
         )
     }
-}
-
-private fun weatherIcon(code: Int, isDay: Boolean): ImageVector = when (code) {
-    0 -> if (isDay) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay
-    1, 2, 3 -> Icons.Rounded.Cloud
-    51, 53, 55, 61, 63, 65, 80, 81, 82 -> Icons.Rounded.Grain
-    71, 73, 75 -> Icons.Rounded.AcUnit
-    95, 96, 99 -> Icons.Rounded.Thunderstorm
-    else -> Icons.Rounded.Cloud
-}
-
-private fun weatherIconTint(code: Int, isDay: Boolean, accentColor: Color): Color = when (code) {
-    0 -> if (isDay) Color(0xFFFBBF24) else accentColor
-    95, 96, 99 -> Color(0xFFF87171)
-    else -> accentColor
 }
