@@ -299,6 +299,8 @@ object CockpitBackupManager {
         put("autoDayNightSwitchBackground", s.autoDayNightSwitchBackground)
         put("autoDayBackgroundScene", s.autoDayBackgroundScene.id)
         put("autoNightBackgroundScene", s.autoNightBackgroundScene.id)
+        put("solarDayBrightness", s.solarDayBrightness.toDouble())
+        put("solarNightBrightness", s.solarNightBrightness.toDouble())
         put("istimaraExpiryIso", s.istimaraExpiryIso)
         put("insuranceExpiryIso", s.insuranceExpiryIso)
         put("fahasExpiryIso", s.fahasExpiryIso)
@@ -414,6 +416,8 @@ object CockpitBackupManager {
             autoDayNightSwitchBackground = o.optBoolean("autoDayNightSwitchBackground", defaults.autoDayNightSwitchBackground),
             autoDayBackgroundScene = CockpitBackgroundScene.fromId(o.optString("autoDayBackgroundScene", defaults.autoDayBackgroundScene.id)),
             autoNightBackgroundScene = CockpitBackgroundScene.fromId(o.optString("autoNightBackgroundScene", defaults.autoNightBackgroundScene.id)),
+            solarDayBrightness = safeFloat("solarDayBrightness", defaults.solarDayBrightness).coerceIn(0.25f, 1.0f),
+            solarNightBrightness = safeFloat("solarNightBrightness", defaults.solarNightBrightness).coerceIn(0.15f, 0.85f),
             istimaraExpiryIso = safeIsoDate("istimaraExpiryIso"),
             insuranceExpiryIso = safeIsoDate("insuranceExpiryIso"),
             fahasExpiryIso = safeIsoDate("fahasExpiryIso"),

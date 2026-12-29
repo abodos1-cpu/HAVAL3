@@ -588,12 +588,14 @@ data class CockpitSettings(
     val offRoadFuelMultiplierId: String = "heavy",
     val offRoadFuelAutoDecrementEnabled: Boolean = true,
     val offRoadFuelGpsDrivenKm: Float = 0f,
-    // Auto Day/Night mode driven by Sunrise & Maghrib
+    // Auto Day/Night mode driven by Sunrise & Maghrib (including window brightness)
     val autoDayNightEnabled: Boolean = false,
     val autoNightEyeComfortLevel: Float = 0.36f,
     val autoDayNightSwitchBackground: Boolean = false,
     val autoDayBackgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.SANDS,
     val autoNightBackgroundScene: CockpitBackgroundScene = CockpitBackgroundScene.OBSIDIAN_SKY,
+    val solarDayBrightness: Float = 0.92f,
+    val solarNightBrightness: Float = 0.35f,
     // Official vehicle documents & highway travel rest reminder
     val istimaraExpiryIso: String = "",
     val insuranceExpiryIso: String = "",
@@ -793,6 +795,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val AUTO_DAY_NIGHT_SWITCH_BG = booleanPreferencesKey("auto_day_night_switch_bg")
         val AUTO_DAY_BG_SCENE = stringPreferencesKey("auto_day_bg_scene")
         val AUTO_NIGHT_BG_SCENE = stringPreferencesKey("auto_night_bg_scene")
+        val SOLAR_DAY_BRIGHTNESS = floatPreferencesKey("solar_day_brightness")
+        val SOLAR_NIGHT_BRIGHTNESS = floatPreferencesKey("solar_night_brightness")
         val ISTIMARA_EXPIRY_ISO = stringPreferencesKey("istimara_expiry_iso")
         val INSURANCE_EXPIRY_ISO = stringPreferencesKey("insurance_expiry_iso")
         val FAHAS_EXPIRY_ISO = stringPreferencesKey("fahas_expiry_iso")
@@ -1106,6 +1110,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             autoNightBackgroundScene = CockpitBackgroundScene.fromId(
                 prefs[Keys.AUTO_NIGHT_BG_SCENE] ?: CockpitBackgroundScene.OBSIDIAN_SKY.id
             ),
+            solarDayBrightness = finiteFloat(prefs[Keys.SOLAR_DAY_BRIGHTNESS] ?: 0.92f, 0.92f).coerceIn(0.25f, 1.0f),
+            solarNightBrightness = finiteFloat(prefs[Keys.SOLAR_NIGHT_BRIGHTNESS] ?: 0.35f, 0.35f).coerceIn(0.15f, 0.85f),
             istimaraExpiryIso = prefs[Keys.ISTIMARA_EXPIRY_ISO].orEmpty().trim().take(10),
             insuranceExpiryIso = prefs[Keys.INSURANCE_EXPIRY_ISO].orEmpty().trim().take(10),
             fahasExpiryIso = prefs[Keys.FAHAS_EXPIRY_ISO].orEmpty().trim().take(10),
@@ -2261,6 +2267,14 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { it[Keys.AUTO_NIGHT_BG_SCENE] = scene.id }
     }
 
+    suspend fun setSolarDayBrightness(brightness: Float) {
+        updatePrefs { it[Keys.SOLAR_DAY_BRIGHTNESS] = finiteFloat(brightness, 0.92f).coerceIn(0.25f, 1.0f) }
+    }
+
+    suspend fun setSolarNightBrightness(brightness: Float) {
+        updatePrefs { it[Keys.SOLAR_NIGHT_BRIGHTNESS] = finiteFloat(brightness, 0.35f).coerceIn(0.15f, 0.85f) }
+    }
+
     suspend fun setVehicleDocumentExpiry(type: com.example.data.advisor.VehicleDocumentType, isoDate: String) {
         val clean = isoDate.trim().take(10)
         updatePrefs { prefs ->
@@ -2384,6 +2398,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.AUTO_DAY_NIGHT_SWITCH_BG] = restored.autoDayNightSwitchBackground
             prefs[Keys.AUTO_DAY_BG_SCENE] = restored.autoDayBackgroundScene.id
             prefs[Keys.AUTO_NIGHT_BG_SCENE] = restored.autoNightBackgroundScene.id
+            prefs[Keys.SOLAR_DAY_BRIGHTNESS] = finiteFloat(restored.solarDayBrightness, 0.92f).coerceIn(0.25f, 1.0f)
+            prefs[Keys.SOLAR_NIGHT_BRIGHTNESS] = finiteFloat(restored.solarNightBrightness, 0.35f).coerceIn(0.15f, 0.85f)
             prefs[Keys.ISTIMARA_EXPIRY_ISO] = restored.istimaraExpiryIso.trim().take(10)
             prefs[Keys.INSURANCE_EXPIRY_ISO] = restored.insuranceExpiryIso.trim().take(10)
             prefs[Keys.FAHAS_EXPIRY_ISO] = restored.fahasExpiryIso.trim().take(10)

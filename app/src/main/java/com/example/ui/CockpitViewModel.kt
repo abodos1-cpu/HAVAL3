@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.view.WindowManager
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
@@ -38,6 +39,7 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.MaintenanceRepository
 import com.example.data.local.ServiceHistoryEntity
+import com.example.data.prayer.PrayerId
 import com.example.data.prayer.PrayerTimesCalculator
 import com.example.data.prayer.PrayerTimesUiState
 import com.example.data.preferences.CockpitFontFamilyPreset
@@ -216,6 +218,93 @@ data class AppUpdateUiBundle(
     val installState: ApkInstallUiState = ApkInstallUiState.Idle,
     val isBannerDismissed: Boolean = false
 )
+
+@Immutable
+data class SolarDisplayState(
+    val isNight: Boolean = false,
+    val targetBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
+    val nextTransitionLabelAr: String = "",
+    val isAutoEnabled: Boolean = false
+)
+
+internal fun formatSolarTimePaddedAr(rawTimeAr: String): String {
+    val trimmed = rawTimeAr.trim()
+    if (trimmed.isEmpty()) return ""
+    val colonIdx = trimmed.indexOf(':')
+    return if (colonIdx == 1 && trimmed[0].isDigit()) {
+        "0$trimmed"
+    } else {
+        trimmed
+    }
+}
+
+internal fun computeSolarDisplayState(
+    nowMillis: Long,
+    settings: CockpitSettings,
+    gpsLat: Double?,
+    gpsLon: Double?,
+    isRamadanOverride: Boolean? = null
+): SolarDisplayState {
+    val presetCity = WeatherPresets.findById(settings.selectedCityId)
+    val useGpsCoord = (settings.selectedCityId == "gps" && gpsLat != null && gpsLon != null)
+    val effectiveLat = if (useGpsCoord && gpsLat != null) gpsLat else presetCity.lat
+    val effectiveLon = if (useGpsCoord && gpsLon != null) gpsLon else presetCity.lon
+    val locationLabel = if (useGpsCoord) "موقعي الحالي" else presetCity.nameAr
+    val targetTz = if (useGpsCoord) TimeZone.getDefault() else PrayerTimesCalculator.timeZoneForPresetCity(settings.selectedCityId)
+
+    val prayerState = PrayerTimesCalculator.computePrayerTimesUiState(
+        nowMillis = nowMillis,
+        latDeg = effectiveLat,
+        lonDeg = effectiveLon,
+        timeZone = targetTz,
+        locationNameAr = locationLabel,
+        isFromGps = useGpsCoord,
+        isRamadanOverride = isRamadanOverride
+    )
+    val sunriseEntry = prayerState.entries.firstOrNull { it.id == PrayerId.SUNRISE }
+    val maghribEntry = prayerState.entries.firstOrNull { it.id == PrayerId.MAGHRIB }
+    val isNight = if (sunriseEntry != null && maghribEntry != null) {
+        PrayerTimesCalculator.isSolarNightTime(
+            nowMillis = nowMillis,
+            sunriseMillis = sunriseEntry.epochMillis,
+            maghribMillis = maghribEntry.epochMillis
+        )
+    } else {
+        prayerState.isNightTimeNow
+    }
+
+    val sunrisePadded = formatSolarTimePaddedAr(prayerState.sunriseFormattedAr)
+    val maghribPadded = formatSolarTimePaddedAr(prayerState.maghribFormattedAr)
+    val nextTransitionLabelAr = if (isNight) {
+        if (sunrisePadded.isNotBlank()) {
+            "يتحوّل للوضع النهاري عند الشروق $sunrisePadded"
+        } else {
+            "الوضع الليلي نشط حتى الشروق"
+        }
+    } else {
+        if (maghribPadded.isNotBlank()) {
+            "يتحوّل للوضع الليلي عند المغرب $maghribPadded"
+        } else {
+            "الوضع النهاري نشط حتى المغرب"
+        }
+    }
+
+    val autoEnabled = settings.autoDayNightEnabled
+    val targetBrightness = if (!autoEnabled) {
+        WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    } else if (isNight) {
+        settings.solarNightBrightness.coerceIn(0.15f, 0.85f)
+    } else {
+        settings.solarDayBrightness.coerceIn(0.25f, 1.0f)
+    }
+
+    return SolarDisplayState(
+        isNight = isNight,
+        targetBrightness = targetBrightness,
+        nextTransitionLabelAr = nextTransitionLabelAr,
+        isAutoEnabled = autoEnabled
+    )
+}
 
 @Immutable
 data class CockpitUiState(
@@ -634,6 +723,31 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val clockMinuteBucketFlow = clockFlow
         .map { it.minuteBucket }
         .distinctUntilChanged()
+
+    private val gpsCoordForSolarFlow = lowFrequencyTelemetryFlow
+        .map { it.latitude to it.longitude }
+        .distinctUntilChanged()
+
+    val solarDisplayState: StateFlow<SolarDisplayState> = combine(
+        clockMinuteBucketFlow,
+        prefsRepo.settingsFlow,
+        gpsCoordForSolarFlow
+    ) { minuteBucket, settings, gpsCoord ->
+        val safeMillis = if (minuteBucket > 0L) minuteBucket * 60_000L else System.currentTimeMillis()
+        computeSolarDisplayState(
+            nowMillis = safeMillis,
+            settings = settings,
+            gpsLat = gpsCoord.first,
+            gpsLon = gpsCoord.second
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = SolarDisplayState()
+        )
 
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
@@ -2957,6 +3071,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setAutoNightBackgroundScene(scene: CockpitBackgroundScene) {
         viewModelScope.launch { prefsRepo.setAutoNightBackgroundScene(scene) }
+    }
+
+    fun setSolarDayBrightness(brightness: Float) {
+        viewModelScope.launch { prefsRepo.setSolarDayBrightness(brightness) }
+    }
+
+    fun setSolarNightBrightness(brightness: Float) {
+        viewModelScope.launch { prefsRepo.setSolarNightBrightness(brightness) }
     }
 
     // =========================================================================

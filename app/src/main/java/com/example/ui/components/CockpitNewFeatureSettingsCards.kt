@@ -18,10 +18,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.BrightnessLow
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Coffee
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Warning
@@ -57,7 +60,8 @@ import com.example.ui.theme.StatusOptimal
 import kotlin.math.roundToInt
 
 /**
- * Feature 3: Auto Day/Night Mode synced with Sunrise & Maghrib astronomical calculation.
+ * Feature 3: Auto Day/Night Mode synced with Sunrise & Maghrib astronomical calculation,
+ * including automatic window screen brightness (day/night) without WRITE_SETTINGS permission.
  */
 @Composable
 fun AutoDayNightSettingsCard(
@@ -65,8 +69,11 @@ fun AutoDayNightSettingsCard(
     isNightTimeNow: Boolean,
     sunriseTextAr: String,
     maghribTextAr: String,
+    nextTransitionLabelAr: String = "",
     cardGlassColor: Color,
     onToggleEnabled: (Boolean) -> Unit,
+    onDayBrightnessChange: (Float) -> Unit = {},
+    onNightBrightnessChange: (Float) -> Unit = {},
     onNightEyeComfortChange: (Float) -> Unit,
     onToggleSwitchBackground: (Boolean) -> Unit,
     onSelectDayScene: (CockpitBackgroundScene) -> Unit,
@@ -114,7 +121,7 @@ fun AutoDayNightSettingsCard(
                         val solarSummary = if (sunriseTextAr.isNotBlank() && maghribTextAr.isNotBlank()) {
                             "الشروق $sunriseTextAr • المغرب $maghribTextAr • الآن: ${if (isNightTimeNow) "ليلي" else "نهاري"}"
                         } else {
-                            "يحول الشاشة تلقائياً عند غروب الشمس ويعيدها عند الشروق"
+                            "يحول الشاشة والسطوع تلقائياً عند غروب الشمس ويعيدها عند الشروق"
                         }
                         Text(
                             text = solarSummary,
@@ -131,7 +138,121 @@ fun AutoDayNightSettingsCard(
                 )
             }
 
+            if (nextTransitionLabelAr.isNotBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("solar_next_transition_banner"),
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = "وقت التحويل القادم",
+                            tint = accent.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = nextTransitionLabelAr,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColors.heading,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             if (settings.autoDayNightEnabled) {
+                // Day Screen Brightness Slider (window.attributes.screenBrightness: 25%..100%)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BrightnessHigh,
+                                contentDescription = "سطوع النهار",
+                                tint = Color(0xFFFBBF24),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "سطوع الشاشة نهاراً (الشروق حتى المغرب)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = textColors.heading
+                            )
+                        }
+                        Text(
+                            text = "${(settings.solarDayBrightness * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accent.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = settings.solarDayBrightness.coerceIn(0.25f, 1.0f),
+                        onValueChange = onDayBrightnessChange,
+                        valueRange = 0.25f..1.0f,
+                        modifier = Modifier.testTag("solar_day_brightness_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent.primary,
+                            activeTrackColor = accent.primary
+                        )
+                    )
+                }
+
+                // Night Screen Brightness Slider (window.attributes.screenBrightness: 15%..85%)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BrightnessLow,
+                                contentDescription = "سطوع الليل",
+                                tint = Color(0xFF93C5FD),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "سطوع الشاشة ليلاً (المغرب حتى الشروق)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = textColors.heading
+                            )
+                        }
+                        Text(
+                            text = "${(settings.solarNightBrightness * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accent.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Slider(
+                        value = settings.solarNightBrightness.coerceIn(0.15f, 0.85f),
+                        onValueChange = onNightBrightnessChange,
+                        valueRange = 0.15f..0.85f,
+                        modifier = Modifier.testTag("solar_night_brightness_slider"),
+                        colors = SliderDefaults.colors(
+                            thumbColor = accent.primary,
+                            activeTrackColor = accent.primary
+                        )
+                    )
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),

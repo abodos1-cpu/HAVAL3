@@ -3341,4 +3341,77 @@ class ExampleUnitTest {
         )
         assertTrue(appCheckMsg.contains("App Check"))
     }
+
+    @Test
+    fun solarAutoDayNightBrightnessCalculationWorks() {
+        val riyadhTz = java.util.TimeZone.getTimeZone("Asia/Riyadh")
+        val settings = CockpitSettings(
+            selectedCityId = "riyadh",
+            autoDayNightEnabled = true,
+            solarDayBrightness = 0.92f,
+            solarNightBrightness = 0.35f
+        )
+
+        // 1. Midday in Riyadh (12:30 local) -> Solar Day brightness
+        val dayCal = java.util.Calendar.getInstance(riyadhTz).apply {
+            set(2026, java.util.Calendar.MARCH, 21, 12, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dayState = com.example.ui.computeSolarDisplayState(
+            nowMillis = dayCal.timeInMillis,
+            settings = settings,
+            gpsLat = null,
+            gpsLon = null,
+            isRamadanOverride = false
+        )
+        assertFalse(dayState.isNight)
+        assertTrue(dayState.isAutoEnabled)
+        assertEquals(0.92f, dayState.targetBrightness, 0.001f)
+        assertTrue(dayState.nextTransitionLabelAr.contains("يتحوّل للوضع الليلي عند المغرب"))
+
+        // 2. Late evening in Riyadh (21:15 local) -> Solar Night brightness
+        val nightCal = java.util.Calendar.getInstance(riyadhTz).apply {
+            set(2026, java.util.Calendar.MARCH, 21, 21, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nightState = com.example.ui.computeSolarDisplayState(
+            nowMillis = nightCal.timeInMillis,
+            settings = settings,
+            gpsLat = null,
+            gpsLon = null,
+            isRamadanOverride = false
+        )
+        assertTrue(nightState.isNight)
+        assertTrue(nightState.isAutoEnabled)
+        assertEquals(0.35f, nightState.targetBrightness, 0.001f)
+        assertTrue(nightState.nextTransitionLabelAr.contains("يتحوّل للوضع النهاري عند الشروق"))
+
+        // 3. Disabled autoDayNightEnabled -> restores system brightness (-1f)
+        val disabledState = com.example.ui.computeSolarDisplayState(
+            nowMillis = nightCal.timeInMillis,
+            settings = settings.copy(autoDayNightEnabled = false),
+            gpsLat = null,
+            gpsLon = null,
+            isRamadanOverride = false
+        )
+        assertFalse(disabledState.isAutoEnabled)
+        assertEquals(-1.0f, disabledState.targetBrightness, 0.001f)
+
+        // 4. Out-of-bounds brightness values are safely clamped
+        val extremeState = com.example.ui.computeSolarDisplayState(
+            nowMillis = nightCal.timeInMillis,
+            settings = settings.copy(solarNightBrightness = 0.02f),
+            gpsLat = null,
+            gpsLon = null,
+            isRamadanOverride = false
+        )
+        assertEquals(0.15f, extremeState.targetBrightness, 0.001f)
+
+        // 5. Padded Arabic time formatting helper
+        assertEquals("05:18 م", com.example.ui.formatSolarTimePaddedAr("5:18 م"))
+        assertEquals("11:45 ص", com.example.ui.formatSolarTimePaddedAr("11:45 ص"))
+
+        // 6. Settings search discovers unified Auto Day/Night card via brightness keyword
+        assertTrue(SettingsCardKey.AUTO_DAY_NIGHT in SettingsSearchHelper.matchingCardKeys("سطوع الليل"))
+    }
 }

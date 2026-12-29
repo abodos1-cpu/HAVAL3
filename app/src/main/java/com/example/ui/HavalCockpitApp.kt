@@ -6,11 +6,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -112,6 +115,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val rpmProvider = remember(liveRpmState) { { liveRpmState.value } }
     val compassBearingProvider = remember(liveCompassState) { { liveCompassState.value } }
     val clockDateProvider = remember(liveClockState) { { liveClockState.value } }
+    val solarDisplayState by viewModel.solarDisplayState.collectAsStateWithLifecycle()
     val isVinDialogOpen by viewModel.isVinDialogOpen.collectAsStateWithLifecycle()
     val vinDecodeUiState by viewModel.vinDecodeUiState.collectAsStateWithLifecycle()
     val vehicleSpecsState by viewModel.vehicleSpecsState.collectAsStateWithLifecycle()
@@ -255,6 +259,32 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val hostActivity = context as? Activity
+
+    LaunchedEffect(
+        hostActivity,
+        solarDisplayState.isAutoEnabled,
+        solarDisplayState.targetBrightness
+    ) {
+        val mainActivity = hostActivity as? com.example.MainActivity
+        if (mainActivity != null) {
+            mainActivity.applySolarWindowBrightness(
+                enabled = solarDisplayState.isAutoEnabled,
+                targetBrightness = solarDisplayState.targetBrightness
+            )
+        } else if (hostActivity != null && !hostActivity.isFinishing && !hostActivity.isDestroyed) {
+            val w = hostActivity.window ?: return@LaunchedEffect
+            val target = if (solarDisplayState.isAutoEnabled && solarDisplayState.targetBrightness >= 0f) {
+                solarDisplayState.targetBrightness.coerceIn(0.15f, 1.0f)
+            } else {
+                WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+            val attrs = w.attributes
+            if (attrs.screenBrightness != target) {
+                attrs.screenBrightness = target
+                w.attributes = attrs
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner, hostActivity) {
         if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
@@ -446,60 +476,82 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-        HavalCockpitTheme(
-            accentTheme = state.settings.accentTheme,
-            customAccentColorArgb = state.settings.customAccentColorArgb,
-            topIconsColorArgb = state.settings.topIconsColorArgb,
-            middleIconsColorArgb = state.settings.middleIconsColorArgb,
-            uiStylePreset = state.settings.uiStylePreset,
-            fontFamilyPreset = state.settings.fontFamilyPreset,
-            fontScaleMultiplier = state.settings.fontScaleMultiplier,
-            boldTextEnabled = state.settings.boldTextEnabled,
-            fontColorPreset = state.settings.fontColorPreset
-        ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                ObsidianBlack,
-                                Color(0xFF090E17),
-                                ObsidianBlack
+            val isSolarNightActive = solarDisplayState.isAutoEnabled && solarDisplayState.isNight
+            val effectiveHudBackgroundAlpha by animateFloatAsState(
+                targetValue = if (isSolarNightActive) {
+                    (state.settings.hudBackgroundAlpha + 0.14f).coerceIn(0.18f, 0.85f)
+                } else {
+                    state.settings.hudBackgroundAlpha
+                },
+                animationSpec = tween(durationMillis = 650),
+                label = "solar_hud_glass_alpha"
+            )
+            val effectiveTabBackgroundAlpha by animateFloatAsState(
+                targetValue = if (isSolarNightActive) {
+                    (state.settings.tabBackgroundAlpha + 0.12f).coerceIn(0.22f, 0.88f)
+                } else {
+                    state.settings.tabBackgroundAlpha
+                },
+                animationSpec = tween(durationMillis = 650),
+                label = "solar_tab_glass_alpha"
+            )
+
+            HavalCockpitTheme(
+                accentTheme = state.settings.accentTheme,
+                customAccentColorArgb = state.settings.customAccentColorArgb,
+                topIconsColorArgb = state.settings.topIconsColorArgb,
+                middleIconsColorArgb = state.settings.middleIconsColorArgb,
+                uiStylePreset = state.settings.uiStylePreset,
+                fontFamilyPreset = state.settings.fontFamilyPreset,
+                fontScaleMultiplier = state.settings.fontScaleMultiplier,
+                boldTextEnabled = state.settings.boldTextEnabled,
+                fontColorPreset = state.settings.fontColorPreset,
+                isSolarNightMode = isSolarNightActive
+            ) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    ObsidianBlack,
+                                    Color(0xFF090E17),
+                                    ObsidianBlack
+                                )
                             )
                         )
-                    )
-            ) {
-                val effectiveBackgroundScene = if (
-                    state.settings.autoDayNightEnabled && state.settings.autoDayNightSwitchBackground
                 ) {
-                    if (state.prayerTimes.isNightTimeNow) {
-                        state.settings.autoNightBackgroundScene
+                    val effectiveBackgroundScene = if (
+                        state.settings.autoDayNightEnabled &&
+                        state.settings.autoDayNightSwitchBackground
+                    ) {
+                        if (solarDisplayState.isNight) {
+                            state.settings.autoNightBackgroundScene
+                        } else {
+                            state.settings.autoDayBackgroundScene
+                        }
                     } else {
-                        state.settings.autoDayBackgroundScene
+                        state.settings.backgroundScene
                     }
-                } else {
-                    state.settings.backgroundScene
-                }
-                ScenicBackgroundCanvas(
-                    scene = effectiveBackgroundScene,
-                    subtleScrimAlpha = if (currentDestination == CockpitDestination.COCKPIT) 0.20f else 0.56f,
-                    enableImageLoad = isPostFirstFrame,
-                    modifier = Modifier.fillMaxSize()
-                )
-                if (
-                    isAmbientEffectsReady &&
-                    currentDestination == CockpitDestination.COCKPIT &&
-                    !state.isSmartLibraryDialogOpen &&
-                    !isVinDialogOpen
-                ) {
-                    WeatherAtmosphereOverlay(
-                        weather = state.weather,
-                        effectStyle = state.settings.weatherScreenEffectStyle,
-                        previewMode = state.settings.weatherEffectPreviewMode,
+                    ScenicBackgroundCanvas(
+                        scene = effectiveBackgroundScene,
+                        subtleScrimAlpha = if (currentDestination == CockpitDestination.COCKPIT) 0.20f else 0.56f,
+                        enableImageLoad = isPostFirstFrame,
                         modifier = Modifier.fillMaxSize()
                     )
-                }
+                    if (
+                        isAmbientEffectsReady &&
+                        currentDestination == CockpitDestination.COCKPIT &&
+                        !state.isSmartLibraryDialogOpen &&
+                        !isVinDialogOpen
+                    ) {
+                        WeatherAtmosphereOverlay(
+                            weather = state.weather,
+                            effectStyle = state.settings.weatherScreenEffectStyle,
+                            previewMode = state.settings.weatherEffectPreviewMode,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 val rawWidthDp = maxWidth.value.roundToInt()
                 val rawHeightDp = maxHeight.value.roundToInt()
 
@@ -564,7 +616,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 weather = state.weather,
                                 connectivity = state.connectivity,
                                 hudBackgroundStyle = state.settings.hudBackgroundStyle,
-                                hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
+                                hudBackgroundAlpha = effectiveHudBackgroundAlpha,
                                 isMiniMapOpen = showMiniMapOverlay,
                                 hasGpsLock = state.telemetry.hasGpsLock,
                                 isObdConnected = state.telemetry.isObdConnected,
@@ -620,8 +672,20 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             ) {
                                 when (currentDestination) {
                                     CockpitDestination.COCKPIT -> {
+                                        val homeStageState = if (isSolarNightActive) {
+                                            remember(state, effectiveHudBackgroundAlpha, effectiveTabBackgroundAlpha) {
+                                                state.copy(
+                                                    settings = state.settings.copy(
+                                                        hudBackgroundAlpha = effectiveHudBackgroundAlpha,
+                                                        tabBackgroundAlpha = effectiveTabBackgroundAlpha
+                                                    )
+                                                )
+                                            }
+                                        } else {
+                                            state
+                                        }
                                         HomeCockpitStage(
-                                            state = state,
+                                            state = homeStageState,
                                             isWide = isWideScreen,
                                             carSplitRatio = state.settings.carSplitRatio,
                                             isShortScreen = isShortScreen,
@@ -804,6 +868,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     CockpitDestination.CUSTOMIZE -> {
                                         CockpitCustomizationTabHost(
                                             state = state,
+                                            solarDisplayState = solarDisplayState,
                                             viewModel = viewModel,
                                             screenMetrics = metricsInfo,
                                             selectedSection = customizationSection,
@@ -865,7 +930,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                         PhoneDialerScreen(
                                             connectivity = state.connectivity,
                                             hudBackgroundStyle = state.settings.hudBackgroundStyle,
-                                            hudBackgroundAlpha = state.settings.hudBackgroundAlpha,
+                                            hudBackgroundAlpha = effectiveHudBackgroundAlpha,
                                             preferredPhoneAppPackage = state.settings.preferredPhoneAppPackage,
                                             onSelectPreferredPhoneApp = viewModel::setPreferredPhoneAppPackage,
                                             onRequestBluetoothPermission = {
@@ -883,7 +948,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 state.settings.tabColors,
                                 state.settings.bottomBarUnifiedColorArgb,
                                 state.settings.hudBackgroundStyle,
-                                state.settings.tabBackgroundAlpha,
+                                effectiveTabBackgroundAlpha,
                                 state.settings.bottomBarIconsScale,
                                 state.settings.visibleDockTabs,
                                 state.deviceApps,
@@ -898,7 +963,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     tabColors = state.settings.tabColors,
                                     bottomBarUnifiedColorArgb = state.settings.bottomBarUnifiedColorArgb,
                                     hudBackgroundStyle = state.settings.hudBackgroundStyle,
-                                    tabBackgroundAlpha = state.settings.tabBackgroundAlpha,
+                                    tabBackgroundAlpha = effectiveTabBackgroundAlpha,
                                     bottomBarIconsScale = state.settings.bottomBarIconsScale,
                                     visibleDockTabs = state.settings.visibleDockTabs,
                                     deviceAppsCount = state.deviceApps.size,
@@ -938,7 +1003,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         val miniMapGlassColor = resolveHudGlassColor(
                             style = state.settings.hudBackgroundStyle,
                             accent = activeAccent,
-                            alpha = state.settings.hudBackgroundAlpha
+                            alpha = effectiveHudBackgroundAlpha
                         )
                         val preferredNavLabel = remember(
                             state.settings.preferredNavigationAppPackage,
@@ -1257,7 +1322,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 }
 
                 val effectiveEyeComfortLevel = if (
-                    state.settings.autoDayNightEnabled && state.prayerTimes.isNightTimeNow
+                    state.settings.autoDayNightEnabled && solarDisplayState.isNight
                 ) {
                     maxOf(state.settings.eyeComfortLevel, state.settings.autoNightEyeComfortLevel)
                 } else {
@@ -1278,6 +1343,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
 @Composable
 private fun CockpitCustomizationTabHost(
     state: CockpitUiState,
+    solarDisplayState: SolarDisplayState,
     viewModel: CockpitViewModel,
     screenMetrics: ScreenMetricsInfo,
     selectedSection: CustomizationSection,
@@ -1407,9 +1473,12 @@ private fun CockpitCustomizationTabHost(
         onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
         onClearHomeLocation = viewModel::clearSavedHomeLocation,
         onRequestLocationPermission = onRequestLocationPermission,
-        isNightTimeNow = state.prayerTimes.isNightTimeNow,
+        isNightTimeNow = solarDisplayState.isNight,
         sunriseTextAr = state.prayerTimes.sunriseFormattedAr,
         maghribTextAr = state.prayerTimes.maghribFormattedAr,
+        nextSolarTransitionLabelAr = solarDisplayState.nextTransitionLabelAr,
+        onSolarDayBrightnessChange = viewModel::setSolarDayBrightness,
+        onSolarNightBrightnessChange = viewModel::setSolarNightBrightness,
         onToggleAutoDayNight = viewModel::setAutoDayNightEnabled,
         onAutoNightEyeComfortChange = viewModel::setAutoNightEyeComfortLevel,
         onToggleAutoDayNightSwitchBg = viewModel::setAutoDayNightSwitchBackground,

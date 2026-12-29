@@ -124,9 +124,10 @@ fun HavalCockpitTheme(
     fontScaleMultiplier: Float = 1.12f,
     boldTextEnabled: Boolean = true,
     fontColorPreset: CockpitTextColorPreset = CockpitTextColorPreset.THEME_HARMONY,
+    isSolarNightMode: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val accentPalette = remember(accentTheme, customAccentColorArgb, topIconsColorArgb, middleIconsColorArgb) {
+    val baseAccentPalette = remember(accentTheme, customAccentColorArgb, topIconsColorArgb, middleIconsColorArgb) {
         resolveCockpitAccentPalette(
             accentTheme = accentTheme,
             customPrimaryArgb = customAccentColorArgb,
@@ -134,8 +135,34 @@ fun HavalCockpitTheme(
             customMiddleIconsArgb = middleIconsColorArgb
         )
     }
-    val textColors = remember(fontColorPreset, accentPalette) {
+    val accentPalette = remember(baseAccentPalette, isSolarNightMode) {
+        if (!isSolarNightMode) {
+            baseAccentPalette
+        } else {
+            val nightTone = Color(0xFF141820)
+            baseAccentPalette.copy(
+                primary = lerp(baseAccentPalette.primary, nightTone, 0.14f),
+                secondary = lerp(baseAccentPalette.secondary, nightTone, 0.16f),
+                topIconColor = lerp(baseAccentPalette.topIconColor, nightTone, 0.14f),
+                middleIconColor = lerp(baseAccentPalette.middleIconColor, nightTone, 0.14f),
+                glow = baseAccentPalette.glow.copy(alpha = (baseAccentPalette.glow.alpha * 0.72f).coerceIn(0.05f, 1f))
+            )
+        }
+    }
+    val baseTextColors = remember(fontColorPreset, accentPalette) {
         resolveCockpitTextColors(fontColorPreset, accentPalette)
+    }
+    val textColors = remember(baseTextColors, isSolarNightMode) {
+        if (!isSolarNightMode) {
+            baseTextColors
+        } else {
+            val nightInkTarget = Color(0xFF1A202C)
+            CockpitTextColors(
+                primary = lerp(baseTextColors.primary, nightInkTarget, 0.14f),
+                heading = lerp(baseTextColors.heading, nightInkTarget, 0.12f),
+                secondary = lerp(baseTextColors.secondary, nightInkTarget, 0.10f)
+            )
+        }
     }
     val typography = remember(fontFamilyPreset, fontScaleMultiplier, boldTextEnabled) {
         buildCockpitTypography(

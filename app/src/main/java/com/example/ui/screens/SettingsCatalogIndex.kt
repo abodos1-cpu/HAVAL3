@@ -306,7 +306,7 @@ enum class SettingsCardKey(
         section = CustomizationSection.THEMES,
         subTab = SettingsSubTab.AUTO_DAY_NIGHT,
         titleAr = "الوضع الليلي والنهاري التلقائي حسب الشمس",
-        searchKeywords = "ليلي نهاري تلقائي الشروق الغروب المغرب راحة العين سطوع ليلي اوتو day night auto sunrise sunset"
+        searchKeywords = "ليلي نهاري تلقائي الشروق الغروب المغرب راحة العين السطوع سطوع النهار سطوع الليل اوتو day night auto sunrise sunset solar brightness"
     ),
     UNIFIED_THEME_COLORS(
         section = CustomizationSection.COLORS_FONTS,
