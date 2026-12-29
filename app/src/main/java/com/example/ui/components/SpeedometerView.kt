@@ -63,16 +63,19 @@ fun shouldTriggerOverspeedAlert(
 
 @Composable
 fun SpeedometerCard(
-    speedKmh: Int,
-    rpm: Int,
+    speedKmh: Int = 0,
+    rpm: Int = 0,
     speedLimitKmh: Int,
     odometerKm: Double,
     tripKm: Double,
-    compassBearingDeg: Float,
+    compassBearingDeg: Float = 0f,
     style: SpeedometerStyle,
     size: SpeedometerSize,
     barColor: Color = LocalCockpitAccent.current.primary,
     overspeedAlertEnabled: Boolean = true,
+    speedKmhProvider: () -> Int = { speedKmh },
+    rpmProvider: () -> Int = { rpm },
+    compassBearingProvider: () -> Float = { compassBearingDeg },
     onSelectStyle: (SpeedometerStyle) -> Unit,
     onSelectSize: (SpeedometerSize) -> Unit,
     modifier: Modifier = Modifier
@@ -80,13 +83,17 @@ fun SpeedometerCard(
     val accent = LocalCockpitAccent.current
     var showCustomizeControls by remember { mutableStateOf(false) }
 
+    val liveSpeedKmh = speedKmhProvider()
+    val liveRpm = rpmProvider()
+    val liveBearingDeg = compassBearingProvider()
+
     val animatedSpeed by animateFloatAsState(
-        targetValue = speedKmh.toFloat().coerceIn(0f, 220f),
+        targetValue = liveSpeedKmh.toFloat().coerceIn(0f, 220f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "speed_anim"
     )
     val animatedRpm by animateFloatAsState(
-        targetValue = rpm.toFloat().coerceIn(0f, 7000f),
+        targetValue = liveRpm.toFloat().coerceIn(0f, 7000f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "rpm_anim"
     )
@@ -101,10 +108,10 @@ fun SpeedometerCard(
     )
     val isOverLimit = shouldTriggerOverspeedAlert(
         overspeedAlertEnabled = overspeedAlertEnabled,
-        speedKmh = speedKmh,
+        speedKmh = liveSpeedKmh,
         effectiveLimitKmh = speedLimitKmh
     )
-    val headingText = "${compassDirectionAr(compassBearingDeg)} ${compassBearingDeg.toInt() % 360}°"
+    val headingText = "${compassDirectionAr(liveBearingDeg)} ${liveBearingDeg.toInt() % 360}°"
 
     Surface(
         modifier = modifier,

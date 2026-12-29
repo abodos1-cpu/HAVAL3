@@ -102,6 +102,16 @@ import kotlin.math.roundToInt
 @Composable
 fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Collect high-frequency flows as State<T> WITHOUT reading .value in HavalCockpitApp
+    // so speed, RPM, compass, and clock updates only recompose leaf views that invoke the providers.
+    val liveSpeedState = viewModel.liveSpeedKmhFlow.collectAsStateWithLifecycle()
+    val liveRpmState = viewModel.liveRpmFlow.collectAsStateWithLifecycle()
+    val liveCompassState = viewModel.liveCompassBearingFlow.collectAsStateWithLifecycle()
+    val liveClockState = viewModel.liveClockDateFlow.collectAsStateWithLifecycle()
+    val speedKmhProvider = remember(liveSpeedState) { { liveSpeedState.value } }
+    val rpmProvider = remember(liveRpmState) { { liveRpmState.value } }
+    val compassBearingProvider = remember(liveCompassState) { { liveCompassState.value } }
+    val clockDateProvider = remember(liveClockState) { { liveClockState.value } }
     val isVinDialogOpen by viewModel.isVinDialogOpen.collectAsStateWithLifecycle()
     val vinDecodeUiState by viewModel.vinDecodeUiState.collectAsStateWithLifecycle()
     val vehicleSpecsState by viewModel.vehicleSpecsState.collectAsStateWithLifecycle()
@@ -166,33 +176,34 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         viewModel.setOffRoadModeActive(isOffRoadModeOpen)
     }
 
-    val isSafeSpeedForFirstRunTour =
-        state.telemetry.speedKmh < InteractiveTourCatalog.AUTO_LAUNCH_MAX_SAFE_SPEED_KMH
-
     LaunchedEffect(
         isSettingsLoaded,
         isPostFirstFrame,
         state.settings.interactiveTourCompleted,
-        isSafeSpeedForFirstRunTour,
         hasEvaluatedFirstRunTour
     ) {
-        if (isSettingsLoaded && isPostFirstFrame && !hasEvaluatedFirstRunTour) {
-            if (state.settings.interactiveTourCompleted) {
-                hasEvaluatedFirstRunTour = true
-            } else if (
+        if (!isSettingsLoaded || !isPostFirstFrame || hasEvaluatedFirstRunTour) return@LaunchedEffect
+        if (state.settings.interactiveTourCompleted) {
+            hasEvaluatedFirstRunTour = true
+            return@LaunchedEffect
+        }
+        viewModel.liveSpeedKmhFlow.collect { liveSpeed ->
+            if (hasEvaluatedFirstRunTour) return@collect
+            if (
                 InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
-                    tourCompleted = state.settings.interactiveTourCompleted,
-                    speedKmh = state.telemetry.speedKmh,
+                    tourCompleted = viewModel.uiState.value.settings.interactiveTourCompleted,
+                    speedKmh = liveSpeed,
                     isPostFirstFrame = isPostFirstFrame
                 )
             ) {
                 kotlinx.coroutines.delay(500L)
                 val latestState = viewModel.uiState.value
+                val latestSpeed = viewModel.liveSpeedKmhFlow.value
                 if (
                     !isInteractiveTourOpen &&
                     InteractiveTourCatalog.shouldAutoLaunchFirstRunTour(
                         tourCompleted = latestState.settings.interactiveTourCompleted,
-                        speedKmh = latestState.telemetry.speedKmh,
+                        speedKmh = latestSpeed,
                         isPostFirstFrame = true
                     )
                 ) {
@@ -203,25 +214,28 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
-    LaunchedEffect(isInteractiveTourOpen, isTapExplainModeOpen, state.telemetry.speedKmh) {
-        if (
-            (isInteractiveTourOpen || isTapExplainModeOpen) &&
-            InteractiveTourCatalog.shouldAutoCloseForDriving(state.telemetry.speedKmh)
-        ) {
-            val wasFirstRun = isFirstRunTourSession
-            isInteractiveTourOpen = false
-            isTapExplainModeOpen = false
-            isFirstRunTourSession = false
-            if (wasFirstRun) {
-                viewModel.markInteractiveTourCompleted(true)
-                isOffRoadModeOpen = false
-                currentDestination = CockpitDestination.COCKPIT
+    LaunchedEffect(isInteractiveTourOpen, isTapExplainModeOpen) {
+        if (!isInteractiveTourOpen && !isTapExplainModeOpen) return@LaunchedEffect
+        viewModel.liveSpeedKmhFlow.collect { liveSpeed ->
+            if (
+                (isInteractiveTourOpen || isTapExplainModeOpen) &&
+                InteractiveTourCatalog.shouldAutoCloseForDriving(liveSpeed)
+            ) {
+                val wasFirstRun = isFirstRunTourSession
+                isInteractiveTourOpen = false
+                isTapExplainModeOpen = false
+                isFirstRunTourSession = false
+                if (wasFirstRun) {
+                    viewModel.markInteractiveTourCompleted(true)
+                    isOffRoadModeOpen = false
+                    currentDestination = CockpitDestination.COCKPIT
+                }
+                Toast.makeText(
+                    context,
+                    "تم إغلاق الشرح التفاعلي تلقائياً لسلامتك أثناء القيادة",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-            Toast.makeText(
-                context,
-                "تم إغلاق الشرح التفاعلي تلقائياً لسلامتك أثناء القيادة",
-                Toast.LENGTH_SHORT
-            ).show()
         }
     }
 
@@ -547,7 +561,6 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     .tourTarget("top_status_bar")
                             ) {
                             TopStatusBar(
-                                clockDate = state.clockDate,
                                 weather = state.weather,
                                 connectivity = state.connectivity,
                                 hudBackgroundStyle = state.settings.hudBackgroundStyle,
@@ -556,7 +569,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 hasGpsLock = state.telemetry.hasGpsLock,
                                 isObdConnected = state.telemetry.isObdConnected,
                                 selectedCityId = state.settings.selectedCityId,
-                                compassBearingDeg = state.telemetry.compassBearingDeg,
+                                clockDateProvider = clockDateProvider,
+                                compassBearingProvider = compassBearingProvider,
                                 hasLiveCompassSensor = state.telemetry.hasLiveCompassSensor,
                                 latitude = state.telemetry.latitude,
                                 longitude = state.telemetry.longitude,
@@ -693,6 +707,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             availableStageHeightDp = (scaledMaxHeight - 132.dp).coerceAtLeast(220.dp),
                                             availableStageWidthDp = (scaledMaxWidth - state.settings.leftDockSafePaddingDp.dp - marginDp * 2).coerceAtLeast(280.dp),
                                             isPostFirstFrame = isPostFirstFrame,
+                                            speedKmhProvider = speedKmhProvider,
+                                            rpmProvider = rpmProvider,
+                                            compassBearingProvider = compassBearingProvider,
                                             modifier = Modifier.fillMaxSize()
                                         )
                                     }
@@ -729,24 +746,18 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
 
                                     CockpitDestination.NAVIGATION -> {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                        ) {
-                                            NavigationScreen(
-                                                telemetry = state.telemetry,
-                                                hasLocationPermission = state.hasLocationPermission,
-                                                isInternetConnected = state.connectivity.isInternetConnected,
-                                                preferredNavAppPackage = state.settings.preferredNavigationAppPackage,
-                                                deviceApps = state.deviceApps,
-                                                onSelectPreferredNavApp = viewModel::setPreferredNavigationAppPackage,
-                                                onOpenPreferredNavApp = { query, adjacent ->
-                                                    openPreferredNavigationApp(queryOverride = query, adjacentSplit = adjacent)
-                                                },
-                                                onRequestLocationPermission = requestLocationPermissions
-                                            )
-                                        }
+                                        NavigationTabHost(
+                                            viewModel = viewModel,
+                                            hasLocationPermission = state.hasLocationPermission,
+                                            isInternetConnected = state.connectivity.isInternetConnected,
+                                            preferredNavAppPackage = state.settings.preferredNavigationAppPackage,
+                                            deviceApps = state.deviceApps,
+                                            onSelectPreferredNavApp = viewModel::setPreferredNavigationAppPackage,
+                                            onOpenPreferredNavApp = { query, adjacent ->
+                                                openPreferredNavigationApp(queryOverride = query, adjacentSplit = adjacent)
+                                            },
+                                            onRequestLocationPermission = requestLocationPermissions
+                                        )
                                     }
 
                                     CockpitDestination.MEDIA -> {
@@ -766,26 +777,29 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                         )
                                     }
 
-                                        CockpitDestination.VEHICLE -> {
-                                            VehicleTelemetryScreen(
-                                                state = state,
-                                                isWide = isWideScreen,
-                                                onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
-                                                onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
-                                                onSetCarOrientation = viewModel::setCarOrientation,
-                                                onToggleHazardFlasher = viewModel::toggleHazardFlasher,
-                                                onToggleReactiveDrivingEffects = viewModel::setCarReactiveDrivingEffectsEnabled,
-                                                onToggleTireTest = viewModel::toggleLowTirePressureDemo,
-                                                onToggleObdAutoConnect = viewModel::setObdAutoConnect,
-                                                onSelectObdAdapterType = viewModel::setObdAdapterType,
-                                                onOpenObdDevicePicker = openObdPickerWithPermission,
-                                                onAutoConnectObdNow = viewModel::autoConnectObdNow,
-                                                onDisconnectObd = viewModel::disconnectObd,
-                                                onOpenDtcScanner = { showObdDtcDialog = true },
-                                                onOpenOffRoadMode = { isOffRoadModeOpen = true },
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
+                                    CockpitDestination.VEHICLE -> {
+                                        VehicleTelemetryScreen(
+                                            state = state,
+                                            isWide = isWideScreen,
+                                            onSelectSpeedometerStyle = viewModel::selectSpeedometerStyle,
+                                            onSelectSpeedometerSize = viewModel::selectSpeedometerSize,
+                                            onSetCarOrientation = viewModel::setCarOrientation,
+                                            onToggleHazardFlasher = viewModel::toggleHazardFlasher,
+                                            onToggleReactiveDrivingEffects = viewModel::setCarReactiveDrivingEffectsEnabled,
+                                            onToggleTireTest = viewModel::toggleLowTirePressureDemo,
+                                            onToggleObdAutoConnect = viewModel::setObdAutoConnect,
+                                            onSelectObdAdapterType = viewModel::setObdAdapterType,
+                                            onOpenObdDevicePicker = openObdPickerWithPermission,
+                                            onAutoConnectObdNow = viewModel::autoConnectObdNow,
+                                            onDisconnectObd = viewModel::disconnectObd,
+                                            onOpenDtcScanner = { showObdDtcDialog = true },
+                                            onOpenOffRoadMode = { isOffRoadModeOpen = true },
+                                            speedKmhProvider = speedKmhProvider,
+                                            rpmProvider = rpmProvider,
+                                            compassBearingProvider = compassBearingProvider,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
 
                                     CockpitDestination.CUSTOMIZE -> {
                                         CockpitCustomizationTabHost(
@@ -943,8 +957,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 .align(Alignment.TopEnd)
                                 .padding(top = 62.dp, start = 10.dp, end = 10.dp)
                         ) {
-                            FloatingMiniMapOverlay(
-                                telemetry = state.telemetry,
+                            FloatingMiniMapOverlayHost(
+                                viewModel = viewModel,
                                 hasLocationPermission = state.hasLocationPermission,
                                 isInternetConnected = state.connectivity.isInternetConnected,
                                 surfaceColor = miniMapGlassColor,
@@ -1174,11 +1188,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         }
 
                         if (isTapExplainModeOpen) {
-                            InteractiveTapExplainOverlay(
-                                visible = true,
+                            TapExplainOverlayHost(
+                                viewModel = viewModel,
                                 currentDestination = currentDestination,
                                 isOffRoadOpen = isOffRoadModeOpen,
-                                speedKmh = state.telemetry.speedKmh,
                                 onJumpToTabContext = { targetDest, openOffRoad ->
                                     currentDestination = targetDest
                                     isOffRoadModeOpen = openOffRoad
@@ -1201,11 +1214,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                         }
 
                         if (isInteractiveTourOpen) {
-                            InteractiveAppTourOverlay(
-                                visible = true,
+                            InteractiveTourOverlayHost(
+                                viewModel = viewModel,
                                 stepIndex = interactiveTourStepIndex,
                                 isFirstRunMode = isFirstRunTourSession,
-                                speedKmh = state.telemetry.speedKmh,
                                 helpInquiryBadgeEnabled = state.settings.helpInquiryBadgeEnabled,
                                 onSelectStepIndex = { nextIdx ->
                                     val safeIdx = nextIdx.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
@@ -1512,6 +1524,7 @@ private fun OffRoadFullScreenHost(
     val peakPitchDeg by viewModel.offRoadPeakPitchDeg.collectAsStateWithLifecycle()
     val peakRollDeg by viewModel.offRoadPeakRollDeg.collectAsStateWithLifecycle()
     val checkedChecklistIds by viewModel.offRoadCheckedChecklistIds.collectAsStateWithLifecycle()
+    val liveTelemetry by viewModel.liveTelemetryFlow.collectAsStateWithLifecycle()
     val showSandExitReminder by viewModel.showSandExitReminderBanner.collectAsStateWithLifecycle()
     val selectedTerrain by viewModel.offRoadSelectedTerrain.collectAsStateWithLifecycle()
     val fuelInputMode by viewModel.offRoadFuelInputMode.collectAsStateWithLifecycle()
@@ -1551,7 +1564,7 @@ private fun OffRoadFullScreenHost(
     }
 
     OffRoadCockpitScreen(
-        telemetry = state.telemetry,
+        telemetry = liveTelemetry,
         settings = state.settings,
         prayerTimes = state.prayerTimes,
         vehicleNameAr = vehicleDisplayName,
@@ -1626,7 +1639,7 @@ private fun OffRoadFullScreenHost(
 
     if (showInclinometerHub) {
         OffRoadInclinometerHubDialog(
-            telemetry = state.telemetry,
+            telemetry = liveTelemetry,
             pitchOffsetDeg = state.settings.offRoadPitchOffsetDeg,
             rollOffsetDeg = state.settings.offRoadRollOffsetDeg,
             phoneBridgeState = phoneBridgeState,
@@ -1663,4 +1676,126 @@ private fun OffRoadFullScreenHost(
             onDisconnectBluetoothDevice = viewModel::disconnectBluetoothTiltDevice
         )
     }
+}
+
+@Composable
+private fun NavigationTabHost(
+    viewModel: CockpitViewModel,
+    hasLocationPermission: Boolean,
+    isInternetConnected: Boolean,
+    preferredNavAppPackage: String,
+    deviceApps: List<com.example.data.apps.InstalledAppInfo>,
+    onSelectPreferredNavApp: (String) -> Unit,
+    onOpenPreferredNavApp: (String?, Boolean) -> Unit,
+    onRequestLocationPermission: () -> Unit
+) {
+    val liveTelemetry by viewModel.liveTelemetryFlow.collectAsStateWithLifecycle()
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        NavigationScreen(
+            telemetry = liveTelemetry,
+            hasLocationPermission = hasLocationPermission,
+            isInternetConnected = isInternetConnected,
+            preferredNavAppPackage = preferredNavAppPackage,
+            deviceApps = deviceApps,
+            onSelectPreferredNavApp = onSelectPreferredNavApp,
+            onOpenPreferredNavApp = onOpenPreferredNavApp,
+            onRequestLocationPermission = onRequestLocationPermission
+        )
+    }
+}
+
+@Composable
+private fun FloatingMiniMapOverlayHost(
+    viewModel: CockpitViewModel,
+    hasLocationPermission: Boolean,
+    isInternetConnected: Boolean,
+    surfaceColor: Color,
+    maxStageWidthDp: androidx.compose.ui.unit.Dp,
+    maxStageHeightDp: androidx.compose.ui.unit.Dp,
+    widthFraction: Float,
+    heightFraction: Float,
+    autoLaunchGoogleMaps: Boolean,
+    onResizeFractions: (Float, Float) -> Unit,
+    onToggleAutoLaunchGoogleMaps: (Boolean) -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onExpandFullMap: () -> Unit,
+    onOpenGoogleMaps: (String?, Boolean) -> Unit,
+    preferredNavAppLabel: String,
+    onOpenNavAppPicker: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val liveTelemetry by viewModel.liveTelemetryFlow.collectAsStateWithLifecycle()
+    FloatingMiniMapOverlay(
+        telemetry = liveTelemetry,
+        hasLocationPermission = hasLocationPermission,
+        isInternetConnected = isInternetConnected,
+        surfaceColor = surfaceColor,
+        maxStageWidthDp = maxStageWidthDp,
+        maxStageHeightDp = maxStageHeightDp,
+        widthFraction = widthFraction,
+        heightFraction = heightFraction,
+        autoLaunchGoogleMaps = autoLaunchGoogleMaps,
+        onResizeFractions = onResizeFractions,
+        onToggleAutoLaunchGoogleMaps = onToggleAutoLaunchGoogleMaps,
+        onRequestLocationPermission = onRequestLocationPermission,
+        onExpandFullMap = onExpandFullMap,
+        onOpenGoogleMaps = onOpenGoogleMaps,
+        preferredNavAppLabel = preferredNavAppLabel,
+        onOpenNavAppPicker = onOpenNavAppPicker,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun TapExplainOverlayHost(
+    viewModel: CockpitViewModel,
+    currentDestination: CockpitDestination,
+    isOffRoadOpen: Boolean,
+    onJumpToTabContext: (CockpitDestination, Boolean) -> Unit,
+    onSwitchToFullGuidedTour: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveSpeedKmh by viewModel.liveSpeedKmhFlow.collectAsStateWithLifecycle()
+    InteractiveTapExplainOverlay(
+        visible = true,
+        currentDestination = currentDestination,
+        isOffRoadOpen = isOffRoadOpen,
+        speedKmh = liveSpeedKmh,
+        onJumpToTabContext = onJumpToTabContext,
+        onSwitchToFullGuidedTour = onSwitchToFullGuidedTour,
+        onDismiss = onDismiss,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun InteractiveTourOverlayHost(
+    viewModel: CockpitViewModel,
+    stepIndex: Int,
+    isFirstRunMode: Boolean,
+    helpInquiryBadgeEnabled: Boolean,
+    onSelectStepIndex: (Int) -> Unit,
+    onToggleHelpInquiryBadge: (Boolean) -> Unit,
+    onEnterTapExplainMode: () -> Unit,
+    onFinishOrDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val liveSpeedKmh by viewModel.liveSpeedKmhFlow.collectAsStateWithLifecycle()
+    InteractiveAppTourOverlay(
+        visible = true,
+        stepIndex = stepIndex,
+        isFirstRunMode = isFirstRunMode,
+        speedKmh = liveSpeedKmh,
+        helpInquiryBadgeEnabled = helpInquiryBadgeEnabled,
+        onSelectStepIndex = onSelectStepIndex,
+        onToggleHelpInquiryBadge = onToggleHelpInquiryBadge,
+        onEnterTapExplainMode = onEnterTapExplainMode,
+        onFinishOrDismiss = onFinishOrDismiss,
+        modifier = modifier
+    )
 }

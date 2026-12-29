@@ -2,18 +2,14 @@ package com.example.ui
 
 import android.app.Activity
 import android.app.Application
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
-import androidx.core.content.IntentCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.BuildConfig
 import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
 import com.example.data.advisor.SmartAdviceItem
@@ -66,9 +62,8 @@ import com.example.data.telemetry.InclinometerMountMode
 import com.example.data.telemetry.InclinometerPreferredMode
 import com.example.data.telemetry.Obd2Manager
 import com.example.data.telemetry.ObdAdapterType
-import com.example.data.telemetry.OffRoadFuelGpsTracker
-import com.example.data.telemetry.OffRoadFuelGuardCalculator
 import com.example.data.telemetry.OffRoadFuelInputMode
+import com.example.data.telemetry.OffRoadStateController
 import com.example.data.telemetry.PhoneTiltBridgeManager
 import com.example.data.telemetry.PhoneTiltBridgeState
 import com.example.data.telemetry.SandFuelMultiplier
@@ -78,7 +73,6 @@ import com.example.data.telemetry.ObdDtcCatalog
 import com.example.data.telemetry.ObdDtcClearUiState
 import com.example.data.telemetry.ObdDtcScanUiState
 import com.example.data.telemetry.ObdLiveSnapshot
-import com.example.data.telemetry.OffRoadNavigationMath
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
 import com.example.data.telemetry.OffRoadWaypointPreset
@@ -90,7 +84,6 @@ import com.example.data.telemetry.RoadHazardRadarEvaluator
 import com.example.data.telemetry.RoadHazardRadarMath
 import com.example.data.telemetry.RoadHazardTrackBuffer
 import com.example.data.telemetry.RoadHazardType
-import com.example.data.telemetry.SandExitReminderTracker
 import com.example.data.telemetry.ScreenPowerStateReceiver
 import com.example.data.telemetry.SystemConnectivityMonitor
 import com.example.data.telemetry.SystemConnectivityState
@@ -101,16 +94,12 @@ import com.example.data.weather.WeatherPresets
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
 import com.example.data.update.ApkDownloadResult
-import com.example.data.update.ApkInstallStatusBus
 import com.example.data.update.ApkInstallUiState
-import com.example.ui.components.shouldTriggerOverspeedAlert
-import com.example.data.update.AppUpdateChecker
-import com.example.data.update.AppUpdateInstaller
+import com.example.data.update.AppUpdateController
 import com.example.data.update.UpdateCheckState
-import java.lang.ref.WeakReference
+import com.example.ui.components.shouldTriggerOverspeedAlert
 import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.example.ui.theme.CockpitAccentTheme
 import com.example.ui.theme.CockpitBackgroundScene
@@ -341,6 +330,22 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
 
+    // High-frequency live StateFlows isolated from root uiState to minimize Compose recompositions
+    val liveTelemetryFlow: StateFlow<VehicleTelemetryState> = telemetryManager.state
+    val liveSpeedKmhFlow: StateFlow<Int> = telemetryManager.state
+        .map { it.speedKmh }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val liveRpmFlow: StateFlow<Int> = telemetryManager.state
+        .map { it.rpm }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 750)
+    val liveCompassBearingFlow: StateFlow<Float> = telemetryManager.state
+        .map { it.compassBearingDeg }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0f)
+    val liveClockDateFlow: StateFlow<ClockDateState> = clockFlow.asStateFlow()
+
     private val overspeedAlertActiveFlow = MutableStateFlow(false)
     private val engineTempAlertActiveFlow = MutableStateFlow(false)
     private val gearboxTempAlertActiveFlow = MutableStateFlow(false)
@@ -349,9 +354,33 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val activeMaintenanceAlertFlow = MutableStateFlow<MaintenanceReminderBanner?>(null)
     private val isAlertTonePlayingFlow = MutableStateFlow(false)
     private val liveTripExtraSecondsFlow = MutableStateFlow(0L)
-    private val appUpdateCheckStateFlow = MutableStateFlow<UpdateCheckState>(UpdateCheckState.Idle)
-    private val apkInstallStateFlow = MutableStateFlow<ApkInstallUiState>(ApkInstallUiState.Idle)
-    private val dismissedUpdateBannerTagFlow = MutableStateFlow<String?>(null)
+
+    // Extracted controllers (Phase 1 ViewModel modularization)
+    private val appUpdateController = AppUpdateController(
+        application = application,
+        scope = viewModelScope
+    )
+    val appUpdateCheckState: StateFlow<UpdateCheckState> = appUpdateController.checkState
+    val apkInstallState: StateFlow<ApkInstallUiState> = appUpdateController.installState
+
+    private val offRoadController = OffRoadStateController(
+        scope = viewModelScope,
+        prefsRepo = prefsRepo,
+        telemetryState = telemetryManager.state,
+        onPlayTiltWarningBeep = { playShortOffRoadWarningBeep() },
+        onSandExitReminderTriggered = {
+            showSmartBanner(
+                SmartCoachBannerState(
+                    id = "offroad_sand_exit_reminder",
+                    isAthkar = false,
+                    titleAr = "تذكير وضع التنسيم (نفخ الإطارات)",
+                    shortTextAr = "سرعتك تجاوزت 60 كم/س ووضع التنسيم ما زال مفعلاً — تذكّر إعادة نفخ الإطارات (34–36 PSI) وفصل الدبل الثقيل 4L.",
+                    durationMs = 9_000L
+                )
+            )
+            playShortOffRoadWarningBeep()
+        }
+    )
 
     private val activeSmartBannerFlow = MutableStateFlow<SmartCoachBannerState?>(null)
     private val aiAdviceStateFlow = MutableStateFlow<AiAdviceUiState>(AiAdviceUiState.Idle)
@@ -382,51 +411,25 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val refreshedPeriodicTipsFlow = MutableStateFlow<List<SmartAdviceItem>>(emptyList())
     val refreshedPeriodicTips: StateFlow<List<SmartAdviceItem>> = refreshedPeriodicTipsFlow.asStateFlow()
 
-    // Standalone Off-Road 4x4 flows (collected only when Off-Road full-screen mode is active)
-    private val isOffRoadModeActiveFlow = MutableStateFlow(false)
-    private val offRoadWaypointsFlow = MutableStateFlow<List<OffRoadWaypoint>>(emptyList())
-    val offRoadWaypoints: StateFlow<List<OffRoadWaypoint>> = offRoadWaypointsFlow.asStateFlow()
-    private val activeOffRoadWaypointIdFlow = MutableStateFlow<String?>(null)
-    val activeOffRoadWaypointId: StateFlow<String?> = activeOffRoadWaypointIdFlow.asStateFlow()
-    private val offRoadTrailPointsFlow = MutableStateFlow<List<OffRoadTrailPoint>>(emptyList())
-    val offRoadTrailPoints: StateFlow<List<OffRoadTrailPoint>> = offRoadTrailPointsFlow.asStateFlow()
-    private val offRoadPeakPitchDegFlow = MutableStateFlow(0f)
-    val offRoadPeakPitchDeg: StateFlow<Float> = offRoadPeakPitchDegFlow.asStateFlow()
-    private val offRoadPeakRollDegFlow = MutableStateFlow(0f)
-    val offRoadPeakRollDeg: StateFlow<Float> = offRoadPeakRollDegFlow.asStateFlow()
-    private val offRoadCheckedChecklistIdsFlow = MutableStateFlow<Set<String>>(emptySet())
-    val offRoadCheckedChecklistIds: StateFlow<Set<String>> = offRoadCheckedChecklistIdsFlow.asStateFlow()
-    private val showSandExitReminderBannerFlow = MutableStateFlow(false)
-    val showSandExitReminderBanner: StateFlow<Boolean> = showSandExitReminderBannerFlow.asStateFlow()
-    private val offRoadSelectedTerrainFlow = MutableStateFlow(HavalTerrainId.SOFT_SAND)
-    val offRoadSelectedTerrain: StateFlow<HavalTerrainId> = offRoadSelectedTerrainFlow.asStateFlow()
-    private val offRoadFuelInputModeFlow = MutableStateFlow(OffRoadFuelInputMode.DASHBOARD_RANGE_KM)
-    val offRoadFuelInputMode: StateFlow<OffRoadFuelInputMode> = offRoadFuelInputModeFlow.asStateFlow()
-    private val offRoadDashboardRangeInitialKmFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM)
-    val offRoadDashboardRangeInitialKm: StateFlow<Float> = offRoadDashboardRangeInitialKmFlow.asStateFlow()
-    private val offRoadDashboardRangeRemainingKmFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM)
-    val offRoadDashboardRangeRemainingKm: StateFlow<Float> = offRoadDashboardRangeRemainingKmFlow.asStateFlow()
-    private val offRoadRemainingLitersInitialFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS)
-    val offRoadRemainingLitersInitial: StateFlow<Float> = offRoadRemainingLitersInitialFlow.asStateFlow()
-    private val offRoadRemainingLitersFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS)
-    val offRoadRemainingLiters: StateFlow<Float> = offRoadRemainingLitersFlow.asStateFlow()
-    private val offRoadFuelAutoDecrementEnabledFlow = MutableStateFlow(true)
-    val offRoadFuelAutoDecrementEnabled: StateFlow<Boolean> = offRoadFuelAutoDecrementEnabledFlow.asStateFlow()
-    private val offRoadFuelGpsDrivenKmFlow = MutableStateFlow(0f)
-    val offRoadFuelGpsDrivenKm: StateFlow<Float> = offRoadFuelGpsDrivenKmFlow.asStateFlow()
-    private val offRoadManualFuelPercentFlow = MutableStateFlow(75)
-    val offRoadManualFuelPercent: StateFlow<Int> = offRoadManualFuelPercentFlow.asStateFlow()
-    private var offRoadManualFuelPercentExact: Float = 75f
-    private val offRoadTankLitersFlow = MutableStateFlow(OffRoadFuelGuardCalculator.DEFAULT_HAVAL_H9_TANK_LITERS)
-    val offRoadTankLiters: StateFlow<Int> = offRoadTankLitersFlow.asStateFlow()
-    private val offRoadFuelMultiplierFlow = MutableStateFlow(SandFuelMultiplier.HEAVY_SAND)
-    val offRoadFuelMultiplier: StateFlow<SandFuelMultiplier> = offRoadFuelMultiplierFlow.asStateFlow()
-    private val sandExitReminderTracker = SandExitReminderTracker()
-    private val offRoadFuelGpsTracker = OffRoadFuelGpsTracker()
-    private var lastOffRoadTiltBeepMillis: Long = 0L
-    private var lastOffRoadTrailPersistMillis: Long = 0L
-    private var lastOffRoadFuelPersistMillis: Long = 0L
-    private var lastOffRoadFuelPersistedDrivenKm: Float = 0f
+    // Standalone Off-Road 4x4 flows (delegated to OffRoadStateController)
+    val offRoadWaypoints: StateFlow<List<OffRoadWaypoint>> = offRoadController.waypoints
+    val activeOffRoadWaypointId: StateFlow<String?> = offRoadController.activeWaypointId
+    val offRoadTrailPoints: StateFlow<List<OffRoadTrailPoint>> = offRoadController.trailPoints
+    val offRoadPeakPitchDeg: StateFlow<Float> = offRoadController.peakPitchDeg
+    val offRoadPeakRollDeg: StateFlow<Float> = offRoadController.peakRollDeg
+    val offRoadCheckedChecklistIds: StateFlow<Set<String>> = offRoadController.checkedChecklistIds
+    val showSandExitReminderBanner: StateFlow<Boolean> = offRoadController.showSandExitReminderBanner
+    val offRoadSelectedTerrain: StateFlow<HavalTerrainId> = offRoadController.selectedTerrain
+    val offRoadFuelInputMode: StateFlow<OffRoadFuelInputMode> = offRoadController.fuelInputMode
+    val offRoadDashboardRangeInitialKm: StateFlow<Float> = offRoadController.dashboardRangeInitialKm
+    val offRoadDashboardRangeRemainingKm: StateFlow<Float> = offRoadController.dashboardRangeRemainingKm
+    val offRoadRemainingLitersInitial: StateFlow<Float> = offRoadController.remainingLitersInitial
+    val offRoadRemainingLiters: StateFlow<Float> = offRoadController.remainingLiters
+    val offRoadFuelAutoDecrementEnabled: StateFlow<Boolean> = offRoadController.fuelAutoDecrementEnabled
+    val offRoadFuelGpsDrivenKm: StateFlow<Float> = offRoadController.fuelGpsDrivenKm
+    val offRoadManualFuelPercent: StateFlow<Int> = offRoadController.manualFuelPercent
+    val offRoadTankLiters: StateFlow<Int> = offRoadController.tankLiters
+    val offRoadFuelMultiplier: StateFlow<SandFuelMultiplier> = offRoadController.fuelMultiplier
 
     // Personal Road Hazard Radar flows (isolated from CockpitUiState to keep HUD updates ultra-light)
     private val roadHazardsFlow = MutableStateFlow<List<RoadHazardPoint>>(emptyList())
@@ -441,8 +444,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private val travelRestTracker = TravelRestTracker()
 
-    private val apkStatusAction: String = "${application.packageName}.ACTION_APK_INSTALL_STATUS"
-
     private val toneLock = Any()
     private var toneGenerator: ToneGenerator? = null
     private var alertToneJob: Job? = null
@@ -451,7 +452,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var engineAlertJob: Job? = null
     private var gearboxAlertJob: Job? = null
     private var maintenanceBannerJob: Job? = null
-    private var installSessionWatchdogJob: Job? = null
     private var smartBannerTimerJob: Job? = null
     private var smartAdviceSchedulerJob: Job? = null
     private var aiGenerationJob: Job? = null
@@ -463,7 +463,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var obdDtcJob: Job? = null
     private var obdDtcAiJob: Job? = null
     private var travelRestMonitorJob: Job? = null
-    private var foregroundActivityRef: WeakReference<Activity>? = null
 
     private val smartBannerSeq = AtomicLong(0L)
     private val recentSmartAdviceLock = Any()
@@ -585,9 +584,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private val appUpdateBundleFlow = combine(
-        appUpdateCheckStateFlow,
-        apkInstallStateFlow,
-        dismissedUpdateBannerTagFlow
+        appUpdateController.checkState,
+        appUpdateController.installState,
+        appUpdateController.dismissedBannerTag
     ) { checkState, installState, dismissedTag ->
         val availableTag = (checkState as? UpdateCheckState.UpdateAvailable)?.releaseTag
         AppUpdateUiBundle(
@@ -618,13 +617,31 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
+    // Strips high-frequency volatile fields (speed, RPM, compass, pitch/roll) from root uiState
+    // so sensors/GPS updates do not trigger full-screen recompositions.
+    private val lowFrequencyTelemetryFlow = telemetryManager.state
+        .map { tel ->
+            tel.copy(
+                speedKmh = 0,
+                rpm = 750,
+                compassBearingDeg = 0f,
+                pitchDeg = 0f,
+                rollDeg = 0f
+            )
+        }
+        .distinctUntilChanged()
+
+    private val clockMinuteBucketFlow = clockFlow
+        .map { it.minuteBucket }
+        .distinctUntilChanged()
+
     val uiState: StateFlow<CockpitUiState> = combine(
         prefsRepo.settingsFlow,
-        telemetryManager.state,
+        lowFrequencyTelemetryFlow,
         connectivityMonitor.state,
         audioEngine.state,
         weatherFlow,
-        clockFlow,
+        clockMinuteBucketFlow,
         maintenanceRepo.maintenanceItems,
         maintenanceRepo.serviceHistory,
         locationPermissionFlow,
@@ -642,7 +659,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         val connectivity = values[2] as SystemConnectivityState
         val music = values[3] as MusicPlayerState
         val weather = values[4] as WeatherUiState
-        val clockDate = values[5] as ClockDateState
+        val minuteBucket = values[5] as Long
         @Suppress("UNCHECKED_CAST")
         val items = values[6] as List<MaintenanceItemEntity>
         @Suppress("UNCHECKED_CAST")
@@ -672,7 +689,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
 
         val prayerTimes = computePrayerState(
-            minuteBucket = clockDate.minuteBucket,
+            minuteBucket = minuteBucket,
             cityId = settings.selectedCityId,
             gpsLat = telemetry.latitude,
             gpsLon = telemetry.longitude
@@ -685,7 +702,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             music = music,
             weather = weather,
             prayerTimes = prayerTimes,
-            clockDate = clockDate,
+            clockDate = ClockDateState(),
             maintenanceCards = cards,
             serviceHistory = history,
             deviceApps = apps,
@@ -718,11 +735,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         startClockTicker()
-        viewModelScope.launch {
-            ApkInstallStatusBus.events.collect { statusIntent ->
-                onPackageInstallerStatusBroadcast(statusIntent)
-            }
-        }
+        appUpdateController.startObservingInstallStatus()
         viewModelScope.launch(Dispatchers.Default) {
             delay(200L)
             observeSpeedAndStreetAlerts()
@@ -755,7 +768,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         runStartupAthkarAndSmartCoachSequence()
         startTravelRestMonitor()
         observePeriodicTipsCacheAndAutoRefresh()
-        observeOffRoadPersistenceAndTracking()
+        offRoadController.startObserving()
         observeRoadHazardRadar()
     }
 
@@ -923,19 +936,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 val now = System.currentTimeMillis()
 
                 // Sand-exit speed reminder: if still in sand deflation mode at >= 60 km/h for >= 45s
-                if (sandExitReminderTracker.onSample(thresholds.sandTireModeEnabled, telemetry.speedKmh, now)) {
-                    showSandExitReminderBannerFlow.value = true
-                    showSmartBanner(
-                        SmartCoachBannerState(
-                            id = "offroad_sand_exit_reminder",
-                            isAthkar = false,
-                            titleAr = "تذكير وضع التنسيم (نفخ الإطارات)",
-                            shortTextAr = "سرعتك تجاوزت 60 كم/س ووضع التنسيم ما زال مفعلاً — تذكّر إعادة نفخ الإطارات (34–36 PSI) وفصل الدبل الثقيل 4L.",
-                            durationMs = 9_000L
-                        )
-                    )
-                    playShortOffRoadWarningBeep()
-                }
+                offRoadController.onSandExitSpeedSample(thresholds.sandTireModeEnabled, telemetry.speedKmh, now)
 
                 // 1. Engine Coolant Temperature Warning (default >= 105°C, 5-second visual + audio alert)
                 val isEngineHot = telemetry.engineTempC >= engineTempWarningC
@@ -1794,333 +1795,32 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { prefsRepo.setPreferredNavigationAppPackage(packageName) }
     }
 
-    // In-App GitHub Auto-Updater (shared between Home Cockpit alert banner & Settings card)
-    fun checkForAppUpdates(silentIfError: Boolean = false) {
-        if (appUpdateCheckStateFlow.value is UpdateCheckState.Checking) return
-        if (!silentIfError) {
-            appUpdateCheckStateFlow.value = UpdateCheckState.Checking
-        }
-        viewModelScope.launch {
-            val result = AppUpdateChecker.checkLatestRelease(
-                currentVersionName = BuildConfig.VERSION_NAME,
-                currentVersionCode = BuildConfig.VERSION_CODE
-            )
-            if (silentIfError && result is UpdateCheckState.Error && appUpdateCheckStateFlow.value is UpdateCheckState.Idle) {
-                return@launch
-            }
-            appUpdateCheckStateFlow.value = result
-        }
-    }
+    // In-App GitHub Auto-Updater (delegated to AppUpdateController)
+    fun checkForAppUpdates(silentIfError: Boolean = false) =
+        appUpdateController.checkForAppUpdates(silentIfError)
 
-    fun setForegroundActivity(activity: Activity?) {
-        foregroundActivityRef = activity?.let(::WeakReference)
-    }
-
-    private fun resolveLaunchContext(): Context {
-        val act = foregroundActivityRef?.get()
-        return if (act != null && !act.isFinishing && !act.isDestroyed) {
-            act
-        } else {
-            getApplication<Application>()
-        }
-    }
+    fun setForegroundActivity(activity: Activity?) =
+        appUpdateController.setForegroundActivity(activity)
 
     fun triggerOneTapAppUpdate(
         preferredUrl: String? = null,
         checkFirstIfNeeded: Boolean = false
-    ) {
-        if (apkInstallStateFlow.value is ApkInstallUiState.Downloading) return
-        val cachedReady = when (val cur = apkInstallStateFlow.value) {
-            is ApkInstallUiState.NeedsInstallPermission -> cur.readyApk
-            is ApkInstallUiState.Installing -> cur.readyApk
-            else -> null
-        }
-        if (!checkFirstIfNeeded &&
-            cachedReady != null &&
-            cachedReady.apkFile.exists() &&
-            cachedReady.apkFile.length() > 1_000_000L
-        ) {
-            val latestAvailableCode = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.latestVersionCode
-            if (latestAvailableCode == null || cachedReady.versionCode >= latestAvailableCode) {
-                launchReadyApkInstall(cachedReady)
-                return
-            }
-        }
+    ) = appUpdateController.triggerOneTapAppUpdate(preferredUrl, checkFirstIfNeeded)
 
-        viewModelScope.launch {
-            var targetUrl = preferredUrl
-            if (checkFirstIfNeeded && targetUrl == null) {
-                appUpdateCheckStateFlow.value = UpdateCheckState.Checking
-                val checked = AppUpdateChecker.checkLatestRelease(
-                    currentVersionName = BuildConfig.VERSION_NAME,
-                    currentVersionCode = BuildConfig.VERSION_CODE
-                )
-                appUpdateCheckStateFlow.value = checked
-                when (checked) {
-                    is UpdateCheckState.UpdateAvailable -> {
-                        if (cachedReady != null &&
-                            cachedReady.apkFile.exists() &&
-                            cachedReady.apkFile.length() > 1_000_000L &&
-                            checked.latestVersionCode != null &&
-                            cachedReady.versionCode >= checked.latestVersionCode
-                        ) {
-                            launchReadyApkInstall(cachedReady)
-                            return@launch
-                        }
-                        targetUrl = checked.apkDownloadUrl
-                    }
-                    else -> {
-                        if (apkInstallStateFlow.value is ApkInstallUiState.Failed) {
-                            apkInstallStateFlow.value = ApkInstallUiState.Idle
-                        }
-                        return@launch
-                    }
-                }
-            } else if (targetUrl == null) {
-                targetUrl = (appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable)?.apkDownloadUrl
-                    ?: (appUpdateCheckStateFlow.value as? UpdateCheckState.UpToDate)?.apkDownloadUrl
-            }
+    fun launchReadyApkInstall(readyApk: ApkDownloadResult.ReadyToInstall) =
+        appUpdateController.launchReadyApkInstall(readyApk)
 
-            apkInstallStateFlow.value = ApkInstallUiState.Downloading(0L, -1L)
-            val appCtx = getApplication<Application>()
-            when (
-                val result = AppUpdateChecker.downloadAndVerifyApk(
-                    context = appCtx,
-                    preferredUrl = targetUrl,
-                    onProgress = { downloaded, total ->
-                        if (apkInstallStateFlow.value is ApkInstallUiState.Downloading) {
-                            apkInstallStateFlow.value = ApkInstallUiState.Downloading(downloaded, total)
-                        }
-                    }
-                )
-            ) {
-                is ApkDownloadResult.Failed -> {
-                    apkInstallStateFlow.value = ApkInstallUiState.Failed(result.messageAr, readyApk = null)
-                }
-                is ApkDownloadResult.ReadyToInstall -> {
-                    launchReadyApkInstall(result)
-                }
-            }
-        }
-    }
+    fun installPendingApkViaSystemChooser(readyApk: ApkDownloadResult.ReadyToInstall) =
+        appUpdateController.installPendingApkViaSystemChooser(readyApk)
 
-    fun launchReadyApkInstall(readyApk: ApkDownloadResult.ReadyToInstall) {
-        val appCtx = getApplication<Application>()
-        if (!readyApk.isSignatureCompatible) {
-            installSessionWatchdogJob?.cancel()
-            viewModelScope.launch {
-                val savedName = AppUpdateInstaller.exportApkToDownloads(
-                    context = appCtx,
-                    apkFile = readyApk.apkFile,
-                    displayFileName = "car-launcher-v${readyApk.versionName}-b${readyApk.versionCode}.apk"
-                )
-                val sigDetails = buildString {
-                    append("تعارض في التوقيع الرقمي")
-                    if (!readyApk.installedSigPrefix.isNullOrBlank() && !readyApk.archiveSigPrefix.isNullOrBlank()) {
-                        append(" (المثبّت: ${readyApk.installedSigPrefix} ≠ التحديث: ${readyApk.archiveSigPrefix})")
-                    }
-                    append(". ")
-                    if (savedName != null) {
-                        append("تم حفظ ملف التحديث ($savedName) في مجلد التنزيلات (Downloads) — احذف النسخة الحالية مرة واحدة ثم ثبّته من التنزيلات، وبعدها تتثبت التحديثات القادمة تلقائياً بدون حذف.")
-                    } else {
-                        append("احذف النسخة الحالية مرة واحدة فقط ثم ثبّت النسخة الجديدة، وبعدها تتثبت التحديثات القادمة تلقائياً بدون حذف.")
-                    }
-                }
-                apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                    messageAr = sigDetails,
-                    readyApk = readyApk,
-                    isSignatureConflict = true
-                )
-            }
-            return
-        }
-        if (!AppUpdateInstaller.canRequestPackageInstalls(appCtx)) {
-            apkInstallStateFlow.value = ApkInstallUiState.NeedsInstallPermission(readyApk)
-            return
-        }
-        apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
-        installSessionWatchdogJob?.cancel()
-        viewModelScope.launch {
-            val sessionResult = AppUpdateInstaller.installViaPackageInstallerSession(
-                context = appCtx,
-                apkFile = readyApk.apkFile,
-                statusAction = apkStatusAction
-            )
-            if (sessionResult.isSuccess) {
-                installSessionWatchdogJob?.cancel()
-                installSessionWatchdogJob = viewModelScope.launch {
-                    delay(5_000L)
-                    val cur = apkInstallStateFlow.value
-                    if (cur is ApkInstallUiState.Installing && cur.readyApk.apkFile == readyApk.apkFile) {
-                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(
-                            context = appCtx,
-                            apkFile = readyApk.apkFile,
-                            launchContext = resolveLaunchContext()
-                        )
-                        if (fallback.isFailure) {
-                            apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                                messageAr = "تعذر فتح نافذة تثبيت التطبيق على الشاشة.",
-                                readyApk = readyApk
-                            )
-                        }
-                    }
-                }
-            } else {
-                installSessionWatchdogJob?.cancel()
-                val intentFallback = AppUpdateInstaller.installViaFileProviderIntent(
-                    context = appCtx,
-                    apkFile = readyApk.apkFile,
-                    launchContext = resolveLaunchContext()
-                )
-                if (intentFallback.isFailure) {
-                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                        messageAr = "تعذر تشغيل مثبّت التطبيق على الشاشة: ${intentFallback.exceptionOrNull()?.localizedMessage ?: "خطأ غير معروف"}",
-                        readyApk = readyApk
-                    )
-                }
-            }
-        }
-    }
+    fun resumePendingInstallIfPermitted() =
+        appUpdateController.resumePendingInstallIfPermitted()
 
-    fun installPendingApkViaSystemChooser(readyApk: ApkDownloadResult.ReadyToInstall) {
-        installSessionWatchdogJob?.cancel()
-        val appCtx = getApplication<Application>()
-        apkInstallStateFlow.value = ApkInstallUiState.Installing(readyApk)
-        val res = AppUpdateInstaller.installViaFileProviderIntent(
-            context = appCtx,
-            apkFile = readyApk.apkFile,
-            launchContext = resolveLaunchContext()
-        )
-        if (res.isFailure) {
-            apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                messageAr = "تعذر فتح المثبّت البديل: ${res.exceptionOrNull()?.localizedMessage ?: "خطأ"}",
-                readyApk = readyApk
-            )
-        }
-    }
+    fun onPackageInstallerStatusBroadcast(intent: Intent) =
+        appUpdateController.onPackageInstallerStatusBroadcast(intent)
 
-    fun resumePendingInstallIfPermitted() {
-        val appCtx = getApplication<Application>()
-        val pending = apkInstallStateFlow.value as? ApkInstallUiState.NeedsInstallPermission ?: return
-        if (AppUpdateInstaller.canRequestPackageInstalls(appCtx)) {
-            launchReadyApkInstall(pending.readyApk)
-        }
-    }
-
-    fun onPackageInstallerStatusBroadcast(intent: Intent) {
-        installSessionWatchdogJob?.cancel()
-        val appCtx = getApplication<Application>()
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val statusMessage = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-        val currentApk = when (val cur = apkInstallStateFlow.value) {
-            is ApkInstallUiState.Installing -> cur.readyApk
-            is ApkInstallUiState.NeedsInstallPermission -> cur.readyApk
-            is ApkInstallUiState.Failed -> cur.readyApk
-            else -> null
-        }
-
-        when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirmIntent = IntentCompat.getParcelableExtra(
-                    intent,
-                    Intent.EXTRA_INTENT,
-                    Intent::class.java
-                )
-                val safeConfirmIntent = confirmIntent?.takeIf {
-                    AppUpdateInstaller.isSafePackageInstallerPromptIntent(appCtx, it)
-                }?.let { verified ->
-                    Intent(verified).apply {
-                        removeFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                    }
-                }
-                if (safeConfirmIntent != null) {
-                    val fgActivity = foregroundActivityRef?.get()?.takeUnless { it.isFinishing || it.isDestroyed }
-                    val launched = if (fgActivity != null) {
-                        runCatching { fgActivity.startActivity(Intent(safeConfirmIntent)) }
-                    } else {
-                        Result.failure(IllegalStateException("no_foreground_activity"))
-                    }
-                    val finalLaunched = if (launched.isSuccess) {
-                        launched
-                    } else {
-                        val newTaskIntent = Intent(safeConfirmIntent).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { appCtx.startActivity(newTaskIntent) }
-                    }
-                    if (finalLaunched.isFailure && currentApk != null) {
-                        val fallback = AppUpdateInstaller.installViaFileProviderIntent(
-                            context = appCtx,
-                            apkFile = currentApk.apkFile,
-                            launchContext = resolveLaunchContext()
-                        )
-                        if (fallback.isFailure) {
-                            apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                                messageAr = "تعذر فتح نافذة تأكيد التثبيت على الشاشة.",
-                                readyApk = currentApk
-                            )
-                        }
-                    }
-                } else if (currentApk != null) {
-                    val fallback = AppUpdateInstaller.installViaFileProviderIntent(
-                        context = appCtx,
-                        apkFile = currentApk.apkFile,
-                        launchContext = resolveLaunchContext()
-                    )
-                    if (fallback.isFailure) {
-                        apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                            messageAr = "تعذر التحقق من نافذة التثبيت التلقائي على الشاشة.",
-                            readyApk = currentApk
-                        )
-                    }
-                }
-            }
-
-            PackageInstaller.STATUS_SUCCESS -> {
-                apkInstallStateFlow.value = ApkInstallUiState.Success
-            }
-
-            else -> {
-                val isConflict = AppUpdateInstaller.isSignatureConflictStatus(status, statusMessage)
-                if (isConflict && currentApk != null) {
-                    viewModelScope.launch {
-                        val savedName = AppUpdateInstaller.exportApkToDownloads(
-                            context = appCtx,
-                            apkFile = currentApk.apkFile,
-                            displayFileName = "car-launcher-v${currentApk.versionName}-b${currentApk.versionCode}.apk"
-                        )
-                        val msg = if (savedName != null) {
-                            "تعارض في التوقيع الرقمي: تم حفظ التحديث ($savedName) في مجلد التنزيلات (Downloads). احذف النسخة الحالية مرة واحدة ثم ثبّت الملف المحفوظ، وبعدها تتثبت التحديثات القادمة مباشرة بدون حذف."
-                        } else {
-                            AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage)
-                        }
-                        apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                            messageAr = msg,
-                            readyApk = currentApk,
-                            isSignatureConflict = true
-                        )
-                    }
-                } else {
-                    apkInstallStateFlow.value = ApkInstallUiState.Failed(
-                        messageAr = AppUpdateInstaller.mapPackageInstallerStatusToMessageAr(status, statusMessage),
-                        readyApk = currentApk,
-                        isSignatureConflict = isConflict
-                    )
-                }
-            }
-        }
-    }
-
-    fun dismissHomeUpdateBanner() {
-        val avail = appUpdateCheckStateFlow.value as? UpdateCheckState.UpdateAvailable
-        if (avail != null) {
-            dismissedUpdateBannerTagFlow.value = avail.releaseTag
-        }
-        val curInstall = apkInstallStateFlow.value
-        if (curInstall is ApkInstallUiState.Failed || curInstall is ApkInstallUiState.Success) {
-            apkInstallStateFlow.value = ApkInstallUiState.Idle
-        }
-    }
+    fun dismissHomeUpdateBanner() =
+        appUpdateController.dismissHomeUpdateBanner()
 
     // =========================================================================
     // Smart Vehicle Advice Library, Gemini AI Coach & Athkar Audio Integration
@@ -2674,7 +2374,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun pickNextCuratedSmartAdvice(): SmartAdviceItem {
         val current = uiState.value
-        val tel = current.telemetry
+        val tel = telemetryManager.state.value
         val minTire = minOf(
             tel.frontLeftTire.pressurePsi,
             tel.frontRightTire.pressurePsi,
@@ -2888,7 +2588,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun buildVehicleAdvicePromptContext(topicHint: String = ""): VehicleAdvicePromptContext {
         val current = uiState.value
-        val tel = current.telemetry
+        val tel = telemetryManager.state.value
         val readyWeather = current.weather as? WeatherUiState.Ready
         val minTire = minOf(
             tel.frontLeftTire.pressurePsi,
@@ -3087,21 +2787,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // =========================================================================
-    // Feature 2: Off-Road Mode Calibration & Offline Camp/Car Waypoint
+    // Feature 2: Off-Road Mode Calibration & Offline Camp/Car Waypoint (delegated to OffRoadStateController)
     // =========================================================================
 
-    fun calibrateOffRoadTiltNow() {
-        val tel = telemetryManager.state.value
-        viewModelScope.launch {
-            prefsRepo.setOffRoadCalibration(tel.pitchDeg, tel.rollDeg)
-        }
-    }
+    fun calibrateOffRoadTiltNow() = offRoadController.calibrateOffRoadTiltNow()
 
-    fun resetOffRoadCalibration() {
-        viewModelScope.launch {
-            prefsRepo.setOffRoadCalibration(0f, 0f)
-        }
-    }
+    fun resetOffRoadCalibration() = offRoadController.resetOffRoadCalibration()
 
     fun cycleOffRoadInclinometerMountMode(): String {
         val next = telemetryManager.state.value.inclinometerMountMode.next()
@@ -3111,9 +2802,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setOffRoadInclinometerMountMode(mode: InclinometerMountMode) {
         telemetryManager.setInclinometerMountMode(mode)
-        viewModelScope.launch {
-            prefsRepo.setOffRoadCalibration(0f, 0f)
-        }
+        offRoadController.resetOffRoadCalibration()
     }
 
     fun setOffRoadInclinometerPreferredMode(mode: InclinometerPreferredMode) {
@@ -3160,22 +2849,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         bluetoothTiltSensorManager.disconnect()
     }
 
-    fun saveCurrentLocationAsCamp(labelAr: String = "موقع المخيم / السيارة"): Boolean {
-        val tel = telemetryManager.state.value
-        val lat = tel.latitude
-        val lon = tel.longitude
-        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) {
-            return false
-        }
-        viewModelScope.launch {
-            prefsRepo.setCampWaypoint(lat, lon, labelAr)
-        }
-        return true
-    }
+    fun saveCurrentLocationAsCamp(labelAr: String = "موقع المخيم / السيارة"): Boolean =
+        offRoadController.saveCurrentLocationAsCamp(labelAr)
 
-    fun clearSavedCampLocation() {
-        viewModelScope.launch { prefsRepo.clearCampWaypoint() }
-    }
+    fun clearSavedCampLocation() = offRoadController.clearSavedCampLocation()
 
     private fun playShortOffRoadWarningBeep() {
         try {
@@ -3189,241 +2866,23 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun observeOffRoadPersistenceAndTracking() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val initial = prefsRepo.settingsFlow.first()
-            val parsedWaypoints = OffRoadNavigationMath.deserializeWaypoints(initial.offRoadWaypointsJson)
-            val hydratedWaypoints = if (parsedWaypoints.isNotEmpty()) {
-                parsedWaypoints
-            } else if (initial.campLatitude != null && initial.campLongitude != null) {
-                listOf(
-                    OffRoadWaypoint(
-                        id = "camp_legacy",
-                        labelAr = initial.campLabelAr,
-                        presetId = OffRoadWaypointPreset.CAMP.id,
-                        latitude = initial.campLatitude,
-                        longitude = initial.campLongitude,
-                        savedAtMillis = System.currentTimeMillis()
-                    )
-                )
-            } else {
-                emptyList()
-            }
-            offRoadWaypointsFlow.value = hydratedWaypoints
-            activeOffRoadWaypointIdFlow.value = hydratedWaypoints.firstOrNull()?.id
-            offRoadTrailPointsFlow.value = OffRoadNavigationMath.deserializeTrailPoints(initial.offRoadTrailJson)
-            offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.fromId(initial.offRoadFuelInputModeId)
-            offRoadDashboardRangeInitialKmFlow.value = initial.offRoadDashboardRangeInitialKm
-            offRoadDashboardRangeRemainingKmFlow.value = initial.offRoadDashboardRangeRemainingKm
-            offRoadRemainingLitersInitialFlow.value = initial.offRoadRemainingLitersInitial
-            offRoadRemainingLitersFlow.value = initial.offRoadRemainingLiters
-            offRoadManualFuelPercentFlow.value = initial.offRoadManualFuelPercent
-            offRoadManualFuelPercentExact = initial.offRoadManualFuelPercent.toFloat()
-            offRoadTankLitersFlow.value = initial.offRoadTankLiters
-            offRoadFuelMultiplierFlow.value = SandFuelMultiplier.fromId(initial.offRoadFuelMultiplierId)
-            offRoadFuelAutoDecrementEnabledFlow.value = initial.offRoadFuelAutoDecrementEnabled
-            offRoadFuelGpsDrivenKmFlow.value = initial.offRoadFuelGpsDrivenKm
-            lastOffRoadFuelPersistedDrivenKm = initial.offRoadFuelGpsDrivenKm
-        }
+    fun setOffRoadModeActive(active: Boolean) = offRoadController.setOffRoadModeActive(active)
 
-        viewModelScope.launch(Dispatchers.Default) {
-            combine(
-                telemetryManager.state,
-                prefsRepo.settingsFlow.map { s ->
-                    listOf(
-                        s.offRoadPitchOffsetDeg,
-                        s.offRoadRollOffsetDeg,
-                        s.offRoadTiltAudioAlarmEnabled,
-                        s.offRoadTrailRecordingEnabled
-                    )
-                }.distinctUntilChanged(),
-                isOffRoadModeActiveFlow
-            ) { telemetry, cfg, offRoadActive ->
-                Triple(telemetry, cfg, offRoadActive)
-            }.collect { (telemetry, cfg, offRoadActive) ->
-                val pitchOffset = cfg[0] as Float
-                val rollOffset = cfg[1] as Float
-                val tiltAlarmEnabled = cfg[2] as Boolean
-                val trailRecording = cfg[3] as Boolean
-                val now = System.currentTimeMillis()
+    fun setOffRoadSandTireModeEnabled(enabled: Boolean) = offRoadController.setOffRoadSandTireModeEnabled(enabled)
 
-                val calPitch = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.pitchDeg - pitchOffset))
-                val calRoll = abs(OffRoadNavigationMath.clampTiltDeg(telemetry.rollDeg - rollOffset))
-                if (calPitch > offRoadPeakPitchDegFlow.value) {
-                    offRoadPeakPitchDegFlow.value = calPitch
-                }
-                if (calRoll > offRoadPeakRollDegFlow.value) {
-                    offRoadPeakRollDegFlow.value = calRoll
-                }
+    fun setOffRoadNightVisionEnabled(enabled: Boolean) = offRoadController.setOffRoadNightVisionEnabled(enabled)
 
-                // Audio danger warning when active in Off-Road mode and tilt >= 25 deg
-                if (offRoadActive && tiltAlarmEnabled && maxOf(calPitch, calRoll) >= 25f) {
-                    if (now - lastOffRoadTiltBeepMillis >= 4_000L) {
-                        lastOffRoadTiltBeepMillis = now
-                        playShortOffRoadWarningBeep()
-                    }
-                }
+    fun setOffRoadTiltAudioAlarmEnabled(enabled: Boolean) = offRoadController.setOffRoadTiltAudioAlarmEnabled(enabled)
 
-                // 100% Offline GPS Breadcrumb Trail recording (every >= 15 meters)
-                if (trailRecording) {
-                    val lat = telemetry.latitude
-                    val lon = telemetry.longitude
-                    if (lat != null && lon != null && OffRoadNavigationMath.shouldAppendTrailPoint(offRoadTrailPointsFlow.value, lat, lon)) {
-                        val updated = OffRoadNavigationMath.appendTrailPointBounded(
-                            points = offRoadTrailPointsFlow.value,
-                            point = OffRoadTrailPoint(
-                                latitude = lat,
-                                longitude = lon,
-                                altitudeMeters = telemetry.altitudeMeters,
-                                timestampMillis = now
-                            )
-                        )
-                        offRoadTrailPointsFlow.value = updated
-                        if (now - lastOffRoadTrailPersistMillis >= 6_000L || updated.size <= 2) {
-                            lastOffRoadTrailPersistMillis = now
-                            val json = OffRoadNavigationMath.serializeTrailPoints(updated)
-                            viewModelScope.launch(Dispatchers.IO) {
-                                prefsRepo.saveOffRoadTrailJson(json)
-                            }
-                        }
-                    }
-                }
+    fun resetOffRoadPeakTilt() = offRoadController.resetOffRoadPeakTilt()
 
-                // Automatic GPS fuel decrement while driving off-road (when not connected to live OBD-II)
-                val shouldAutoDecrementFuel = !telemetry.isObdConnected &&
-                    offRoadFuelAutoDecrementEnabledFlow.value &&
-                    (offRoadActive || trailRecording)
-                if (shouldAutoDecrementFuel) {
-                    val lat = telemetry.latitude
-                    val lon = telemetry.longitude
-                    if (lat != null && lon != null) {
-                        val step = offRoadFuelGpsTracker.onGpsFix(
-                            latitude = lat,
-                            longitude = lon,
-                            speedKmh = telemetry.speedKmh,
-                            multiplier = offRoadFuelMultiplierFlow.value,
-                            tankLiters = offRoadTankLitersFlow.value,
-                            timestampMillis = now
-                        )
-                        if (step != null) {
-                            val newDrivenKm = offRoadFuelGpsDrivenKmFlow.value + step.deltaRealKm
-                            val newRemainingDashKm = (offRoadDashboardRangeRemainingKmFlow.value - step.roadEquivalentBurnedKm)
-                                .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
-                            val newRemainingLiters = (offRoadRemainingLitersFlow.value - step.litersBurned)
-                                .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
-                            offRoadManualFuelPercentExact = (offRoadManualFuelPercentExact - step.burnedTankPercent)
-                                .coerceIn(0f, 100f)
-                            val newManualPct = offRoadManualFuelPercentExact.roundToInt().coerceIn(0, 100)
+    fun saveOffRoadWaypointPreset(preset: OffRoadWaypointPreset): Boolean =
+        offRoadController.saveOffRoadWaypointPreset(preset)
 
-                            offRoadFuelGpsDrivenKmFlow.value = newDrivenKm
-                            offRoadDashboardRangeRemainingKmFlow.value = newRemainingDashKm
-                            offRoadRemainingLitersFlow.value = newRemainingLiters
-                            offRoadManualFuelPercentFlow.value = newManualPct
+    fun addCustomOffRoadWaypoint(labelAr: String, latitude: Double, longitude: Double): Boolean =
+        offRoadController.addCustomOffRoadWaypoint(labelAr, latitude, longitude)
 
-                            val movedEnough = (newDrivenKm - lastOffRoadFuelPersistedDrivenKm) >= 0.5f
-                            val timeElapsed = (now - lastOffRoadFuelPersistMillis) >= 8_000L
-                            if (movedEnough || timeElapsed) {
-                                lastOffRoadFuelPersistMillis = now
-                                lastOffRoadFuelPersistedDrivenKm = newDrivenKm
-                                viewModelScope.launch(Dispatchers.IO) {
-                                    prefsRepo.saveOffRoadFuelState(
-                                        dashboardRangeRemainingKm = newRemainingDashKm,
-                                        remainingLiters = newRemainingLiters,
-                                        manualFuelPercent = newManualPct,
-                                        gpsDrivenKm = newDrivenKm
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    offRoadFuelGpsTracker.reset()
-                }
-            }
-        }
-    }
-
-    fun setOffRoadModeActive(active: Boolean) {
-        isOffRoadModeActiveFlow.value = active
-    }
-
-    fun setOffRoadSandTireModeEnabled(enabled: Boolean) {
-        if (!enabled) {
-            sandExitReminderTracker.reset()
-            showSandExitReminderBannerFlow.value = false
-        }
-        viewModelScope.launch { prefsRepo.setOffRoadSandTireModeEnabled(enabled) }
-    }
-
-    fun setOffRoadNightVisionEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setOffRoadNightVisionEnabled(enabled) }
-    }
-
-    fun setOffRoadTiltAudioAlarmEnabled(enabled: Boolean) {
-        viewModelScope.launch { prefsRepo.setOffRoadTiltAudioAlarmEnabled(enabled) }
-    }
-
-    fun resetOffRoadPeakTilt() {
-        offRoadPeakPitchDegFlow.value = 0f
-        offRoadPeakRollDegFlow.value = 0f
-    }
-
-    fun saveOffRoadWaypointPreset(preset: OffRoadWaypointPreset): Boolean {
-        val tel = telemetryManager.state.value
-        val lat = tel.latitude
-        val lon = tel.longitude
-        if (lat == null || lon == null || !lat.isFinite() || !lon.isFinite()) {
-            return false
-        }
-        val now = System.currentTimeMillis()
-        val existingCount = offRoadWaypointsFlow.value.count { it.presetId == preset.id }
-        val label = if (existingCount == 0) preset.labelAr else "${preset.labelAr} #${existingCount + 1}"
-        val newWp = OffRoadWaypoint(
-            id = "${preset.id}_$now",
-            labelAr = label,
-            presetId = preset.id,
-            latitude = lat,
-            longitude = lon,
-            savedAtMillis = now
-        )
-        val updated = (listOf(newWp) + offRoadWaypointsFlow.value).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
-        offRoadWaypointsFlow.value = updated
-        activeOffRoadWaypointIdFlow.value = newWp.id
-        val json = OffRoadNavigationMath.serializeWaypoints(updated)
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadWaypointsJson(json)
-            prefsRepo.setCampWaypoint(lat, lon, label)
-        }
-        return true
-    }
-
-    fun addCustomOffRoadWaypoint(labelAr: String, latitude: Double, longitude: Double): Boolean {
-        if (!latitude.isFinite() || !longitude.isFinite()) return false
-        if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0) return false
-        val now = System.currentTimeMillis()
-        val cleanLabel = labelAr.trim().take(40).ifBlank { "إحداثية خويّك" }
-        val newWp = OffRoadWaypoint(
-            id = "custom_$now",
-            labelAr = cleanLabel,
-            presetId = OffRoadWaypointPreset.CUSTOM.id,
-            latitude = latitude,
-            longitude = longitude,
-            savedAtMillis = now
-        )
-        val updated = (listOf(newWp) + offRoadWaypointsFlow.value).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
-        offRoadWaypointsFlow.value = updated
-        activeOffRoadWaypointIdFlow.value = newWp.id
-        val json = OffRoadNavigationMath.serializeWaypoints(updated)
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadWaypointsJson(json)
-            prefsRepo.setCampWaypoint(latitude, longitude, cleanLabel)
-        }
-        return true
-    }
-
-    fun setOffRoadSelectedTerrain(terrain: HavalTerrainId) {
-        offRoadSelectedTerrainFlow.value = terrain
-    }
+    fun setOffRoadSelectedTerrain(terrain: HavalTerrainId) = offRoadController.setOffRoadSelectedTerrain(terrain)
 
     fun markInteractiveTourCompleted(completed: Boolean = true) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -3437,203 +2896,44 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun setOffRoadFuelInputMode(mode: OffRoadFuelInputMode) {
-        offRoadFuelInputModeFlow.value = mode
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(inputModeId = mode.id)
-        }
-    }
+    fun setOffRoadFuelInputMode(mode: OffRoadFuelInputMode) = offRoadController.setOffRoadFuelInputMode(mode)
 
-    fun setOffRoadDashboardRangeKm(rangeKm: Float, resetGpsCounter: Boolean = true) {
-        val clamped = rangeKm.takeIf { it.isFinite() }
-            ?.coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
-            ?: OffRoadFuelGuardCalculator.DEFAULT_DASHBOARD_RANGE_KM
-        offRoadDashboardRangeInitialKmFlow.value = clamped
-        offRoadDashboardRangeRemainingKmFlow.value = clamped
-        if (resetGpsCounter) {
-            offRoadFuelGpsDrivenKmFlow.value = 0f
-            lastOffRoadFuelPersistedDrivenKm = 0f
-            offRoadFuelGpsTracker.reset()
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(
-                inputModeId = OffRoadFuelInputMode.DASHBOARD_RANGE_KM.id,
-                dashboardRangeInitialKm = clamped,
-                dashboardRangeRemainingKm = clamped,
-                gpsDrivenKm = if (resetGpsCounter) 0f else offRoadFuelGpsDrivenKmFlow.value
-            )
-        }
-        offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.DASHBOARD_RANGE_KM
-    }
+    fun setOffRoadDashboardRangeKm(rangeKm: Float, resetGpsCounter: Boolean = true) =
+        offRoadController.setOffRoadDashboardRangeKm(rangeKm, resetGpsCounter)
 
-    fun adjustOffRoadDashboardRangeKm(deltaKm: Float) {
-        val next = (offRoadDashboardRangeRemainingKmFlow.value + deltaKm)
-            .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_DASHBOARD_RANGE_KM)
-        val nextInitial = maxOf(offRoadDashboardRangeInitialKmFlow.value, next)
-        offRoadDashboardRangeRemainingKmFlow.value = next
-        offRoadDashboardRangeInitialKmFlow.value = nextInitial
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(
-                dashboardRangeInitialKm = nextInitial,
-                dashboardRangeRemainingKm = next
-            )
-        }
-    }
+    fun adjustOffRoadDashboardRangeKm(deltaKm: Float) =
+        offRoadController.adjustOffRoadDashboardRangeKm(deltaKm)
 
-    fun setOffRoadRemainingLiters(liters: Float, resetGpsCounter: Boolean = true) {
-        val clamped = liters.takeIf { it.isFinite() }
-            ?.coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
-            ?: OffRoadFuelGuardCalculator.DEFAULT_REMAINING_LITERS
-        offRoadRemainingLitersInitialFlow.value = clamped
-        offRoadRemainingLitersFlow.value = clamped
-        offRoadFuelInputModeFlow.value = OffRoadFuelInputMode.REMAINING_LITERS
-        if (resetGpsCounter) {
-            offRoadFuelGpsDrivenKmFlow.value = 0f
-            lastOffRoadFuelPersistedDrivenKm = 0f
-            offRoadFuelGpsTracker.reset()
-        }
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(
-                inputModeId = OffRoadFuelInputMode.REMAINING_LITERS.id,
-                remainingLitersInitial = clamped,
-                remainingLiters = clamped,
-                gpsDrivenKm = if (resetGpsCounter) 0f else offRoadFuelGpsDrivenKmFlow.value
-            )
-        }
-    }
+    fun setOffRoadRemainingLiters(liters: Float, resetGpsCounter: Boolean = true) =
+        offRoadController.setOffRoadRemainingLiters(liters, resetGpsCounter)
 
-    fun adjustOffRoadRemainingLiters(deltaLiters: Float) {
-        val next = (offRoadRemainingLitersFlow.value + deltaLiters)
-            .coerceIn(0f, OffRoadFuelGuardCalculator.MAX_REMAINING_LITERS)
-        val nextInitial = maxOf(offRoadRemainingLitersInitialFlow.value, next)
-        offRoadRemainingLitersFlow.value = next
-        offRoadRemainingLitersInitialFlow.value = nextInitial
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(
-                remainingLitersInitial = nextInitial,
-                remainingLiters = next
-            )
-        }
-    }
+    fun adjustOffRoadRemainingLiters(deltaLiters: Float) =
+        offRoadController.adjustOffRoadRemainingLiters(deltaLiters)
 
-    fun setOffRoadFuelAutoDecrementEnabled(enabled: Boolean) {
-        offRoadFuelAutoDecrementEnabledFlow.value = enabled
-        if (!enabled) offRoadFuelGpsTracker.reset()
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(autoDecrementEnabled = enabled)
-        }
-    }
+    fun setOffRoadFuelAutoDecrementEnabled(enabled: Boolean) =
+        offRoadController.setOffRoadFuelAutoDecrementEnabled(enabled)
 
-    fun setOffRoadManualFuelPercent(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        offRoadManualFuelPercentFlow.value = clamped
-        offRoadManualFuelPercentExact = clamped.toFloat()
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(manualFuelPercent = clamped)
-        }
-    }
+    fun setOffRoadManualFuelPercent(percent: Int) = offRoadController.setOffRoadManualFuelPercent(percent)
 
-    fun setOffRoadTankLiters(liters: Int) {
-        val clamped = liters.coerceIn(40, 180)
-        offRoadTankLitersFlow.value = clamped
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(tankLiters = clamped)
-        }
-    }
+    fun setOffRoadTankLiters(liters: Int) = offRoadController.setOffRoadTankLiters(liters)
 
-    fun setOffRoadFuelMultiplier(multiplier: SandFuelMultiplier) {
-        offRoadFuelMultiplierFlow.value = multiplier
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadFuelState(multiplierId = multiplier.id)
-        }
-    }
+    fun setOffRoadFuelMultiplier(multiplier: SandFuelMultiplier) = offRoadController.setOffRoadFuelMultiplier(multiplier)
 
-    fun selectActiveOffRoadWaypoint(id: String) {
-        if (offRoadWaypointsFlow.value.any { it.id == id }) {
-            activeOffRoadWaypointIdFlow.value = id
-        }
-    }
+    fun selectActiveOffRoadWaypoint(id: String) = offRoadController.selectActiveOffRoadWaypoint(id)
 
-    fun deleteOffRoadWaypoint(id: String) {
-        val updated = offRoadWaypointsFlow.value.filterNot { it.id == id }
-        offRoadWaypointsFlow.value = updated
-        if (activeOffRoadWaypointIdFlow.value == id) {
-            activeOffRoadWaypointIdFlow.value = updated.firstOrNull()?.id
-        }
-        val json = OffRoadNavigationMath.serializeWaypoints(updated)
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.saveOffRoadWaypointsJson(json)
-            if (updated.isEmpty()) {
-                prefsRepo.clearCampWaypoint()
-            }
-        }
-    }
+    fun deleteOffRoadWaypoint(id: String) = offRoadController.deleteOffRoadWaypoint(id)
 
-    fun setOffRoadTrailRecordingEnabled(enabled: Boolean) {
-        if (enabled && offRoadTrailPointsFlow.value.isEmpty()) {
-            val tel = telemetryManager.state.value
-            val lat = tel.latitude
-            val lon = tel.longitude
-            if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
-                val seeded = listOf(
-                    OffRoadTrailPoint(
-                        latitude = lat,
-                        longitude = lon,
-                        altitudeMeters = tel.altitudeMeters,
-                        timestampMillis = System.currentTimeMillis()
-                    )
-                )
-                offRoadTrailPointsFlow.value = seeded
-                val json = OffRoadNavigationMath.serializeTrailPoints(seeded)
-                viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadTrailJson(json) }
-            }
-        } else if (!enabled && offRoadTrailPointsFlow.value.isNotEmpty()) {
-            val json = OffRoadNavigationMath.serializeTrailPoints(offRoadTrailPointsFlow.value)
-            viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadTrailJson(json) }
-        }
-        viewModelScope.launch { prefsRepo.setOffRoadTrailRecordingEnabled(enabled) }
-    }
+    fun setOffRoadTrailRecordingEnabled(enabled: Boolean) = offRoadController.setOffRoadTrailRecordingEnabled(enabled)
 
-    fun clearOffRoadTrail() {
-        offRoadTrailPointsFlow.value = emptyList()
-        viewModelScope.launch(Dispatchers.IO) {
-            prefsRepo.setOffRoadTrailRecordingEnabled(false)
-            prefsRepo.saveOffRoadTrailJson("")
-        }
-    }
+    fun clearOffRoadTrail() = offRoadController.clearOffRoadTrail()
 
-    fun targetOffRoadTrailStartAsWaypoint(): Boolean {
-        val start = offRoadTrailPointsFlow.value.firstOrNull() ?: return false
-        val startId = "trail_start_pin"
-        val startWp = OffRoadWaypoint(
-            id = startId,
-            labelAr = "بداية مسار العودة",
-            presetId = OffRoadWaypointPreset.ASPHALT_ENTRY.id,
-            latitude = start.latitude,
-            longitude = start.longitude,
-            savedAtMillis = start.timestampMillis
-        )
-        val filtered = offRoadWaypointsFlow.value.filterNot { it.id == startId }
-        val updated = (listOf(startWp) + filtered).take(OffRoadNavigationMath.MAX_SAVED_WAYPOINTS)
-        offRoadWaypointsFlow.value = updated
-        activeOffRoadWaypointIdFlow.value = startId
-        val json = OffRoadNavigationMath.serializeWaypoints(updated)
-        viewModelScope.launch(Dispatchers.IO) { prefsRepo.saveOffRoadWaypointsJson(json) }
-        return true
-    }
+    fun targetOffRoadTrailStartAsWaypoint(): Boolean = offRoadController.targetOffRoadTrailStartAsWaypoint()
 
-    fun toggleOffRoadChecklistItem(id: String) {
-        val cur = offRoadCheckedChecklistIdsFlow.value
-        offRoadCheckedChecklistIdsFlow.value = if (id in cur) cur - id else cur + id
-    }
+    fun toggleOffRoadChecklistItem(id: String) = offRoadController.toggleOffRoadChecklistItem(id)
 
-    fun resetOffRoadChecklist() {
-        offRoadCheckedChecklistIdsFlow.value = emptySet()
-    }
+    fun resetOffRoadChecklist() = offRoadController.resetOffRoadChecklist()
 
-    fun dismissSandExitReminderBanner() {
-        showSandExitReminderBannerFlow.value = false
-    }
+    fun dismissSandExitReminderBanner() = offRoadController.dismissSandExitReminderBanner()
 
     // =========================================================================
     // Feature 3: Auto Day/Night Mode by Sunrise & Maghrib
@@ -3715,7 +3015,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val nowElapsed = android.os.SystemClock.elapsedRealtime()
                 val shouldAlert = travelRestTracker.onTick(
-                    speedKmh = current.telemetry.speedKmh,
+                    speedKmh = telemetryManager.state.value.speedKmh,
                     deltaSeconds = 30L,
                     enabled = s.travelRestReminderEnabled,
                     intervalMinutes = s.travelRestIntervalMinutes
@@ -4064,7 +3364,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         engineAlertJob?.cancel()
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
-        installSessionWatchdogJob?.cancel()
+        appUpdateController.release()
         athkarVoicePlayer.release()
         roadHazardVoiceAnnouncer.release()
         obd2Manager.release()

@@ -77,7 +77,8 @@ import kotlin.math.sin
 @Composable
 fun PrayerQiblaWidget(
     prayerTimes: PrayerTimesUiState,
-    compassBearingDeg: Float,
+    compassBearingDeg: Float = 0f,
+    compassBearingProvider: () -> Float = { compassBearingDeg },
     hasLiveCompassSensor: Boolean,
     selectedCityId: String,
     hasGpsLock: Boolean,
@@ -97,17 +98,6 @@ fun PrayerQiblaWidget(
     val uiStyle = LocalCockpitUiStyle.current
     val safeScale = clampMiddleWidgetScale(scale)
     var showDetailsDialog by remember { mutableStateOf(false) }
-
-    val relativeQiblaAngle = if (hasLiveCompassSensor) {
-        (((prayerTimes.qibla.bearingDeg - compassBearingDeg) % 360f) + 360f) % 360f
-    } else {
-        prayerTimes.qibla.bearingDeg
-    }
-    val animatedNeedleAngle by animateFloatAsState(
-        targetValue = relativeQiblaAngle,
-        animationSpec = spring(stiffness = 220f, dampingRatio = 0.85f),
-        label = "qibla_needle_angle"
-    )
 
     val legibilityShadow = Shadow(
         color = Color.Black.copy(alpha = 0.94f),
@@ -248,11 +238,12 @@ fun PrayerQiblaWidget(
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier.fillMaxHeight()
                 ) {
-                    QiblaMiniCompassDial(
-                        arrowAngleDeg = animatedNeedleAngle,
+                    QiblaLiveCompassDial(
+                        qiblaBearingDeg = prayerTimes.qibla.bearingDeg,
+                        compassBearingProvider = compassBearingProvider,
+                        hasLiveCompassSensor = hasLiveCompassSensor,
                         accentColor = middleAccent,
                         secondaryColor = secondaryAccent,
-                        showNorthMarker = !hasLiveCompassSensor,
                         modifier = Modifier.size(dialSize)
                     )
                     Text(
@@ -287,6 +278,34 @@ fun PrayerQiblaWidget(
             onDismiss = { showDetailsDialog = false }
         )
     }
+}
+
+@Composable
+private fun QiblaLiveCompassDial(
+    qiblaBearingDeg: Float,
+    compassBearingProvider: () -> Float,
+    hasLiveCompassSensor: Boolean,
+    accentColor: Color,
+    secondaryColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val relativeQiblaAngle = if (hasLiveCompassSensor) {
+        (((qiblaBearingDeg - compassBearingProvider()) % 360f) + 360f) % 360f
+    } else {
+        qiblaBearingDeg
+    }
+    val animatedNeedleAngle by animateFloatAsState(
+        targetValue = relativeQiblaAngle,
+        animationSpec = spring(stiffness = 220f, dampingRatio = 0.85f),
+        label = "qibla_needle_angle"
+    )
+    QiblaMiniCompassDial(
+        arrowAngleDeg = animatedNeedleAngle,
+        accentColor = accentColor,
+        secondaryColor = secondaryColor,
+        showNorthMarker = !hasLiveCompassSensor,
+        modifier = modifier
+    )
 }
 
 @Composable

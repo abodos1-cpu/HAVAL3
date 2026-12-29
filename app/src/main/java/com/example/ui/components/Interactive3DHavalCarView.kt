@@ -325,6 +325,7 @@ fun Interactive3DHavalCarView(
     vehicleModelId: String = "haval_h9_2022",
     vehicleColorId: String = "black",
     drivingState: ReactiveDrivingVisualState = ReactiveDrivingVisualState(effectsEnabled = false),
+    speedKmhProvider: () -> Int = { drivingState.speedKmh },
     enableDragRotation: Boolean = true,
     showTurntableRing: Boolean = true,
     autoSpinActive: Boolean = false,
@@ -349,7 +350,10 @@ fun Interactive3DHavalCarView(
             priorityResId = initialPriorityResId
         )
     }
-    val motionClock = rememberReactiveCarMotionClock(drivingState)
+    val motionClock = rememberReactiveCarMotionClock(
+        drivingState = drivingState,
+        speedKmhProvider = speedKmhProvider
+    )
 
     val yawState = remember { mutableFloatStateOf(normalizeCarYawDeg(yawDeg)) }
     val pitchState = remember { mutableFloatStateOf(clampCarPitchDeg(pitchDeg)) }
@@ -598,6 +602,7 @@ fun Interactive3DHavalCarView(
                     accentColor = accentColor,
                     drivingState = drivingState,
                     motionClock = motionClock,
+                    speedKmhProvider = speedKmhProvider,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -636,6 +641,7 @@ fun Car3DStudioCard(
     reactiveDrivingEffectsEnabled: Boolean = true,
     isHazardFlasherActive: Boolean = false,
     liveDrivingState: ReactiveDrivingVisualState = ReactiveDrivingVisualState(effectsEnabled = true),
+    speedKmhProvider: () -> Int = { liveDrivingState.speedKmh },
     onToggleHazardFlasher: () -> Unit = {},
     onToggleReactiveDrivingEffects: (Boolean) -> Unit = {},
     onOrientationChange: (Float, Float) -> Unit,
@@ -825,6 +831,11 @@ fun Car3DStudioCard(
                             vehicleModelId = vehicleModelId,
                             vehicleColorId = vehicleColorId,
                             drivingState = effectiveStudioDrivingState,
+                            speedKmhProvider = if (testDriving) {
+                                { 85 }
+                            } else {
+                                speedKmhProvider
+                            },
                             enableDragRotation = true,
                             showTurntableRing = true,
                             autoSpinActive = autoSpinEnabled,

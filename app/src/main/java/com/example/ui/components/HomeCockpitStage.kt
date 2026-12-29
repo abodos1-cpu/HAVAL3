@@ -101,6 +101,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -253,6 +254,9 @@ fun HomeCockpitStage(
     availableStageHeightDp: Dp = 420.dp,
     availableStageWidthDp: Dp = 900.dp,
     isPostFirstFrame: Boolean = true,
+    speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
+    rpmProvider: () -> Int = { state.telemetry.rpm },
+    compassBearingProvider: () -> Float = { state.telemetry.compassBearingDeg },
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -277,11 +281,6 @@ fun HomeCockpitStage(
     } else {
         settings.speedLimitKmh
     }
-    val isOverSpeedLimit = shouldTriggerOverspeedAlert(
-        overspeedAlertEnabled = settings.overspeedAlertEnabled,
-        speedKmh = telemetry.speedKmh,
-        effectiveLimitKmh = effectiveSpeedLimitKmh
-    )
 
     val hasAnyBottomTile = settings.showTileEngineTemp ||
         settings.showTileGearboxTemp ||
@@ -481,6 +480,7 @@ fun HomeCockpitStage(
                                             "vehicle_hero" -> VehicleHeroPanel(
                                                 state = state,
                                                 glassColor = glassColor,
+                                                speedKmhProvider = speedKmhProvider,
                                                 enableCarDragRotation = !isEditLayoutMode,
                                                 onSetCarOrientation = onSetCarOrientation,
                                                 onToggleHazardFlasher = onToggleHazardFlasher,
@@ -488,8 +488,8 @@ fun HomeCockpitStage(
                                             )
 
                                             "speedometer" -> HomeSpeedometerWidget(
-                                                speedKmh = telemetry.speedKmh,
-                                                rpm = telemetry.rpm,
+                                                speedKmhProvider = speedKmhProvider,
+                                                rpmProvider = rpmProvider,
                                                 odometerKm = settings.odometerKm,
                                                 speedLimitKmh = effectiveSpeedLimitKmh,
                                                 isGpsLimitActive = isGpsLimitActive,
@@ -502,7 +502,6 @@ fun HomeCockpitStage(
                                                 barColorPreset = settings.speedometerBarColorPreset,
                                                 barColor = customBarColor,
                                                 customScale = liveSlotScale,
-                                                isOverLimit = isOverSpeedLimit,
                                                 accentColor = middleAccent,
                                                 secondaryAccentColor = if (accent.hasCustomMiddleIcons) middleAccent else accent.secondary,
                                                 glassColor = glassColor,
@@ -529,7 +528,7 @@ fun HomeCockpitStage(
 
                                             "prayer_qibla" -> PrayerQiblaWidget(
                                                 prayerTimes = state.prayerTimes,
-                                                compassBearingDeg = telemetry.compassBearingDeg,
+                                                compassBearingProvider = compassBearingProvider,
                                                 hasLiveCompassSensor = telemetry.hasLiveCompassSensor,
                                                 selectedCityId = settings.selectedCityId,
                                                 hasGpsLock = telemetry.hasGpsLock,
@@ -758,7 +757,8 @@ fun HomeCockpitStage(
 
                 // Floating Safety Alerts
                 SpeedAndStreetAlertOverlay(
-                    isOverSpeedLimit = settings.overspeedAlertEnabled && (isOverSpeedLimit || state.overspeedAlertActive),
+                    overspeedAlertEnabled = settings.overspeedAlertEnabled,
+                    overspeedAlertActive = state.overspeedAlertActive,
                     engineTempAlertActive = state.engineTempAlertActive,
                     gearboxTempAlertActive = state.gearboxTempAlertActive,
                     tirePressureAlertActive = state.tirePressureAlertActive,
@@ -770,7 +770,7 @@ fun HomeCockpitStage(
                     tirePressureAlertPsi = settings.tirePressureAlertPsi,
                     showStreetEntryAlert = telemetry.showStreetEntryAlert,
                     currentStreetName = telemetry.currentStreetName,
-                    currentSpeedKmh = telemetry.speedKmh,
+                    speedKmhProvider = speedKmhProvider,
                     speedLimitKmh = effectiveSpeedLimitKmh,
                     isGpsLimitActive = isGpsLimitActive,
                     maintenanceAlert = state.activeMaintenanceAlert,
@@ -2056,6 +2056,7 @@ private fun HomeEditModeBar(
 private fun VehicleHeroPanel(
     state: CockpitUiState,
     glassColor: Color,
+    speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
     enableCarDragRotation: Boolean = true,
     onSetCarOrientation: (Float, Float) -> Unit,
     onToggleHazardFlasher: () -> Unit = {},
@@ -2067,7 +2068,7 @@ private fun VehicleHeroPanel(
     val heroBtnShape = heroUiStyle.cardShape(compact = true)
     val isHazardOn = state.telemetry.isHazardFlasherActive
     val drivingVisualState = ReactiveDrivingVisualState(
-        speedKmh = state.telemetry.speedKmh,
+        speedKmh = 0,
         isBraking = state.telemetry.isBraking,
         brakeIntensity = state.telemetry.brakeIntensity,
         turnSignal = state.telemetry.turnSignal,
@@ -2089,6 +2090,7 @@ private fun VehicleHeroPanel(
                 vehicleModelId = state.settings.selectedVehicleModelId,
                 vehicleColorId = state.settings.selectedVehicleColorId,
                 drivingState = drivingVisualState,
+                speedKmhProvider = speedKmhProvider,
                 enableDragRotation = enableCarDragRotation,
                 showTurntableRing = true,
                 onOrientationChanged = onSetCarOrientation,
@@ -3450,7 +3452,8 @@ private fun LargeDynamicWeatherCanvas(
 
 @Composable
 private fun SpeedAndStreetAlertOverlay(
-    isOverSpeedLimit: Boolean,
+    overspeedAlertEnabled: Boolean,
+    overspeedAlertActive: Boolean,
     engineTempAlertActive: Boolean,
     gearboxTempAlertActive: Boolean,
     tirePressureAlertActive: Boolean,
@@ -3462,7 +3465,7 @@ private fun SpeedAndStreetAlertOverlay(
     tirePressureAlertPsi: Int,
     showStreetEntryAlert: Boolean,
     currentStreetName: String?,
-    currentSpeedKmh: Int,
+    speedKmhProvider: () -> Int,
     speedLimitKmh: Int,
     isGpsLimitActive: Boolean,
     maintenanceAlert: MaintenanceReminderBanner?,
@@ -3478,6 +3481,22 @@ private fun SpeedAndStreetAlertOverlay(
     onDismissUpdateBanner: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isOverSpeedLimit by remember(
+        overspeedAlertEnabled,
+        overspeedAlertActive,
+        speedLimitKmh,
+        speedKmhProvider
+    ) {
+        derivedStateOf {
+            overspeedAlertEnabled && (
+                overspeedAlertActive || shouldTriggerOverspeedAlert(
+                    overspeedAlertEnabled = overspeedAlertEnabled,
+                    speedKmh = speedKmhProvider(),
+                    effectiveLimitKmh = speedLimitKmh
+                )
+            )
+        }
+    }
     val showAppUpdateBanner = when (appUpdate.installState) {
         is ApkInstallUiState.Downloading,
         is ApkInstallUiState.NeedsInstallPermission,
@@ -3692,7 +3711,7 @@ private fun SpeedAndStreetAlertOverlay(
                                             if (!currentStreetName.isNullOrBlank()) {
                                                 append("الشارع: $currentStreetName • ")
                                             }
-                                            append("سرعتك الحالية: $currentSpeedKmh كم/س")
+                                            append("سرعتك الحالية: ${speedKmhProvider()} كم/س")
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             fontFamily = ChakraPetchFontFamily,
@@ -4125,8 +4144,8 @@ private fun SpeedAndStreetAlertOverlay(
 
 @Composable
 private fun HomeSpeedometerWidget(
-    speedKmh: Int,
-    rpm: Int,
+    speedKmhProvider: () -> Int,
+    rpmProvider: () -> Int,
     odometerKm: Double,
     speedLimitKmh: Int,
     isGpsLimitActive: Boolean,
@@ -4139,7 +4158,6 @@ private fun HomeSpeedometerWidget(
     barColorPreset: SpeedometerBarColorPreset,
     barColor: Color,
     customScale: Float,
-    isOverLimit: Boolean,
     accentColor: Color,
     secondaryAccentColor: Color,
     glassColor: Color,
@@ -4167,8 +4185,16 @@ private fun HomeSpeedometerWidget(
     val activeScale = clampMiddleWidgetScale(dragScale, "speedometer")
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
+    val liveSpeedKmh = speedKmhProvider()
+    val liveRpm = rpmProvider()
+    val isOverLimit = shouldTriggerOverspeedAlert(
+        overspeedAlertEnabled = overspeedAlertEnabled,
+        speedKmh = liveSpeedKmh,
+        effectiveLimitKmh = speedLimitKmh
+    )
+
     val animatedSpeed by animateFloatAsState(
-        targetValue = speedKmh.toFloat().coerceIn(0f, 220f),
+        targetValue = liveSpeedKmh.toFloat().coerceIn(0f, 220f),
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "floating_speed"
     )
@@ -4292,7 +4318,7 @@ private fun HomeSpeedometerWidget(
             MultiStyleSpeedometerDialCanvas(
                 style = style,
                 animatedSpeed = animatedSpeed,
-                rpm = rpm.toFloat(),
+                rpm = liveRpm.toFloat(),
                 gaugeBrush = gaugeBrush,
                 barColor = barColor,
                 accentColor = accentColor,

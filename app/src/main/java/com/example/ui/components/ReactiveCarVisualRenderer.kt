@@ -8,9 +8,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -71,18 +74,20 @@ internal fun computeWheelAngularSpeedRadPerSec(speedKmh: Int): Float {
  */
 @Composable
 internal fun rememberReactiveCarMotionClock(
-    drivingState: ReactiveDrivingVisualState
+    drivingState: ReactiveDrivingVisualState,
+    speedKmhProvider: () -> Int = { drivingState.speedKmh }
 ): ReactiveCarMotionClock {
     val wheelPhase = remember { mutableFloatStateOf(0f) }
     val roadPhase = remember { mutableFloatStateOf(0f) }
     val blinkPhase = remember { mutableFloatStateOf(0f) }
     val clock = remember { ReactiveCarMotionClock(wheelPhase, roadPhase, blinkPhase) }
 
-    val speedRef = remember { mutableFloatStateOf(drivingState.speedKmh.toFloat()) }
-    speedRef.floatValue = drivingState.speedKmh.toFloat()
-
+    val currentSpeedProvider by rememberUpdatedState(speedKmhProvider)
     val hasTurnSignal = drivingState.turnSignal != TurnSignalState.NONE
-    val shouldRunLoop = drivingState.effectsEnabled && (drivingState.speedKmh > 0 || hasTurnSignal)
+    val isMoving by remember(drivingState.effectsEnabled) {
+        derivedStateOf { drivingState.effectsEnabled && currentSpeedProvider() > 0 }
+    }
+    val shouldRunLoop = drivingState.effectsEnabled && (isMoving || hasTurnSignal)
 
     LaunchedEffect(shouldRunLoop, hasTurnSignal) {
         if (!shouldRunLoop) {
@@ -94,7 +99,7 @@ internal fun rememberReactiveCarMotionClock(
             withFrameNanos { frameNanos ->
                 if (lastNanos != 0L) {
                     val dtSec = ((frameNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val curSpeed = speedRef.floatValue.toInt()
+                    val curSpeed = currentSpeedProvider()
                     if (curSpeed > 0) {
                         val omega = computeWheelAngularSpeedRadPerSec(curSpeed)
                         val twoPi = (2.0 * PI).toFloat()
@@ -1075,6 +1080,7 @@ internal fun Photo360ReactiveOverlayCanvas(
     accentColor: Color,
     drivingState: ReactiveDrivingVisualState,
     motionClock: ReactiveCarMotionClock,
+    speedKmhProvider: () -> Int = { drivingState.speedKmh },
     modifier: Modifier = Modifier
 ) {
     val isHavalH9 = vehicleModelId == "haval_h9_2022" || vehicleModelId == "haval_h9_2026"
@@ -1150,7 +1156,8 @@ internal fun Photo360ReactiveOverlayCanvas(
         val effectsOn = drivingState.effectsEnabled
         val wheelAngle = if (effectsOn) motionClock.wheelPhaseRad.floatValue else 0f
         val roadPhase = motionClock.roadScrollPhase.floatValue
-        val isMoving = effectsOn && drivingState.speedKmh > 0
+        val liveSpeedKmh = speedKmhProvider()
+        val isMoving = effectsOn && liveSpeedKmh > 0
         val brakeActive = effectsOn && drivingState.isBraking
         val brakePower = if (brakeActive) drivingState.brakeIntensity.coerceIn(0.68f, 1f) else 0f
         val headlightsOn = effectsOn && drivingState.headlightsOn
@@ -1239,7 +1246,7 @@ internal fun Photo360ReactiveOverlayCanvas(
                 CarPhotoBasePose.FRONT_SIDE -> if (frontSideFacesRight) 1f else -1f
                 else -> 1f
             }
-            val motionBlurFrac = if (isMoving) ((drivingState.speedKmh - 42) / 120f).coerceIn(0f, 0.85f) else 0f
+            val motionBlurFrac = if (isMoving) ((liveSpeedKmh - 42) / 120f).coerceIn(0f, 0.85f) else 0f
 
             for (ws in wheelSpecs) {
                 val center = imgPt(ws.u, ws.v)

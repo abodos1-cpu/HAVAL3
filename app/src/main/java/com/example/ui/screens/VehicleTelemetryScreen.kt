@@ -41,6 +41,9 @@ fun VehicleTelemetryScreen(
     onDisconnectObd: () -> Unit = {},
     onOpenDtcScanner: () -> Unit = {},
     onOpenOffRoadMode: () -> Unit = {},
+    speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
+    rpmProvider: () -> Int = { state.telemetry.rpm },
+    compassBearingProvider: () -> Float = { state.telemetry.compassBearingDeg },
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -67,13 +70,14 @@ fun VehicleTelemetryScreen(
                 reactiveDrivingEffectsEnabled = state.settings.carReactiveDrivingEffectsEnabled,
                 isHazardFlasherActive = state.telemetry.isHazardFlasherActive,
                 liveDrivingState = com.example.ui.components.ReactiveDrivingVisualState(
-                    speedKmh = state.telemetry.speedKmh,
+                    speedKmh = 0,
                     isBraking = state.telemetry.isBraking,
                     brakeIntensity = state.telemetry.brakeIntensity,
                     turnSignal = state.telemetry.turnSignal,
                     headlightsOn = state.prayerTimes.isNightTimeNow,
                     effectsEnabled = state.settings.carReactiveDrivingEffectsEnabled
                 ),
+                speedKmhProvider = speedKmhProvider,
                 onToggleHazardFlasher = onToggleHazardFlasher,
                 onToggleReactiveDrivingEffects = onToggleReactiveDrivingEffects,
                 onOrientationChange = onSetCarOrientation
@@ -108,16 +112,16 @@ fun VehicleTelemetryScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     SpeedometerCard(
-                        speedKmh = state.telemetry.speedKmh,
-                        rpm = state.telemetry.rpm,
                         speedLimitKmh = state.settings.speedLimitKmh,
                         odometerKm = state.settings.odometerKm,
                         tripKm = state.settings.tripKm,
-                        compassBearingDeg = state.telemetry.compassBearingDeg,
                         style = state.settings.speedometerStyle,
                         size = state.settings.speedometerSize,
                         barColor = speedBarColor,
                         overspeedAlertEnabled = state.settings.overspeedAlertEnabled,
+                        speedKmhProvider = speedKmhProvider,
+                        rpmProvider = rpmProvider,
+                        compassBearingProvider = compassBearingProvider,
                         onSelectStyle = onSelectSpeedometerStyle,
                         onSelectSize = onSelectSpeedometerSize,
                         modifier = Modifier.weight(1f)
@@ -148,16 +152,16 @@ fun VehicleTelemetryScreen(
         } else {
             item(key = "compact_speedometer") {
                 SpeedometerCard(
-                    speedKmh = state.telemetry.speedKmh,
-                    rpm = state.telemetry.rpm,
                     speedLimitKmh = state.settings.speedLimitKmh,
                     odometerKm = state.settings.odometerKm,
                     tripKm = state.settings.tripKm,
-                    compassBearingDeg = state.telemetry.compassBearingDeg,
                     style = state.settings.speedometerStyle,
                     size = state.settings.speedometerSize,
                     barColor = speedBarColor,
                     overspeedAlertEnabled = state.settings.overspeedAlertEnabled,
+                    speedKmhProvider = speedKmhProvider,
+                    rpmProvider = rpmProvider,
+                    compassBearingProvider = compassBearingProvider,
                     onSelectStyle = onSelectSpeedometerStyle,
                     onSelectSize = onSelectSpeedometerSize
                 )

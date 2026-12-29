@@ -141,7 +141,7 @@ import kotlin.math.sin
 
 @Composable
 fun TopStatusBar(
-    clockDate: ClockDateState,
+    clockDate: ClockDateState = ClockDateState(),
     weather: WeatherUiState,
     connectivity: SystemConnectivityState,
     hudBackgroundStyle: HudBackgroundStyle,
@@ -150,6 +150,8 @@ fun TopStatusBar(
     hasGpsLock: Boolean,
     isObdConnected: Boolean = false,
     compassBearingDeg: Float = 0f,
+    clockDateProvider: () -> ClockDateState = { clockDate },
+    compassBearingProvider: () -> Float = { compassBearingDeg },
     hasLiveCompassSensor: Boolean = false,
     latitude: Double? = null,
     longitude: Double? = null,
@@ -229,7 +231,7 @@ fun TopStatusBar(
                             onFiveSecondHold = onOpenVehicleSelector
                         )
                         TopClockAndDateBlock(
-                            clockDate = clockDate,
+                            clockDateProvider = clockDateProvider,
                             headingColor = textColors.heading,
                             accentColor = accent.topIconColor,
                             compact = true
@@ -257,12 +259,12 @@ fun TopStatusBar(
                                 selectedSwapTopKey = null
                             }
                         },
-                        clockDate = clockDate,
+                        clockDateProvider = clockDateProvider,
                         connectivity = connectivity,
                         hasGpsLock = hasGpsLock,
                         isObdConnected = isObdConnected,
                         isMiniMapOpen = isMiniMapOpen,
-                        compassBearingDeg = compassBearingDeg,
+                        compassBearingProvider = compassBearingProvider,
                         hasLiveCompassSensor = hasLiveCompassSensor,
                         latitude = latitude,
                         longitude = longitude,
@@ -324,12 +326,12 @@ fun TopStatusBar(
                                 selectedSwapTopKey = null
                             }
                         },
-                        clockDate = clockDate,
+                        clockDateProvider = clockDateProvider,
                         connectivity = connectivity,
                         hasGpsLock = hasGpsLock,
                         isObdConnected = isObdConnected,
                         isMiniMapOpen = isMiniMapOpen,
-                        compassBearingDeg = compassBearingDeg,
+                        compassBearingProvider = compassBearingProvider,
                         hasLiveCompassSensor = hasLiveCompassSensor,
                         latitude = latitude,
                         longitude = longitude,
@@ -351,7 +353,7 @@ fun TopStatusBar(
                     Spacer(modifier = Modifier.width(8.dp))
 
                     TopClockAndDateBlock(
-                        clockDate = clockDate,
+                        clockDateProvider = clockDateProvider,
                         headingColor = textColors.heading,
                         accentColor = accent.topIconColor,
                         compact = false,
@@ -365,12 +367,13 @@ fun TopStatusBar(
 
 @Composable
 private fun TopClockAndDateBlock(
-    clockDate: ClockDateState,
+    clockDateProvider: () -> ClockDateState,
     headingColor: Color,
     accentColor: Color,
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val clockDate = clockDateProvider()
     Column(
         modifier = modifier
             .padding(start = 6.dp, end = 10.dp)
@@ -445,7 +448,8 @@ private fun TopClockAndDateBlock(
 
 @Composable
 fun LiveCompassIndicator(
-    bearingDeg: Float,
+    bearingDeg: Float = 0f,
+    bearingDegProvider: () -> Float = { bearingDeg },
     hasLiveSensor: Boolean,
     hasGpsLock: Boolean,
     latitude: Double?,
@@ -459,7 +463,8 @@ fun LiveCompassIndicator(
     iconScale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
-    val normalizedTarget = ((bearingDeg % 360f) + 360f) % 360f
+    val liveBearingDeg = bearingDegProvider()
+    val normalizedTarget = ((liveBearingDeg % 360f) + 360f) % 360f
     val continuousAngleHolder = remember { floatArrayOf(normalizedTarget) }
     var pinchScale by remember(compassScale) { mutableFloatStateOf(clampCompassScale(compassScale)) }
     var showCompassSizeDialog by remember { mutableStateOf(false) }
@@ -1028,7 +1033,7 @@ private fun HavalLogoHeader(
 
 @Composable
 private fun LiveConnectivityStatusCluster(
-    clockDate: ClockDateState,
+    clockDateProvider: () -> ClockDateState,
     connectivity: SystemConnectivityState,
     hasGpsLock: Boolean,
     isObdConnected: Boolean,
@@ -1062,6 +1067,7 @@ private fun LiveConnectivityStatusCluster(
         modifier = Modifier.testTag("top_connectivity_cluster")
     ) {
         if (!compact) {
+            val clockDate = clockDateProvider()
             Text(
                 text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
                 style = MaterialTheme.typography.titleMedium.copy(
@@ -1520,12 +1526,12 @@ private fun TopStatusBarOrderedIconsRow(
     isEditLayoutMode: Boolean,
     selectedSwapKey: String?,
     onSelectSwapKey: (String) -> Unit,
-    clockDate: ClockDateState,
+    clockDateProvider: () -> ClockDateState,
     connectivity: SystemConnectivityState,
     hasGpsLock: Boolean,
     isObdConnected: Boolean,
     isMiniMapOpen: Boolean,
-    compassBearingDeg: Float,
+    compassBearingProvider: () -> Float,
     hasLiveCompassSensor: Boolean,
     latitude: Double?,
     longitude: Double?,
@@ -1606,7 +1612,7 @@ private fun TopStatusBarOrderedIconsRow(
                         )
                         "compass" -> Box {
                             LiveCompassIndicator(
-                                bearingDeg = compassBearingDeg,
+                                bearingDegProvider = compassBearingProvider,
                                 hasLiveSensor = hasLiveCompassSensor,
                                 hasGpsLock = hasGpsLock,
                                 latitude = latitude,
@@ -1630,7 +1636,7 @@ private fun TopStatusBarOrderedIconsRow(
                         }
                         "connectivity" -> Box {
                             LiveConnectivityStatusCluster(
-                                clockDate = clockDate,
+                                clockDateProvider = clockDateProvider,
                                 connectivity = connectivity,
                                 hasGpsLock = hasGpsLock,
                                 isObdConnected = isObdConnected,
