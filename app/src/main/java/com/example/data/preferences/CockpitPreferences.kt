@@ -582,6 +582,9 @@ data class CockpitSettings(
     val btTiltLastDeviceAddress: String = "",
     val btTiltLastDeviceName: String = "",
     val btTiltLastDeviceIsBle: Boolean = false,
+    val smartAdvisorVoiceReplyEnabled: Boolean = true,
+    val lastMorningBriefingEpochDay: Long = 0L,
+    val lastAdvisorSessionMillis: Long = 0L,
     val campLatitude: Double? = null,
     val campLongitude: Double? = null,
     val campLabelAr: String = "موقع المخيم / السيارة",
@@ -803,6 +806,9 @@ class CockpitPreferencesRepository(private val context: Context) {
         val BT_TILT_LAST_ADDRESS = stringPreferencesKey("bt_tilt_last_address")
         val BT_TILT_LAST_NAME = stringPreferencesKey("bt_tilt_last_name")
         val BT_TILT_LAST_IS_BLE = booleanPreferencesKey("bt_tilt_last_is_ble")
+        val SMART_ADVISOR_VOICE_REPLY_ENABLED = booleanPreferencesKey("smart_advisor_voice_reply_enabled")
+        val LAST_MORNING_BRIEFING_EPOCH_DAY = longPreferencesKey("last_morning_briefing_epoch_day")
+        val LAST_ADVISOR_SESSION_MILLIS = longPreferencesKey("last_advisor_session_millis")
         val OFFROAD_WAYPOINTS_JSON = stringPreferencesKey("offroad_waypoints_json")
         val OFFROAD_TRAIL_JSON = stringPreferencesKey("offroad_trail_json")
         val OFFROAD_TRAIL_RECORDING = booleanPreferencesKey("offroad_trail_recording")
@@ -1116,6 +1122,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             btTiltLastDeviceAddress = prefs[Keys.BT_TILT_LAST_ADDRESS].orEmpty().trim().take(32),
             btTiltLastDeviceName = prefs[Keys.BT_TILT_LAST_NAME].orEmpty().trim().take(64),
             btTiltLastDeviceIsBle = prefs[Keys.BT_TILT_LAST_IS_BLE] ?: false,
+            smartAdvisorVoiceReplyEnabled = prefs[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] ?: true,
+            lastMorningBriefingEpochDay = (prefs[Keys.LAST_MORNING_BRIEFING_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
+            lastAdvisorSessionMillis = (prefs[Keys.LAST_ADVISOR_SESSION_MILLIS] ?: 0L).coerceAtLeast(0L),
             campLatitude = prefs[Keys.CAMP_LATITUDE]?.takeIf {
                 it.isFinite() && it in -90.0..90.0 &&
                     prefs[Keys.CAMP_LONGITUDE]?.let { lon -> lon.isFinite() && lon in -180.0..180.0 } == true
@@ -2555,6 +2564,22 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] = restored.roadHazardBackOffsetEnabled
             prefs[Keys.INTERACTIVE_TOUR_COMPLETED] = restored.interactiveTourCompleted
             prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] = restored.helpInquiryBadgeEnabled
+            prefs[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] = restored.smartAdvisorVoiceReplyEnabled
         }
+    }
+
+    suspend fun setSmartAdvisorVoiceReplyEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] = enabled }
+    }
+
+    suspend fun markMorningBriefingShown(epochDay: Long, nowMillis: Long) {
+        updatePrefs {
+            it[Keys.LAST_MORNING_BRIEFING_EPOCH_DAY] = epochDay.coerceAtLeast(0L)
+            it[Keys.LAST_ADVISOR_SESSION_MILLIS] = nowMillis.coerceAtLeast(0L)
+        }
+    }
+
+    suspend fun recordAdvisorSessionTimestamp(nowMillis: Long) {
+        updatePrefs { it[Keys.LAST_ADVISOR_SESSION_MILLIS] = nowMillis.coerceAtLeast(0L) }
     }
 }

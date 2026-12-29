@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.data.advisor.AdvisorActionType
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
@@ -85,6 +86,26 @@ sealed interface PeriodicTipsUiState {
     data class Error(val messageAr: String) : PeriodicTipsUiState
 }
 
+data class AdvisorCommandResponse(
+    val replyAr: String,
+    val actionType: AdvisorActionType,
+    val actionParams: Map<String, String> = emptyMap(),
+    val modelUsed: String = "",
+    val userQuery: String = "",
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+sealed interface AdvisorCommandUiState {
+    data object Idle : AdvisorCommandUiState
+    data object Loading : AdvisorCommandUiState
+    data class Streaming(val partialChars: Int) : AdvisorCommandUiState
+    data class Success(
+        val response: AdvisorCommandResponse,
+        val actionStatusAr: String = ""
+    ) : AdvisorCommandUiState
+    data class Error(val messageAr: String) : AdvisorCommandUiState
+}
+
 data class VehicleAdvicePromptContext(
     val vehicleDisplayName: String,
     val vehicleModelId: String,
@@ -104,7 +125,10 @@ data class VehicleAdvicePromptContext(
     val vinModel: String = "",
     val vinYear: String = "",
     val vinEngine: String = "",
-    val vinCountry: String = ""
+    val vinCountry: String = "",
+    val weatherUpcomingShiftAr: String? = null,
+    val isObdConnected: Boolean = false,
+    val urgentDocumentsSummaryAr: String = ""
 )
 
 class VehicleSmartAdvisorService(
@@ -171,6 +195,39 @@ class VehicleSmartAdvisorService(
             "commonIssuesSummaryAr" to Schema.string(description = "أبرز 2 إلى 3 نقاط فنية أو مشاكل شائعة معروفة في هذا الطراز وطريقة الوقاية منها"),
             "sourcesNoteAr" to Schema.string(description = "توضيح المصادر المرجعية المعتمدة (كتيب المالك، نشرات الوكيل، ومواصفات المصنع) مع تنبيه الدقة")
         )
+    )
+
+    private val copilotCommandSchema = Schema.obj(
+        properties = mapOf(
+            "replyAr" to Schema.string(
+                description = "رد عربي مختصر وعملي وودود بلهجة مالك وخبير بالسيارة، مناسب للقراءة الصوتية TTS خلال ثوانٍ (جملتان إلى 4 جمل واضحة)"
+            ),
+            "actionType" to Schema.enumeration(
+                values = AdvisorActionType.allIds,
+                description = "الإجراء التلقائي المطلوب تنفيذه داخل أو خارج التطبيق، أو NONE إذا كان السؤال استفساراً فقط"
+            ),
+            "query" to Schema.string(
+                description = "عبارة البحث أو الوجهة المطلوبة عند اختيار NAVIGATE_MAPS (مثل: أقرب محطة بنزين، أقرب بنشر، الرياض) أو WEB_SEARCH",
+                nullable = true
+            ),
+            "contactName" to Schema.string(
+                description = "اسم جهة الاتصال المطلوبة عند اختيار CALL_CONTACT أو SEND_WHATSAPP",
+                nullable = true
+            ),
+            "phoneNumber" to Schema.string(
+                description = "رقم الهاتف إن ذكره المستخدم مباشرة عند CALL_CONTACT أو SEND_WHATSAPP",
+                nullable = true
+            ),
+            "messageText" to Schema.string(
+                description = "نص الرسالة الجاهزة بالعربية عند اختيار SEND_WHATSAPP",
+                nullable = true
+            ),
+            "athkarKind" to Schema.string(
+                description = "نوع الذكر عند PLAY_ATHKAR (مثل travel أو startup أو exit_home)",
+                nullable = true
+            )
+        ),
+        optionalProperties = listOf("query", "contactName", "phoneNumber", "messageText", "athkarKind")
     )
 
     private val sharedSystemInstruction = content {
@@ -322,6 +379,39 @@ class VehicleSmartAdvisorService(
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
             generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private fun buildCopilotCommandGenerationConfig(level: ThinkingLevel) = generationConfig {
+        responseMimeType = "application/json"
+        responseSchema = copilotCommandSchema
+        maxOutputTokens = 4096
+        thinkingConfig = thinkingConfig {
+            thinkingLevel = level
+        }
+    }
+
+    private val primaryCopilotModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val fallbackCopilotModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.MINIMAL),
+            systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val tertiaryCopilotModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -577,6 +667,100 @@ class VehicleSmartAdvisorService(
                 Log.e(TAG, "Gemini periodic tips batch failed ($summary)")
             }
             PeriodicTipsUiState.Error(formatAiFailureMessageAr(e))
+        }
+    }
+
+    /**
+     * Executes a Hands-Free Co-Pilot voice or text command using Gemini Structured JSON so the
+     * assistant replies as an expert car owner AND returns an executable in-app or external action.
+     */
+    suspend fun executeCopilotCommand(
+        userUtterance: String,
+        ctx: VehicleAdvicePromptContext,
+        onStreamingChars: (Int) -> Unit = {}
+    ): AdvisorCommandUiState = withContext(Dispatchers.IO) {
+        val cleanQuery = sanitizePromptField(userUtterance, 240)
+        if (cleanQuery.isBlank()) {
+            return@withContext AdvisorCommandUiState.Error("اكتب سؤالك أو اضغط الميكروفون وتحدث مع مستشار السيارة.")
+        }
+        ensureFirebaseReadyErrorAr()?.let { return@withContext AdvisorCommandUiState.Error(it) }
+        val prompt = buildCopilotCommandPrompt(cleanQuery, ctx)
+        try {
+            val (rawJson, modelUsed) = runWithFallbackModels(
+                primary = primaryCopilotModel,
+                fallback = fallbackCopilotModel,
+                tertiary = tertiaryCopilotModel,
+                prompt = prompt,
+                onStreamText = { accumulated -> onStreamingChars(accumulated.length) }
+            )
+            if (rawJson.isBlank()) {
+                AdvisorCommandUiState.Error("أعاد المساعد استجابة فارغة. حاول مرة أخرى.")
+            } else {
+                val parsed = parseStructuredCommandJson(
+                    rawJson = rawJson,
+                    modelUsed = modelUsed,
+                    userQuery = cleanQuery
+                )
+                AdvisorCommandUiState.Success(response = parsed)
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini co-pilot command timed out")
+            AdvisorCommandUiState.Error("انتهت مهلة الاتصال بالمساعد الذكي. تأكد من الإنترنت وأعد المحاولة.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(
+                TAG,
+                "Gemini co-pilot command failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+            )
+            AdvisorCommandUiState.Error(formatAiFailureMessageAr(e))
+        }
+    }
+
+    internal fun buildCopilotCommandPrompt(
+        userUtterance: String,
+        ctx: VehicleAdvicePromptContext
+    ): String {
+        val safeVehicleName = sanitizePromptField(ctx.vehicleDisplayName, 48).ifBlank { "سيارتك" }
+        val safeWeatherCond = sanitizePromptField(ctx.weatherConditionAr.orEmpty(), 40).ifBlank { "غير متاح" }
+        val safeUpcomingWeather = sanitizePromptField(ctx.weatherUpcomingShiftAr.orEmpty(), 90)
+        val safeMaint = sanitizePromptField(ctx.topDueMaintenanceSummaryAr, 120).ifBlank { "الصيانات منتظمة" }
+        val safeDocs = sanitizePromptField(ctx.urgentDocumentsSummaryAr, 120)
+        val safeOdo = if (ctx.odometerKm.isFinite()) ctx.odometerKm.toLong().coerceAtLeast(0L) else 0L
+        val safeVolts = if (ctx.batteryVolts.isFinite()) String.format(java.util.Locale.US, "%.1f", ctx.batteryVolts) else "14.0"
+
+        return buildString {
+            appendLine("أنت «مساعد ومالك خبير استباقي» لسيارة المستخدم، ترد بلهجة خبير عملي مختصرة وواضحة ومناسبة للنطق الصوتي أثناء القيادة.")
+            appendLine("بيانات السيارة الحية الآن:")
+            appendLine("- السيارة: $safeVehicleName | الممشى: $safeOdo كم | السرعة: ${ctx.speedKmh} كم/س")
+            appendLine("- حالة OBD2: ${if (ctx.isObdConnected) "متصل" else "غير متصل"} | حرارة المكينة: ${ctx.engineTempC}°C | حرارة القير: ${ctx.gearboxTempC}°C")
+            appendLine("- أقل ضغط كفرات: ${ctx.minTirePsi} PSI | جهد البطارية: ${safeVolts}V")
+            appendLine("- الطقس الآن: $safeWeatherCond (${ctx.weatherTempC?.toString() ?: "—"}°C، رياح ${ctx.weatherWindKmh?.toString() ?: "—"} كم/س)")
+            if (safeUpcomingWeather.isNotBlank()) {
+                appendLine("- توقعات الـ 6 ساعات القادمة: $safeUpcomingWeather")
+            }
+            appendLine("- أبرز حالة صيانة: $safeMaint")
+            if (safeDocs.isNotBlank()) {
+                appendLine("- تنبيه وثائق: $safeDocs")
+            }
+            appendLine()
+            appendLine("طلب/سؤال السائق الآن: \"$userUtterance\"")
+            appendLine()
+            appendLine("قواعد اختيار actionType بدقة:")
+            appendLine("- OPEN_OFFROAD: لتشغيل وضع البر / التطعيس / الدبل.")
+            appendLine("- CLOSE_OFFROAD: لإغلاق وضع البر والعودة للواجهة الرئيسية.")
+            appendLine("- TOGGLE_MINI_MAP: لإظهار أو إخفاء الخريطة المصغرة.")
+            appendLine("- RUN_OBD_SCAN: لفحص أعطال OBD2 أو قراءة أكواد الكمبيوتر.")
+            appendLine("- PLAY_ATHKAR: لتشغيل أذكار القيادة أو دعاء السفر/الركوب.")
+            appendLine("- PLAY_QURAN: لتشغيل إذاعة القرآن الكريم.")
+            appendLine("- TOGGLE_DAY_NIGHT: لتبديل الوضع النهاري/الليلي التلقائي.")
+            appendLine("- OPEN_MAINTENANCE: لفتح سجل الصيانة وتذكير الزيوت والوثائق.")
+            appendLine("- OPEN_CUSTOMIZATION: لفتح الإعدادات أو الثيمات أو التخصيص.")
+            appendLine("- NAVIGATE_MAPS: للملاحة لوجهة أو البحث عن أقرب محطة/بنشر/ورشة/مطعم/استراحة (ضع الوجهة في query).")
+            appendLine("- CALL_CONTACT: للاتصال بشخص أو رقم (ضع الاسم في contactName والرقم إن وُجد في phoneNumber).")
+            appendLine("- SEND_WHATSAPP: لإرسال رسالة واتساب (ضع contactName أو phoneNumber ونص الرسالة الجاهز في messageText).")
+            appendLine("- WEB_SEARCH: للأسئلة العامة أو البحث؛ أجب مباشرة في replyAr بإجابة مفيدة ومختصرة وضع عبارة البحث في query.")
+            appendLine("- NONE: لتقارير حالة السيارة أو توقعات الطقس أو الأسئلة الفنية التي لا تتطلب فتح شاشة خارجية.")
         }
     }
 
@@ -872,6 +1056,41 @@ class VehicleSmartAdvisorService(
                 actionStepsAr = steps.ifBlank { "افحص التوصيلات والفيوزات أولاً ثم تأكد لدى فني مختص." },
                 safeToDriveAr = safety.ifBlank { "قم بالقيادة بهدوء وافحص السيارة في أقرب فرصة." },
                 modelUsed = modelUsed
+            )
+        }
+
+        internal fun parseStructuredCommandJson(
+            rawJson: String,
+            modelUsed: String,
+            userQuery: String
+        ): AdvisorCommandResponse {
+            val json = JSONObject(rawJson)
+            val replyAr = json.optString("replyAr", "").trim().take(1200)
+            require(replyAr.isNotEmpty()) { "Empty replyAr in Gemini co-pilot payload" }
+
+            val actionType = AdvisorActionType.fromId(json.optString("actionType", "NONE"))
+            val params = LinkedHashMap<String, String>()
+            fun putIfPresent(key: String, maxLen: Int) {
+                if (json.has(key) && !json.isNull(key)) {
+                    val v = json.optString(key, "").trim().take(maxLen)
+                    if (v.isNotEmpty() && !v.equals("null", ignoreCase = true)) {
+                        params[key] = v
+                    }
+                }
+            }
+            putIfPresent("query", 160)
+            putIfPresent("contactName", 80)
+            putIfPresent("phoneNumber", 32)
+            putIfPresent("messageText", 400)
+            putIfPresent("athkarKind", 32)
+
+            return AdvisorCommandResponse(
+                replyAr = replyAr,
+                actionType = actionType,
+                actionParams = params,
+                modelUsed = modelUsed,
+                userQuery = userQuery,
+                timestampMillis = System.currentTimeMillis()
             )
         }
 

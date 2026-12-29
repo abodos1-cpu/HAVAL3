@@ -3587,5 +3587,198 @@ class ExampleUnitTest {
         assertEquals(12_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(4))
         assertEquals(12_000L, com.example.data.telemetry.BluetoothTiltSensorManager.reconnectDelayForAttemptMs(5))
     }
+
+    @Test
+    fun proactiveCarOwnerAdvisorWeatherShiftAndCopilotRouterWork() {
+        // 1. 6-hour upcoming weather shift detection (rain at +2h and strong wind at +3h)
+        val rainShift = com.example.data.weather.WeatherService.detectUpcomingWeatherShift(
+            currentCode = 0,
+            currentTempC = 30,
+            currentWindKmh = 10,
+            hourlyCodes = listOf(0, 2, 63, 61, 3, 2),
+            hourlyTemps = listOf(30, 29, 26, 25, 24, 24),
+            hourlyWinds = listOf(10, 14, 22, 20, 15, 12),
+            hourlyPrecipProbs = listOf(5, 20, 75, 60, 20, 10)
+        )
+        assertNotNull(rainShift)
+        assertEquals(63, rainShift!!.weatherCode)
+        assertEquals(75, rainShift.maxPrecipProbability)
+        assertTrue(
+            "Expected 2-hour rain summary, got: ${rainShift.summaryAr}",
+            rainShift.summaryAr.contains("متوقع أمطار بعد ساعتين")
+        )
+
+        val windShift = com.example.data.weather.WeatherService.detectUpcomingWeatherShift(
+            currentCode = 1,
+            currentTempC = 33,
+            currentWindKmh = 18,
+            hourlyCodes = listOf(1, 1, 2, 2, 1, 1),
+            hourlyTemps = listOf(33, 34, 35, 36, 35, 34),
+            hourlyWinds = listOf(18, 24, 31, 42, 30, 22),
+            hourlyPrecipProbs = listOf(0, 0, 5, 5, 0, 0)
+        )
+        assertNotNull(windShift)
+        assertEquals(42, windShift!!.maxWindKmh)
+        assertTrue(
+            "Expected dust/wind summary, got: ${windShift.summaryAr}",
+            windShift.summaryAr.contains("رياح قوية وغبار")
+        )
+
+        val parsedRain = com.example.data.weather.WeatherUiState.Ready(
+            cityNameAr = "الرياض",
+            temperatureC = 30,
+            windKmh = 10,
+            conditionAr = "سماء صافية",
+            weatherCode = 0,
+            isDay = true,
+            isFromGps = false,
+            upcomingShiftSummaryAr = rainShift.summaryAr,
+            upcomingWeatherCode = rainShift.weatherCode,
+            maxUpcomingWindKmh = rainShift.maxWindKmh,
+            maxUpcomingTempC = rainShift.maxTempC,
+            maxPrecipitationProbability = rainShift.maxPrecipProbability
+        )
+
+        // 2. Proactive Weather Transition & Cooldown
+        val advisor = com.example.data.advisor.ProactiveCarOwnerAdvisor()
+        val clearWeather = com.example.data.weather.WeatherUiState.Ready(
+            cityNameAr = "الرياض",
+            temperatureC = 28,
+            windKmh = 12,
+            conditionAr = "سماء صافية",
+            weatherCode = 0,
+            isDay = true,
+            isFromGps = true
+        )
+        val rainNowWeather = clearWeather.copy(
+            conditionAr = "أمطار",
+            weatherCode = 61
+        )
+        val t0 = 1_760_000_000_000L
+        val weatherAlert = advisor.evaluateWeatherTransition(
+            previous = clearWeather,
+            current = rainNowWeather,
+            nowMillis = t0
+        )
+        assertNotNull(weatherAlert)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.WEATHER_SHIFT, weatherAlert!!.kind)
+        assertTrue(weatherAlert.isUrgent)
+        assertEquals(com.example.data.advisor.AdvisorActionType.TOGGLE_MINI_MAP, weatherAlert.suggestedActionType)
+        // Cooldown prevents immediate duplicate
+        val duplicateWeatherAlert = advisor.evaluateWeatherTransition(
+            previous = clearWeather,
+            current = rainNowWeather,
+            nowMillis = t0 + 60_000L
+        )
+        assertNull(duplicateWeatherAlert)
+
+        // 3. Morning Startup Briefing: first morning run, same-day dedup, and >3h idle gap
+        val morningCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.OCTOBER, 15, 7, 30, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val morningMillis = morningCal.timeInMillis
+        val todayEpochDay = com.example.data.advisor.VehicleDocumentsEvaluator.todayEpochDay(morningMillis)
+        val urgentDoc = com.example.data.advisor.VehicleDocumentSummary(
+            type = com.example.data.advisor.VehicleDocumentType.INSURANCE,
+            expiryIsoDate = "2026-10-20",
+            daysRemaining = 5L,
+            status = com.example.data.advisor.DocumentExpiryStatus.URGENT_30_DAYS,
+            subtitleAr = "ينتهي بعد 5 أيام"
+        )
+        val morningInput = com.example.data.advisor.MorningBriefingInput(
+            vehicleName = "هافال H9",
+            nowMillis = morningMillis,
+            lastMorningBriefingEpochDay = todayEpochDay - 1L,
+            lastSessionActiveMillis = morningMillis - 20L * 60_000L,
+            weather = parsedRain,
+            isObdConnected = true,
+            batteryVolts = 11.7f,
+            engineTempC = 86,
+            gearboxTempC = 78,
+            minTirePsi = 33,
+            sandTireModeEnabled = false,
+            urgentMaintenance = listOf(
+                com.example.data.advisor.MaintenanceDueSnapshot(
+                    titleAr = "زيت المحرك",
+                    consumedPercent = 92,
+                    remainingKm = 400.0
+                )
+            ),
+            urgentDocuments = listOf(urgentDoc)
+        )
+        val briefing = advisor.evaluateMorningBriefing(morningInput)
+        assertNotNull(briefing)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.MORNING_BRIEFING, briefing!!.kind)
+        assertTrue(briefing.bodyAr.contains("الرياض"))
+        assertTrue(briefing.bodyAr.contains("زيت المحرك"))
+        assertTrue(briefing.bodyAr.contains("وثائق"))
+        assertTrue(briefing.bodyAr.contains("نصيحة اليوم"))
+
+        // Same day 30 minutes later -> skipped
+        val sameDayRepeat = advisor.evaluateMorningBriefing(
+            morningInput.copy(
+                nowMillis = morningMillis + 30L * 60_000L,
+                lastMorningBriefingEpochDay = todayEpochDay,
+                lastSessionActiveMillis = morningMillis
+            )
+        )
+        assertNull(sameDayRepeat)
+
+        // > 3 hours idle gap -> emitted again
+        val afterLongStop = advisor.evaluateMorningBriefing(
+            morningInput.copy(
+                nowMillis = morningMillis + com.example.data.advisor.ProactiveCarOwnerAdvisor.THREE_HOURS_MS + 60_000L,
+                lastMorningBriefingEpochDay = todayEpochDay,
+                lastSessionActiveMillis = morningMillis
+            )
+        )
+        assertNotNull(afterLongStop)
+
+        // 4. Thermal, New DTC, and Continuous Driving Rest Alerts
+        val thermalAlert = advisor.evaluateThermalEvent(
+            engineTempC = 108,
+            gearboxTempC = 92,
+            isObdOrDemoLive = true,
+            nowMillis = t0
+        )
+        assertNotNull(thermalAlert)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.THERMAL_WARNING, thermalAlert!!.kind)
+        assertEquals(com.example.data.advisor.AdvisorActionType.RUN_OBD_SCAN, thermalAlert.suggestedActionType)
+        assertNull(advisor.evaluateThermalEvent(108, 92, true, t0 + 30_000L))
+
+        val dtcAlert1 = advisor.evaluateNewDtcCodes(listOf("P0420"), nowMillis = t0)
+        assertNotNull(dtcAlert1)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.NEW_DTC_FAULT, dtcAlert1!!.kind)
+        assertNull(advisor.evaluateNewDtcCodes(listOf("P0420"), nowMillis = t0 + 20L * 60_000L))
+        val dtcAlert2 = advisor.evaluateNewDtcCodes(listOf("P0420", "P0300"), nowMillis = t0 + 20L * 60_000L)
+        assertNotNull(dtcAlert2)
+        assertTrue(dtcAlert2!!.titleAr.contains("P0300"))
+
+        val restAlert = advisor.buildContinuousDrivingRestAlert(125, nowMillis = t0)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.CONTINUOUS_DRIVING_REST, restAlert.kind)
+        assertEquals(com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS, restAlert.suggestedActionType)
+        assertEquals("أقرب محطة بنزين واستراحة", restAlert.suggestedActionParams["query"])
+
+        // 5. Offline Quick Command Matching
+        val offroadCmd = com.example.data.advisor.SmartAdvisorActionRouter.matchOfflineQuickCommand("شغّل وضع البر")
+        assertNotNull(offroadCmd)
+        assertEquals(com.example.data.advisor.AdvisorActionType.OPEN_OFFROAD, offroadCmd!!.first)
+
+        val tireShopCmd = com.example.data.advisor.SmartAdvisorActionRouter.matchOfflineQuickCommand("أقرب بنشر")
+        assertNotNull(tireShopCmd)
+        assertEquals(com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS, tireShopCmd!!.first)
+        assertEquals("أقرب بنشر كفرات", tireShopCmd.second["query"])
+
+        val obdCmd = com.example.data.advisor.SmartAdvisorActionRouter.matchOfflineQuickCommand("افحص أعطال OBD")
+        assertNotNull(obdCmd)
+        assertEquals(com.example.data.advisor.AdvisorActionType.RUN_OBD_SCAN, obdCmd!!.first)
+
+        val callCmd = com.example.data.advisor.SmartAdvisorActionRouter.matchOfflineQuickCommand("اتصل على أبو فهد")
+        assertNotNull(callCmd)
+        assertEquals(com.example.data.advisor.AdvisorActionType.CALL_CONTACT, callCmd!!.first)
+        assertEquals("أبو فهد", callCmd.second["contactName"])
+    }
 }
+
 

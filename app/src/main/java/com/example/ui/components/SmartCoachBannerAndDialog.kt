@@ -91,14 +91,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.advisor.AdvisorActionType
 import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
+import com.example.data.advisor.PendingAdvisorCallConfirmation
 import com.example.data.advisor.SmartAdviceCategory
 import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
+import com.example.data.ai.AdvisorCommandUiState
 import com.example.data.ai.AiAdviceUiState
 import com.example.data.ai.PeriodicTipsUiState
 import com.example.data.ai.VehicleSpecsUiState
+import com.example.data.audio.VoiceRecognizerUiState
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.resolveHudGlassColor
 import java.text.SimpleDateFormat
@@ -311,7 +315,21 @@ fun SmartVehicleLibraryDialog(
     onRefreshVehicleSpecs: () -> Unit = {},
     periodicTipsState: PeriodicTipsUiState = PeriodicTipsUiState.Idle,
     refreshedPeriodicTips: List<SmartAdviceItem> = emptyList(),
-    onRefreshPeriodicTips: () -> Unit = {}
+    onRefreshPeriodicTips: () -> Unit = {},
+    voiceState: VoiceRecognizerUiState = VoiceRecognizerUiState.Idle,
+    copilotCommandState: AdvisorCommandUiState = AdvisorCommandUiState.Idle,
+    pendingCallConfirmation: PendingAdvisorCallConfirmation? = null,
+    onToggleVoiceReply: (Boolean) -> Unit = {},
+    onStartVoiceListening: () -> Unit = {},
+    onStopVoiceListening: () -> Unit = {},
+    onSubmitCopilotCommand: (String) -> Unit = {},
+    onSpeakAdvisorText: (String) -> Unit = {},
+    onTriggerVehicleReportNow: () -> Unit = {},
+    onTriggerWeatherForecastNow: () -> Unit = {},
+    onExecuteQuickAction: (AdvisorActionType, Map<String, String>, String) -> Unit = { _, _, _ -> },
+    onOpenWebSearchExternal: (String) -> Unit = {},
+    onConfirmPendingCall: (PendingAdvisorCallConfirmation) -> Unit = {},
+    onDismissPendingCall: () -> Unit = {}
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
@@ -473,6 +491,28 @@ fun SmartVehicleLibraryDialog(
                                     onCloseReader = { onSelectAdvice(null) }
                                 )
                             }
+                        }
+
+                        // 1.5 Hands-Free Arabic Voice Co-Pilot & One-Tap Quick Commands
+                        item(key = "hands_free_copilot_panel") {
+                            HandsFreeCopilotCommandCard(
+                                isInternetConnected = isInternetConnected,
+                                voiceReplyEnabled = settings.smartAdvisorVoiceReplyEnabled,
+                                voiceState = voiceState,
+                                commandState = copilotCommandState,
+                                pendingCallConfirmation = pendingCallConfirmation,
+                                onToggleVoiceReply = onToggleVoiceReply,
+                                onStartVoiceListening = onStartVoiceListening,
+                                onStopVoiceListening = onStopVoiceListening,
+                                onSubmitCommand = onSubmitCopilotCommand,
+                                onSpeakText = onSpeakAdvisorText,
+                                onTriggerVehicleReportNow = onTriggerVehicleReportNow,
+                                onTriggerWeatherForecastNow = onTriggerWeatherForecastNow,
+                                onExecuteQuickAction = onExecuteQuickAction,
+                                onOpenWebSearchExternal = onOpenWebSearchExternal,
+                                onConfirmPendingCall = onConfirmPendingCall,
+                                onDismissPendingCall = onDismissPendingCall
+                            )
                         }
 
                         // 2. Accurate Multi-Source Vehicle Reference Specs Card (VIN-linked)

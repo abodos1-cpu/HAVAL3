@@ -194,6 +194,65 @@ class RoadHazardVoiceAnnouncer(
         }
     }
 
+    /**
+     * Speaks a Smart Car-Owner Advisor response or proactive alert aloud in Arabic (ar-SA),
+     * gently ducking media audio and avoiding interruption of active Athkar recitations.
+     */
+    fun speakAdvisorResponse(spokenArabic: String) {
+        if (isReleased.get() || isAthkarBusy()) return
+        val cleanText = spokenArabic
+            .replace(Regex("[*_#`•—–]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(520)
+        if (cleanText.isEmpty()) return
+
+        ensureTtsInitialized()
+
+        scope.launch(Dispatchers.Default) {
+            if (isReleased.get() || isAthkarBusy()) return@launch
+            // Give cold TTS engine a brief window to finish initializing on first invocation
+            var waitedMs = 0L
+            while (!isTtsReady && waitedMs < 1_800L && !isReleased.get()) {
+                delay(150L)
+                waitedMs += 150L
+            }
+            if (isReleased.get() || isAthkarBusy() || !isTtsReady || !isArabicAvailable) return@launch
+
+            requestDuckFocus()
+            onSpeechDuckActive(true)
+            val spoke = synchronized(ttsLock) {
+                val engine = tts
+                if (engine != null && !isReleased.get()) {
+                    runCatching {
+                        engine.speak(
+                            cleanText,
+                            TextToSpeech.QUEUE_FLUSH,
+                            null,
+                            "smart_advisor_${System.currentTimeMillis()}"
+                        ) == TextToSpeech.SUCCESS
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+            }
+            if (spoke) {
+                // Estimate generous safety release based on Arabic speech duration
+                val estimatedMs = (cleanText.length * 75L).coerceIn(4_500L, 28_000L)
+                scheduleSafetyRelease(estimatedMs)
+            } else {
+                scheduleSafetyRelease(400L)
+            }
+        }
+    }
+
+    fun stopAdvisorSpeech() {
+        synchronized(ttsLock) {
+            runCatching { tts?.stop() }
+        }
+        finishFocus()
+    }
+
     fun playSavedConfirmationChime() {
         if (isReleased.get() || isAthkarBusy()) return
         scope.launch(Dispatchers.Default) {

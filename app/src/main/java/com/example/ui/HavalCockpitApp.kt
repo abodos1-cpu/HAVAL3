@@ -131,6 +131,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
     var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.DEFAULT) }
     var showScreenDimensionsDialog by remember { mutableStateOf(false) }
+    val activeProactiveAlert by viewModel.activeProactiveAlert.collectAsStateWithLifecycle()
+    val advisorCommandState by viewModel.advisorCommandState.collectAsStateWithLifecycle()
+    val voiceRecognizerState by viewModel.voiceRecognizerState.collectAsStateWithLifecycle()
+    val pendingAdvisorAction by viewModel.pendingAdvisorAction.collectAsStateWithLifecycle()
+    val pendingCallConfirmation by viewModel.pendingCallConfirmation.collectAsStateWithLifecycle()
     var showMiniMapOverlay by remember { mutableStateOf(false) }
     var isEditLayoutMode by remember { mutableStateOf(false) }
     var showLayoutEditorDialog by remember { mutableStateOf(false) }
@@ -366,6 +371,35 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
+    val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.startVoiceCopilotListening(openDialog = true)
+        } else {
+            Toast.makeText(
+                context,
+                "يرجى منح صلاحية الميكروفون لتفعيل الأوامر الصوتية للمستشار الذكي",
+                Toast.LENGTH_LONG
+            ).show()
+            viewModel.openSmartLibrary()
+        }
+    }
+
+    val requestMicAndListenAction: (Boolean) -> Unit = remember(context, viewModel, recordAudioPermissionLauncher) {
+        { openDialog ->
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasMic) {
+                viewModel.startVoiceCopilotListening(openDialog = openDialog)
+            } else {
+                recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1300L)
         val fineGranted = ContextCompat.checkSelfPermission(
@@ -425,6 +459,93 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 currentDestination = CockpitDestination.NAVIGATION
             }
         )
+    }
+
+    // Structured Co-Pilot Action Router (executes in-app & external Android actions cleanly once per event token)
+    LaunchedEffect(pendingAdvisorAction?.token) {
+        val event = pendingAdvisorAction ?: return@LaunchedEffect
+        viewModel.consumePendingAdvisorAction(event.token)
+        when (event.actionType) {
+            com.example.data.advisor.AdvisorActionType.OPEN_OFFROAD -> {
+                viewModel.closeSmartLibrary()
+                showMiniMapOverlay = false
+                isEditLayoutMode = false
+                isOffRoadModeOpen = true
+            }
+            com.example.data.advisor.AdvisorActionType.CLOSE_OFFROAD -> {
+                isOffRoadModeOpen = false
+            }
+            com.example.data.advisor.AdvisorActionType.TOGGLE_MINI_MAP -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                showMiniMapOverlay = !showMiniMapOverlay
+            }
+            com.example.data.advisor.AdvisorActionType.RUN_OBD_SCAN -> {
+                viewModel.closeSmartLibrary()
+                showObdDtcDialog = true
+                viewModel.scanObdDtcCodes()
+            }
+            com.example.data.advisor.AdvisorActionType.OPEN_MAINTENANCE -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                showMiniMapOverlay = false
+                currentDestination = CockpitDestination.MAINTENANCE
+            }
+            com.example.data.advisor.AdvisorActionType.OPEN_CUSTOMIZATION -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                showMiniMapOverlay = false
+                customizationSection = CustomizationSection.DEFAULT
+                currentDestination = CockpitDestination.CUSTOMIZE
+            }
+            com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS -> {
+                viewModel.closeSmartLibrary()
+                val query = event.actionParams["query"].orEmpty()
+                val tel = viewModel.uiState.value.telemetry
+                com.example.data.advisor.SmartAdvisorActionRouter.launchExternalNavigation(
+                    context = context,
+                    query = query,
+                    latitude = tel.latitude,
+                    longitude = tel.longitude,
+                    onFallbackOpenPreferred = { fallbackQ ->
+                        openPreferredNavigationApp(queryOverride = fallbackQ, adjacentSplit = false)
+                    }
+                )
+            }
+            com.example.data.advisor.AdvisorActionType.CALL_CONTACT -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                currentDestination = CockpitDestination.PHONE
+                val target = event.actionParams["contactName"] ?: event.actionParams["phoneNumber"] ?: ""
+                if (target.isNotBlank()) {
+                    Toast.makeText(context, "اختر جهة الاتصال ($target) من شاشة الهاتف", Toast.LENGTH_SHORT).show()
+                }
+            }
+            com.example.data.advisor.AdvisorActionType.SEND_WHATSAPP -> {
+                val contactName = event.actionParams["contactName"].orEmpty()
+                val rawPhone = event.actionParams["phoneNumber"].orEmpty()
+                val msgText = event.actionParams["messageText"].orEmpty()
+                val resolved = com.example.data.advisor.SmartAdvisorActionRouter.findMatchingContact(
+                    context = context,
+                    contactNameQuery = contactName,
+                    rawPhoneNumber = rawPhone
+                )
+                val phoneToUse = resolved?.phoneNumber ?: rawPhone
+                val launched = com.example.data.advisor.SmartAdvisorActionRouter.launchWhatsAppMessage(
+                    context = context,
+                    phoneNumber = phoneToUse,
+                    messageText = msgText
+                )
+                if (!launched) {
+                    Toast.makeText(context, "تعذر فتح واتساب على هذه الشاشة — تأكد من تثبيته", Toast.LENGTH_SHORT).show()
+                }
+            }
+            com.example.data.advisor.AdvisorActionType.WEB_SEARCH,
+            com.example.data.advisor.AdvisorActionType.PLAY_ATHKAR,
+            com.example.data.advisor.AdvisorActionType.PLAY_QURAN,
+            com.example.data.advisor.AdvisorActionType.TOGGLE_DAY_NIGHT,
+            com.example.data.advisor.AdvisorActionType.NONE -> Unit
+        }
     }
 
     val onBackToHomeAction = remember {
@@ -1144,6 +1265,18 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 .padding(top = 62.dp, start = 14.dp, end = 14.dp)
                         )
 
+                        com.example.ui.components.ProactiveAdvisorCardOverlay(
+                            alert = if (state.activeSmartBanner == null) activeProactiveAlert else null,
+                            settings = state.settings,
+                            onSpeakAlert = viewModel::speakProactiveAlert,
+                            onExecuteAction = viewModel::executeProactiveAlertAction,
+                            onDismiss = viewModel::dismissProactiveAlert,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 64.dp, start = 14.dp, end = 14.dp)
+                                .zIndex(82f)
+                        )
+
                         CockpitProOverlaysHost(
                             state = state,
                             viewModel = viewModel,
@@ -1154,6 +1287,26 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             obdDtcScanState = obdDtcScanState,
                             obdDtcClearState = obdDtcClearState,
                             obdDtcAiExplainState = obdDtcAiExplainState,
+                            voiceState = voiceRecognizerState,
+                            copilotCommandState = advisorCommandState,
+                            pendingCallConfirmation = pendingCallConfirmation,
+                            onRequestMicAndListen = { requestMicAndListenAction(false) },
+                            onOpenWebSearchExternal = { query ->
+                                if (!com.example.data.advisor.SmartAdvisorActionRouter.launchWebSearch(context, query)) {
+                                    Toast.makeText(context, "تعذر فتح المتصفح على هذه الشاشة", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onConfirmPendingCall = { pending ->
+                                viewModel.dismissCallConfirmation()
+                                val ok = com.example.data.advisor.SmartAdvisorActionRouter.placeConfirmedCall(
+                                    context = context,
+                                    phoneNumber = pending.phoneNumber,
+                                    preferredPhoneAppPackage = state.settings.preferredPhoneAppPackage
+                                )
+                                if (!ok) {
+                                    Toast.makeText(context, "تعذر بدء الاتصال بـ ${pending.displayName}", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onDismissObdDtc = {
                                 showObdDtcDialog = false
                                 viewModel.resetObdDtcClearState()
@@ -1227,6 +1380,31 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                 },
                                 onImportHazardsJson = viewModel::importRoadHazardsFromJson,
                                 onDismiss = { showRoadHazardsManagerDialog = false }
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = !isInteractiveTourOpen &&
+                                !isTapExplainModeOpen &&
+                                !isEditLayoutMode &&
+                                !isOffRoadModeOpen &&
+                                currentDestination == CockpitDestination.COCKPIT,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(bottom = 86.dp, start = 14.dp)
+                                .zIndex(92f)
+                        ) {
+                            com.example.ui.components.FloatingVoiceCopilotButton(
+                                voiceState = voiceRecognizerState,
+                                onClick = {
+                                    if (voiceRecognizerState is com.example.data.audio.VoiceRecognizerUiState.Listening) {
+                                        viewModel.stopVoiceCopilotListening()
+                                    } else {
+                                        requestMicAndListenAction(true)
+                                    }
+                                }
                             )
                         }
 
@@ -1509,6 +1687,12 @@ private fun CockpitProOverlaysHost(
     obdDtcScanState: com.example.data.telemetry.ObdDtcScanUiState,
     obdDtcClearState: com.example.data.telemetry.ObdDtcClearUiState,
     obdDtcAiExplainState: com.example.data.telemetry.ObdDtcAiExplainUiState,
+    voiceState: com.example.data.audio.VoiceRecognizerUiState,
+    copilotCommandState: com.example.data.ai.AdvisorCommandUiState,
+    pendingCallConfirmation: com.example.data.advisor.PendingAdvisorCallConfirmation?,
+    onRequestMicAndListen: () -> Unit,
+    onOpenWebSearchExternal: (String) -> Unit,
+    onConfirmPendingCall: (com.example.data.advisor.PendingAdvisorCallConfirmation) -> Unit,
     onDismissObdDtc: () -> Unit,
     onRequestLocationPermission: () -> Unit
 ) {
@@ -1541,13 +1725,30 @@ private fun CockpitProOverlaysHost(
             onSaveHomeLocation = viewModel::saveCurrentLocationAsHome,
             onClearHomeLocation = viewModel::clearSavedHomeLocation,
             onRequestLocationPermission = onRequestLocationPermission,
-            onDismiss = viewModel::closeSmartLibrary,
+            onDismiss = {
+                viewModel.cancelVoiceCopilotListening()
+                viewModel.closeSmartLibrary()
+            },
             vehicleSpecsState = vehicleSpecsState,
             onOpenVinDialog = viewModel::openVinDialog,
             onRefreshVehicleSpecs = viewModel::refreshVehicleSpecsReport,
             periodicTipsState = periodicTipsState,
             refreshedPeriodicTips = refreshedPeriodicTips,
-            onRefreshPeriodicTips = { viewModel.refreshPeriodicSmartTips(force = true) }
+            onRefreshPeriodicTips = { viewModel.refreshPeriodicSmartTips(force = true) },
+            voiceState = voiceState,
+            copilotCommandState = copilotCommandState,
+            pendingCallConfirmation = pendingCallConfirmation,
+            onToggleVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
+            onStartVoiceListening = onRequestMicAndListen,
+            onStopVoiceListening = viewModel::stopVoiceCopilotListening,
+            onSubmitCopilotCommand = { cmd -> viewModel.submitCopilotCommand(cmd, autoSpeakReply = true) },
+            onSpeakAdvisorText = viewModel::speakAdvisorText,
+            onTriggerVehicleReportNow = { viewModel.triggerMorningBriefingNow(autoSpeak = true) },
+            onTriggerWeatherForecastNow = { viewModel.showWeatherForecastSummaryInAdvisor(autoSpeak = true) },
+            onExecuteQuickAction = viewModel::executeQuickAdvisorAction,
+            onOpenWebSearchExternal = onOpenWebSearchExternal,
+            onConfirmPendingCall = onConfirmPendingCall,
+            onDismissPendingCall = viewModel::dismissCallConfirmation
         )
     }
 

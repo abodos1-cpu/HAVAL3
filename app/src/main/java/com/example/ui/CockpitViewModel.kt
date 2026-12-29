@@ -11,15 +11,24 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.advisor.AdvisorActionType
 import com.example.data.advisor.AthkarEntry
 import com.example.data.advisor.AthkarKind
+import com.example.data.advisor.MaintenanceDueSnapshot
+import com.example.data.advisor.MorningBriefingInput
+import com.example.data.advisor.PendingAdvisorCallConfirmation
+import com.example.data.advisor.ProactiveAdvisorAlert
+import com.example.data.advisor.ProactiveCarOwnerAdvisor
 import com.example.data.advisor.SmartAdviceItem
+import com.example.data.advisor.SmartAdvisorActionRouter
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.advisor.StartupAthkarPlan
 import com.example.data.advisor.TravelRestTracker
 import com.example.data.advisor.VehicleDocumentType
 import com.example.data.advisor.VehicleDocumentsEvaluator
 import com.example.data.advisor.VehicleVinDecoder
+import com.example.data.ai.AdvisorCommandResponse
+import com.example.data.ai.AdvisorCommandUiState
 import com.example.data.ai.AiAdviceUiState
 import com.example.data.ai.PeriodicTipsUiState
 import com.example.data.ai.VehicleAdvicePromptContext
@@ -35,6 +44,8 @@ import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
 import com.example.data.audio.RoadHazardVoiceAnnouncer
+import com.example.data.audio.VoiceCommandRecognizer
+import com.example.data.audio.VoiceRecognizerUiState
 import com.example.data.local.AppDatabase
 import com.example.data.local.MaintenanceItemEntity
 import com.example.data.local.MaintenanceRepository
@@ -227,6 +238,14 @@ data class SolarDisplayState(
     val targetBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE,
     val nextTransitionLabelAr: String = "",
     val isAutoEnabled: Boolean = false
+)
+
+@Immutable
+data class PendingAdvisorActionEvent(
+    val token: Long,
+    val actionType: AdvisorActionType,
+    val actionParams: Map<String, String> = emptyMap(),
+    val replyAr: String = ""
 )
 
 internal fun formatSolarTimePaddedAr(rawTimeAr: String): String {
@@ -553,6 +572,30 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private var quickHazardCaptureDismissJob: Job? = null
 
     private val travelRestTracker = TravelRestTracker()
+
+    // Proactive Car-Owner Advisor & Hands-Free Arabic Co-Pilot (isolated flows to avoid root HUD churn)
+    private val proactiveCarOwnerAdvisor = ProactiveCarOwnerAdvisor()
+    private val activeProactiveAlertFlow = MutableStateFlow<ProactiveAdvisorAlert?>(null)
+    val activeProactiveAlert: StateFlow<ProactiveAdvisorAlert?> = activeProactiveAlertFlow.asStateFlow()
+    private val advisorCommandStateFlow = MutableStateFlow<AdvisorCommandUiState>(AdvisorCommandUiState.Idle)
+    val advisorCommandState: StateFlow<AdvisorCommandUiState> = advisorCommandStateFlow.asStateFlow()
+    private val pendingAdvisorActionFlow = MutableStateFlow<PendingAdvisorActionEvent?>(null)
+    val pendingAdvisorAction: StateFlow<PendingAdvisorActionEvent?> = pendingAdvisorActionFlow.asStateFlow()
+    private val pendingCallConfirmationFlow = MutableStateFlow<PendingAdvisorCallConfirmation?>(null)
+    val pendingCallConfirmation: StateFlow<PendingAdvisorCallConfirmation?> = pendingCallConfirmationFlow.asStateFlow()
+    private val voiceCommandRecognizer = VoiceCommandRecognizer(
+        context = application,
+        onFinalTranscript = { spokenArabic ->
+            submitCopilotCommand(utterance = spokenArabic, autoSpeakReply = true)
+        }
+    )
+    val voiceRecognizerState: StateFlow<VoiceRecognizerUiState> = voiceCommandRecognizer.state
+    private val advisorActionSeq = AtomicLong(0L)
+    @Volatile
+    private var lastReadyWeatherSnapshot: WeatherUiState.Ready? = null
+    private var proactiveAlertDismissJob: Job? = null
+    private var copilotCommandJob: Job? = null
+    private var periodicWeatherWatchJob: Job? = null
 
     private val toneLock = Any()
     private var toneGenerator: ToneGenerator? = null
@@ -920,6 +963,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         offRoadController.startObserving()
         observeInclinometer3DCalibration()
         observeRoadHazardRadar()
+        startProactiveCarOwnerMonitoring()
     }
 
     private fun observeInclinometer3DCalibration() {
@@ -1431,7 +1475,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val label = if (useGps) "موقعي الحالي" else presetCity.nameAr
 
             weatherFlow.value = WeatherUiState.Loading
-            weatherFlow.value = weatherService.fetchCurrentWeather(lat, lon, label, useGps)
+            val fetched = weatherService.fetchCurrentWeather(lat, lon, label, useGps)
+            weatherFlow.value = fetched
+            if (fetched is WeatherUiState.Ready) {
+                val previous = lastReadyWeatherSnapshot
+                lastReadyWeatherSnapshot = fetched
+                val shiftAlert = proactiveCarOwnerAdvisor.evaluateWeatherTransition(
+                    previous = previous,
+                    current = fetched,
+                    nowMillis = System.currentTimeMillis()
+                )
+                if (shiftAlert != null) {
+                    emitProactiveAlert(shiftAlert, autoSpeakIfEnabled = false)
+                }
+            }
         }
     }
 
@@ -2763,6 +2820,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         } else {
             "جميع بنود الصيانة منتظمة"
         }
+        val urgentDocsSummary = VehicleDocumentsEvaluator.buildUrgentAlertBannerText(
+            VehicleDocumentsEvaluator.evaluateAll(
+                istimaraIso = current.settings.istimaraExpiryIso,
+                insuranceIso = current.settings.insuranceExpiryIso,
+                fahasIso = current.settings.fahasExpiryIso
+            )
+        ).orEmpty()
         return VehicleAdvicePromptContext(
             vehicleDisplayName = current.settings.vehicleName,
             vehicleModelId = current.settings.selectedVehicleModelId,
@@ -2782,7 +2846,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             vinModel = current.settings.vinDecodedModel,
             vinYear = current.settings.vinDecodedYear,
             vinEngine = current.settings.vinDecodedEngine,
-            vinCountry = current.settings.vinDecodedCountry
+            vinCountry = current.settings.vinDecodedCountry,
+            weatherUpcomingShiftAr = readyWeather?.upcomingShiftSummaryAr,
+            isObdConnected = current.obdSnapshot.isConnected,
+            urgentDocumentsSummaryAr = urgentDocsSummary
         )
     }
 
@@ -2875,8 +2942,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         obdDtcScanStateFlow.value = ObdDtcScanUiState.Scanning
         obdDtcJob = viewModelScope.launch(Dispatchers.IO) {
             val result = obd2Manager.scanDiagnosticTroubleCodes()
-            obdDtcScanStateFlow.value = result.fold(
+            val scannedState = result.fold(
                 onSuccess = { (stored, pending) ->
+                    val combinedCodes = (stored + pending).map { it.code }
+                    proactiveCarOwnerAdvisor.evaluateNewDtcCodes(
+                        detectedCodes = combinedCodes,
+                        nowMillis = System.currentTimeMillis()
+                    )?.let { dtcAlert ->
+                        emitProactiveAlert(dtcAlert, autoSpeakIfEnabled = true)
+                    }
                     ObdDtcScanUiState.Success(
                         storedCodes = stored,
                         pendingCodes = pending,
@@ -2887,6 +2961,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     ObdDtcScanUiState.Error(err.message ?: "تعذر فحص أكواد الأعطال عبر OBD2.")
                 }
             )
+            obdDtcScanStateFlow.value = scannedState
         }
     }
 
@@ -3223,18 +3298,433 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 )
                 if (shouldAlert && activeSmartBannerFlow.value == null) {
                     val mins = travelRestTracker.continuousDrivingMinutes()
-                    showSmartBanner(
-                        SmartCoachBannerState(
-                            id = "travel_rest_$nowElapsed",
-                            isAthkar = false,
-                            titleAr = "تذكير الاستراحة على السفر ☕",
-                            shortTextAr = "مضى أكثر من $mins دقيقة من القيادة المتواصلة — يُنصح بالتوقف 10 دقائق للراحة والقهوة وتجديد النشاط.",
-                            durationMs = 9_500L
-                        )
+                    val restAlert = proactiveCarOwnerAdvisor.buildContinuousDrivingRestAlert(
+                        continuousMinutes = mins,
+                        nowMillis = System.currentTimeMillis()
                     )
+                    emitProactiveAlert(restAlert, autoSpeakIfEnabled = true)
                 }
             }
         }
+    }
+
+    // =========================================================================
+    // Proactive Car-Owner Advisor & Hands-Free Arabic Voice Co-Pilot
+    // =========================================================================
+
+    private fun startProactiveCarOwnerMonitoring() {
+        // 1. Morning startup briefing (once daily 05:00-11:30 or after > 3h stop) after Athkar settles
+        viewModelScope.launch(Dispatchers.Default) {
+            delay(11_500L)
+            val nowMillis = System.currentTimeMillis()
+            val current = uiState.value
+            val tel = telemetryManager.state.value
+            val minTire = minOf(
+                tel.frontLeftTire.pressurePsi,
+                tel.frontRightTire.pressurePsi,
+                tel.rearLeftTire.pressurePsi,
+                tel.rearRightTire.pressurePsi
+            )
+            val docs = VehicleDocumentsEvaluator.evaluateAll(
+                istimaraIso = current.settings.istimaraExpiryIso,
+                insuranceIso = current.settings.insuranceExpiryIso,
+                fahasIso = current.settings.fahasExpiryIso,
+                todayEpochDay = VehicleDocumentsEvaluator.todayEpochDay(nowMillis)
+            )
+            val maintSnapshots = current.maintenanceCards.map { card ->
+                MaintenanceDueSnapshot(
+                    titleAr = card.entity.titleAr,
+                    consumedPercent = card.consumedPercent,
+                    remainingKm = card.remainingKm
+                )
+            }
+            val briefing = proactiveCarOwnerAdvisor.evaluateMorningBriefing(
+                input = MorningBriefingInput(
+                    vehicleName = current.settings.vehicleName,
+                    nowMillis = nowMillis,
+                    lastMorningBriefingEpochDay = current.settings.lastMorningBriefingEpochDay,
+                    lastSessionActiveMillis = current.settings.lastAdvisorSessionMillis,
+                    weather = weatherFlow.value as? WeatherUiState.Ready,
+                    isObdConnected = current.obdSnapshot.isConnected,
+                    batteryVolts = tel.batteryVolts,
+                    engineTempC = tel.engineTempC,
+                    gearboxTempC = tel.gearboxTempC,
+                    minTirePsi = minTire,
+                    sandTireModeEnabled = current.settings.offRoadSandTireModeEnabled,
+                    urgentMaintenance = maintSnapshots,
+                    urgentDocuments = docs
+                ),
+                force = false
+            )
+            if (briefing != null) {
+                prefsRepo.markMorningBriefingShown(
+                    epochDay = VehicleDocumentsEvaluator.todayEpochDay(nowMillis),
+                    nowMillis = nowMillis
+                )
+                emitProactiveAlert(briefing, autoSpeakIfEnabled = false)
+            } else {
+                prefsRepo.recordAdvisorSessionTimestamp(nowMillis)
+            }
+        }
+
+        // 2. Periodic 20-minute weather shift watcher while online
+        periodicWeatherWatchJob?.cancel()
+        periodicWeatherWatchJob = viewModelScope.launch(Dispatchers.Default) {
+            while (isActive) {
+                delay(20L * 60L * 1_000L)
+                if (connectivityMonitor.state.value.isInternetConnected) {
+                    refreshWeather()
+                }
+            }
+        }
+
+        // 3. Real-time engine & gearbox thermal event watcher (with 10-min cooldown inside advisor)
+        viewModelScope.launch(Dispatchers.Default) {
+            telemetryManager.state
+                .map { Triple(it.engineTempC, it.gearboxTempC, it.isObdConnected || it.isDemoSimulationActive) }
+                .distinctUntilChanged()
+                .collect { (engC, gearC, isLive) ->
+                    val alert = proactiveCarOwnerAdvisor.evaluateThermalEvent(
+                        engineTempC = engC,
+                        gearboxTempC = gearC,
+                        isObdOrDemoLive = isLive,
+                        nowMillis = System.currentTimeMillis()
+                    )
+                    if (alert != null) {
+                        emitProactiveAlert(alert, autoSpeakIfEnabled = true)
+                    }
+                }
+        }
+    }
+
+    private fun emitProactiveAlert(alert: ProactiveAdvisorAlert, autoSpeakIfEnabled: Boolean) {
+        activeProactiveAlertFlow.value = alert
+        proactiveAlertDismissJob?.cancel()
+        val displayMs = if (alert.kind == com.example.data.advisor.ProactiveAlertKind.MORNING_BRIEFING) 18_000L else 14_000L
+        proactiveAlertDismissJob = viewModelScope.launch {
+            delay(displayMs)
+            if (activeProactiveAlertFlow.value?.id == alert.id) {
+                activeProactiveAlertFlow.value = null
+            }
+        }
+        if (autoSpeakIfEnabled && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+            roadHazardVoiceAnnouncer.speakAdvisorResponse(alert.spokenSummaryAr)
+        }
+    }
+
+    fun dismissProactiveAlert() {
+        proactiveAlertDismissJob?.cancel()
+        activeProactiveAlertFlow.value = null
+    }
+
+    fun speakProactiveAlert(alert: ProactiveAdvisorAlert) {
+        roadHazardVoiceAnnouncer.speakAdvisorResponse(alert.spokenSummaryAr)
+    }
+
+    fun speakAdvisorText(textAr: String) {
+        roadHazardVoiceAnnouncer.speakAdvisorResponse(textAr)
+    }
+
+    fun stopAdvisorSpeech() {
+        roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+    }
+
+    fun setSmartAdvisorVoiceReplyEnabled(enabled: Boolean) {
+        if (!enabled) {
+            roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+        }
+        viewModelScope.launch { prefsRepo.setSmartAdvisorVoiceReplyEnabled(enabled) }
+    }
+
+    fun executeProactiveAlertAction(alert: ProactiveAdvisorAlert) {
+        dismissProactiveAlert()
+        if (alert.suggestedActionType == AdvisorActionType.NONE) {
+            openSmartLibrary()
+            return
+        }
+        dispatchAdvisorAction(
+            actionType = alert.suggestedActionType,
+            actionParams = alert.suggestedActionParams,
+            replyAr = alert.titleAr
+        )
+    }
+
+    fun startVoiceCopilotListening(openDialog: Boolean = true) {
+        roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+        if (openDialog) {
+            isSmartLibraryOpenFlow.value = true
+        }
+        voiceCommandRecognizer.startListening()
+    }
+
+    fun stopVoiceCopilotListening() {
+        voiceCommandRecognizer.stopListening()
+    }
+
+    fun cancelVoiceCopilotListening() {
+        voiceCommandRecognizer.cancel()
+    }
+
+    fun dismissCallConfirmation() {
+        pendingCallConfirmationFlow.value = null
+    }
+
+    fun consumePendingAdvisorAction(token: Long) {
+        if (pendingAdvisorActionFlow.value?.token == token) {
+            pendingAdvisorActionFlow.value = null
+        }
+    }
+
+    fun triggerMorningBriefingNow(autoSpeak: Boolean = true) {
+        val nowMillis = System.currentTimeMillis()
+        val current = uiState.value
+        val tel = telemetryManager.state.value
+        val minTire = minOf(
+            tel.frontLeftTire.pressurePsi,
+            tel.frontRightTire.pressurePsi,
+            tel.rearLeftTire.pressurePsi,
+            tel.rearRightTire.pressurePsi
+        )
+        val docs = VehicleDocumentsEvaluator.evaluateAll(
+            istimaraIso = current.settings.istimaraExpiryIso,
+            insuranceIso = current.settings.insuranceExpiryIso,
+            fahasIso = current.settings.fahasExpiryIso,
+            todayEpochDay = VehicleDocumentsEvaluator.todayEpochDay(nowMillis)
+        )
+        val maintSnapshots = current.maintenanceCards.map { card ->
+            MaintenanceDueSnapshot(
+                titleAr = card.entity.titleAr,
+                consumedPercent = card.consumedPercent,
+                remainingKm = card.remainingKm
+            )
+        }
+        val report = proactiveCarOwnerAdvisor.evaluateMorningBriefing(
+            input = MorningBriefingInput(
+                vehicleName = current.settings.vehicleName,
+                nowMillis = nowMillis,
+                lastMorningBriefingEpochDay = 0L,
+                lastSessionActiveMillis = 0L,
+                weather = weatherFlow.value as? WeatherUiState.Ready,
+                isObdConnected = current.obdSnapshot.isConnected,
+                batteryVolts = tel.batteryVolts,
+                engineTempC = tel.engineTempC,
+                gearboxTempC = tel.gearboxTempC,
+                minTirePsi = minTire,
+                sandTireModeEnabled = current.settings.offRoadSandTireModeEnabled,
+                urgentMaintenance = maintSnapshots,
+                urgentDocuments = docs
+            ),
+            force = true
+        ) ?: return
+
+        advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+            response = AdvisorCommandResponse(
+                replyAr = "${report.titleAr}\n${report.bodyAr}",
+                actionType = report.suggestedActionType,
+                actionParams = report.suggestedActionParams,
+                modelUsed = "Proactive Owner Engine",
+                userQuery = "تقرير السيارة الآن",
+                timestampMillis = nowMillis
+            ),
+            actionStatusAr = "تقرير فوري شامل لسيارتك"
+        )
+        if (autoSpeak && current.settings.smartAdvisorVoiceReplyEnabled) {
+            roadHazardVoiceAnnouncer.speakAdvisorResponse(report.spokenSummaryAr)
+        }
+    }
+
+    fun showWeatherForecastSummaryInAdvisor(autoSpeak: Boolean = true) {
+        val weather = weatherFlow.value as? WeatherUiState.Ready
+        if (weather == null) {
+            refreshWeather()
+            val msg = "جاري تحديث حالة الطقس وتوقعات الـ 6 ساعات القادمة الآن."
+            advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+                response = AdvisorCommandResponse(
+                    replyAr = msg,
+                    actionType = AdvisorActionType.NONE,
+                    modelUsed = "Open-Meteo",
+                    userQuery = "توقعات الجو"
+                ),
+                actionStatusAr = "جاري التحديث"
+            )
+            if (autoSpeak && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+                roadHazardVoiceAnnouncer.speakAdvisorResponse(msg)
+            }
+            return
+        }
+        val shiftText = weather.upcomingShiftSummaryAr
+            ?: "الأجواء مستقرة خلال الـ 6 ساعات القادمة بدون تغيّرات حادة (أقصى رياح ${weather.maxUpcomingWindKmh} كم/س)."
+        val reply = "الطقس الآن في ${weather.cityNameAr}: ${weather.conditionAr} ${weather.temperatureC}°م، الرياح ${weather.windKmh} كم/س.\nتوقعات الـ 6 ساعات القادمة: $shiftText"
+        advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+            response = AdvisorCommandResponse(
+                replyAr = reply,
+                actionType = AdvisorActionType.NONE,
+                modelUsed = "Open-Meteo 6H",
+                userQuery = "توقعات الجو"
+            ),
+            actionStatusAr = "توقعات الـ 6 ساعات القادمة"
+        )
+        if (autoSpeak && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+            roadHazardVoiceAnnouncer.speakAdvisorResponse(reply)
+        }
+    }
+
+    fun submitCopilotCommand(
+        utterance: String,
+        autoSpeakReply: Boolean = true
+    ) {
+        val clean = utterance.trim()
+        if (clean.isEmpty()) return
+        voiceCommandRecognizer.clearErrorOrReset()
+        copilotCommandJob?.cancel()
+
+        val isOnline = connectivityMonitor.state.value.isInternetConnected
+        if (!isOnline) {
+            val offlineMatch = SmartAdvisorActionRouter.matchOfflineQuickCommand(clean)
+            if (offlineMatch != null) {
+                val (actionType, params) = offlineMatch
+                val reply = "أبشر، جاري تنفيذ: ${actionType.labelAr}."
+                val status = prepareAndDispatchAdvisorAction(actionType, params, reply)
+                advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+                    response = AdvisorCommandResponse(
+                        replyAr = reply,
+                        actionType = actionType,
+                        actionParams = params,
+                        modelUsed = "Offline Co-Pilot",
+                        userQuery = clean
+                    ),
+                    actionStatusAr = status
+                )
+                if (autoSpeakReply && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+                    roadHazardVoiceAnnouncer.speakAdvisorResponse(reply)
+                }
+                return
+            }
+            advisorCommandStateFlow.value = AdvisorCommandUiState.Error(
+                "لا يوجد اتصال بالإنترنت حالياً — يمكنك استخدام أوامر التحكم المباشر بالسيارة (وضع البر، فحص OBD، الصيانة، الخريطة)."
+            )
+            return
+        }
+
+        advisorCommandStateFlow.value = AdvisorCommandUiState.Loading
+        copilotCommandJob = viewModelScope.launch(Dispatchers.IO) {
+            val ctx = buildVehicleAdvicePromptContext(clean)
+            var lastStreamEmit = 0L
+            val result = smartAdvisorService.executeCopilotCommand(clean, ctx) { chars ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastStreamEmit >= 160L) {
+                    lastStreamEmit = now
+                    advisorCommandStateFlow.value = AdvisorCommandUiState.Streaming(chars)
+                }
+            }
+            when (result) {
+                is AdvisorCommandUiState.Success -> {
+                    val resp = result.response
+                    val actionStatus = if (resp.actionType != AdvisorActionType.NONE) {
+                        prepareAndDispatchAdvisorAction(resp.actionType, resp.actionParams, resp.replyAr)
+                    } else {
+                        ""
+                    }
+                    advisorCommandStateFlow.value = result.copy(actionStatusAr = actionStatus)
+                    if (autoSpeakReply && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+                        roadHazardVoiceAnnouncer.speakAdvisorResponse(resp.replyAr)
+                    }
+                }
+                else -> {
+                    advisorCommandStateFlow.value = result
+                }
+            }
+        }
+    }
+
+    fun executeQuickAdvisorAction(
+        actionType: AdvisorActionType,
+        actionParams: Map<String, String> = emptyMap(),
+        spokenAckAr: String = ""
+    ) {
+        val ack = spokenAckAr.ifBlank { "تم تنفيذ: ${actionType.labelAr}" }
+        val status = prepareAndDispatchAdvisorAction(actionType, actionParams, ack)
+        advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+            response = AdvisorCommandResponse(
+                replyAr = ack,
+                actionType = actionType,
+                actionParams = actionParams,
+                modelUsed = "Quick Command",
+                userQuery = actionType.labelAr
+            ),
+            actionStatusAr = status
+        )
+        if (uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+            roadHazardVoiceAnnouncer.speakAdvisorResponse(ack)
+        }
+    }
+
+    private fun prepareAndDispatchAdvisorAction(
+        actionType: AdvisorActionType,
+        actionParams: Map<String, String>,
+        replyAr: String
+    ): String {
+        return when (actionType) {
+            AdvisorActionType.NONE -> ""
+            AdvisorActionType.PLAY_ATHKAR -> {
+                val desiredKind = actionParams["athkarKind"]?.lowercase().orEmpty()
+                val entry = SmartVehicleLibrary.athkarEntries.firstOrNull {
+                    it.kind.id.equals(desiredKind, ignoreCase = true)
+                } ?: SmartVehicleLibrary.athkarEntries.first()
+                speakAthkarEntry(entry)
+                "تم تشغيل: ${entry.titleAr}"
+            }
+            AdvisorActionType.PLAY_QURAN -> {
+                audioEngine.selectCategory(QuranStationCategory.LIVE_RADIO)
+                if (!audioEngine.state.value.isPlaying) {
+                    audioEngine.togglePlayPause()
+                }
+                "تم تشغيل إذاعة القرآن الكريم"
+            }
+            AdvisorActionType.TOGGLE_DAY_NIGHT -> {
+                val nextEnabled = !uiState.value.settings.autoDayNightEnabled
+                setAutoDayNightEnabled(nextEnabled)
+                if (nextEnabled) "تم تفعيل الوضع النهاري/الليلي التلقائي" else "تم إيقاف التبديل التلقائي للوضع الليلي"
+            }
+            AdvisorActionType.CALL_CONTACT -> {
+                val contactName = actionParams["contactName"].orEmpty()
+                val rawPhone = actionParams["phoneNumber"].orEmpty()
+                val resolved = SmartAdvisorActionRouter.findMatchingContact(
+                    context = getApplication(),
+                    contactNameQuery = contactName,
+                    rawPhoneNumber = rawPhone
+                )
+                if (resolved != null) {
+                    pendingCallConfirmationFlow.value = PendingAdvisorCallConfirmation(
+                        displayName = resolved.displayName,
+                        phoneNumber = resolved.phoneNumber,
+                        originalQuery = contactName.ifBlank { rawPhone }
+                    )
+                    "بانتظار تأكيد الاتصال بـ ${resolved.displayName}"
+                } else {
+                    dispatchAdvisorAction(actionType, actionParams, replyAr)
+                    "افتح شاشة الهاتف للاتصال بـ ${contactName.ifBlank { "جهة الاتصال" }}"
+                }
+            }
+            else -> {
+                dispatchAdvisorAction(actionType, actionParams, replyAr)
+                "تم تنفيذ: ${actionType.labelAr}"
+            }
+        }
+    }
+
+    private fun dispatchAdvisorAction(
+        actionType: AdvisorActionType,
+        actionParams: Map<String, String>,
+        replyAr: String
+    ) {
+        val token = advisorActionSeq.incrementAndGet()
+        pendingAdvisorActionFlow.value = PendingAdvisorActionEvent(
+            token = token,
+            actionType = actionType,
+            actionParams = actionParams,
+            replyAr = replyAr
+        )
     }
 
     // =========================================================================
@@ -3556,6 +4046,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         obdDtcJob?.cancel()
         obdDtcAiJob?.cancel()
         travelRestMonitorJob?.cancel()
+        proactiveAlertDismissJob?.cancel()
+        copilotCommandJob?.cancel()
+        periodicWeatherWatchJob?.cancel()
         screenOnAthkarJob?.cancel()
         delayedHomeExitWatcherJob?.cancel()
         quickHazardCaptureDismissJob?.cancel()
@@ -3565,6 +4058,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         engineAlertJob?.cancel()
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
+        voiceCommandRecognizer.release()
         appUpdateController.release()
         athkarVoicePlayer.release()
         roadHazardVoiceAnnouncer.release()

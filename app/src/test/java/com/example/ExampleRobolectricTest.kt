@@ -326,4 +326,90 @@ class ExampleRobolectricTest {
         announcer.release()
         job.cancel()
     }
+
+    @Test
+    fun weatherSixHourJsonAndCopilotCommandJsonParsingWork() {
+        // 1. Open-Meteo 6-hour JSON parsing (rain at +2h and strong wind at +3h)
+        val rainJson = """
+            {
+              "current": {
+                "temperature_2m": 30.2,
+                "weather_code": 0,
+                "wind_speed_10m": 10.4,
+                "is_day": 1
+              },
+              "hourly": {
+                "temperature_2m": [30.0, 29.0, 26.0, 25.0, 24.0, 24.0],
+                "weather_code": [0, 2, 63, 61, 3, 2],
+                "wind_speed_10m": [10.0, 14.0, 22.0, 20.0, 15.0, 12.0],
+                "precipitation_probability": [5, 20, 75, 60, 20, 10]
+              }
+            }
+        """.trimIndent()
+        val parsedRain = com.example.data.weather.WeatherService.parseOpenMeteoWeatherJson(
+            body = rainJson,
+            cityNameAr = "الرياض",
+            isFromGps = false
+        )
+        assertEquals(30, parsedRain.temperatureC)
+        assertEquals(0, parsedRain.weatherCode)
+        assertEquals(63, parsedRain.upcomingWeatherCode)
+        assertEquals(75, parsedRain.maxPrecipitationProbability)
+        assertTrue(
+            "Expected 2-hour rain summary, got: ${parsedRain.upcomingShiftSummaryAr}",
+            parsedRain.upcomingShiftSummaryAr?.contains("متوقع أمطار بعد ساعتين") == true
+        )
+
+        val windJson = """
+            {
+              "current": {
+                "temperature_2m": 33.0,
+                "weather_code": 1,
+                "wind_speed_10m": 18.0,
+                "is_day": 1
+              },
+              "hourly": {
+                "temperature_2m": [33.0, 34.0, 35.0, 36.0, 35.0, 34.0],
+                "weather_code": [1, 1, 2, 2, 1, 1],
+                "wind_speed_10m": [18.0, 24.0, 31.0, 42.0, 30.0, 22.0],
+                "precipitation_probability": [0, 0, 5, 5, 0, 0]
+              }
+            }
+        """.trimIndent()
+        val parsedWind = com.example.data.weather.WeatherService.parseOpenMeteoWeatherJson(
+            body = windJson,
+            cityNameAr = "الدمام",
+            isFromGps = true
+        )
+        assertEquals(42, parsedWind.maxUpcomingWindKmh)
+        assertTrue(
+            "Expected dust/wind summary, got: ${parsedWind.upcomingShiftSummaryAr}",
+            parsedWind.upcomingShiftSummaryAr?.contains("رياح قوية وغبار") == true
+        )
+
+        // 2. Gemini Structured Co-Pilot Command JSON parsing
+        val navResp = VehicleSmartAdvisorService.parseStructuredCommandJson(
+            rawJson = """{"replyAr":"جاري فتح الملاحة لأقرب محطة بنزين.","actionType":"NAVIGATE_MAPS","query":"أقرب محطة بنزين"}""",
+            modelUsed = "gemini-4-hydrogen",
+            userQuery = "أقرب محطة"
+        )
+        assertEquals(com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS, navResp.actionType)
+        assertEquals("أقرب محطة بنزين", navResp.actionParams["query"])
+
+        val callResp = VehicleSmartAdvisorService.parseStructuredCommandJson(
+            rawJson = """{"replyAr":"تأكيد الاتصال بأبو محمد.","actionType":"CALL_CONTACT","contactName":"أبو محمد","phoneNumber":"0551234567"}""",
+            modelUsed = "gemini-4-hydrogen",
+            userQuery = "اتصل على أبو محمد"
+        )
+        assertEquals(com.example.data.advisor.AdvisorActionType.CALL_CONTACT, callResp.actionType)
+        assertEquals("أبو محمد", callResp.actionParams["contactName"])
+        assertEquals("0551234567", callResp.actionParams["phoneNumber"])
+
+        val unknownResp = VehicleSmartAdvisorService.parseStructuredCommandJson(
+            rawJson = """{"replyAr":"الوضع طبيعي وممتاز.","actionType":"UNKNOWN_ACTION"}""",
+            modelUsed = "gemini-4-hydrogen",
+            userQuery = "كيف السيارة؟"
+        )
+        assertEquals(com.example.data.advisor.AdvisorActionType.NONE, unknownResp.actionType)
+    }
 }
