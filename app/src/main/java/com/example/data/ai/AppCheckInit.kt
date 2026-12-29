@@ -7,7 +7,6 @@ import com.example.BuildConfig
 import com.example.data.security.LogSanitizer
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 
 private const val TAG = "AppCheckInit"
@@ -115,9 +114,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     Log.d(TAG, "Reusing persisted harness App Check debug token.")
                 }
 
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
+                installDebugAppCheckProvider()
                 appCheckInstalled = true
                 activeAppCheckMode = mode
                 Log.d(TAG, "DebugAppCheckProviderFactory installed.")
@@ -139,9 +136,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
             AppCheckProviderMode.DEBUG_FALLBACK -> {
                 Log.w(TAG, "No debug token or reCAPTCHA site key available; installing DebugAppCheckProviderFactory fallback.")
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
+                installDebugAppCheckProvider()
                 appCheckInstalled = true
                 activeAppCheckMode = mode
             }
