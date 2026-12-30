@@ -425,6 +425,8 @@ fun HomeCockpitStage(
                                         isEditMode = isEditLayoutMode,
                                         allowDirectDragAnytime = (
                                             key == "prayer_qibla" ||
+                                                key == "vehicle_badge" ||
+                                                key == "themes_4k" ||
                                                 key == "smart_library" ||
                                                 key == "offroad_mode" ||
                                                 key == "road_hazard"
@@ -2187,45 +2189,43 @@ private fun VehicleNameBadgeWidget(
             val eff = maxOf(fitScale, badgeScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
-            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
-            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
-            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
+            val fontSize = (12f * eff).coerceIn(7f, 30f).sp
+            val iconSize = (18f * eff).dp.coerceIn(12.dp, 44.dp)
+            val whisperAlpha = (hudBackgroundAlpha * 0.14f + 0.04f).coerceIn(0.04f, 0.14f)
+            val crispShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.92f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
+                color = glassColor.copy(alpha = whisperAlpha),
                 shape = cardShape,
-                border = BorderStroke(
-                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = middleAccent.copy(alpha = 0.55f)
-                )
+                border = null
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .themeSurfaceDecorator(
-                            mode = uiStyle.surfaceDecoratorMode,
-                            highlightColor = middleAccent,
-                            isActive = false
-                        )
                         .padding(horizontal = hPad, vertical = vPad),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    ThemeDecoratedIcon(
+                    Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "تعديل اسم السيارة",
                         tint = middleAccent,
-                        badgeMode = uiStyle.iconBadgeMode,
-                        iconSize = iconSize,
-                        containerSize = badgeSize
+                        modifier = Modifier.size(iconSize)
                     )
                     Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = resolvedName,
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = fontSize
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = fontSize,
+                            shadow = crispShadow
                         ),
                         color = TextPrimary,
                         textAlign = TextAlign.Center,
@@ -2344,45 +2344,43 @@ private fun ThemesShortcutWidget(
             val eff = maxOf(fitScale, tScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
-            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
-            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
+            val iconSize = (18f * eff).dp.coerceIn(12.dp, 44.dp)
+            val fontSize = (12f * eff).coerceIn(7f, 30f).sp
+            val whisperAlpha = (hudBackgroundAlpha * 0.14f + 0.04f).coerceIn(0.04f, 0.14f)
+            val crispShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.92f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
+                color = glassColor.copy(alpha = whisperAlpha),
                 shape = cardShape,
-                border = BorderStroke(
-                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = middleAccent.copy(alpha = 0.55f)
-                )
+                border = null
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .themeSurfaceDecorator(
-                            mode = uiStyle.surfaceDecoratorMode,
-                            highlightColor = middleAccent,
-                            isActive = false
-                        )
                         .padding(horizontal = hPad, vertical = vPad),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    ThemeDecoratedIcon(
+                    Icon(
                         imageVector = Icons.Rounded.Wallpaper,
                         contentDescription = "فتح الثيمات",
                         tint = middleAccent,
-                        badgeMode = uiStyle.iconBadgeMode,
-                        iconSize = iconSize,
-                        containerSize = badgeSize
+                        modifier = Modifier.size(iconSize)
                     )
                     Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "الثيمات 4K",
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = fontSize
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = fontSize,
+                            shadow = crispShadow
                         ),
                         color = TextPrimary,
                         textAlign = TextAlign.Center,
@@ -2437,45 +2435,43 @@ private fun SmartLibraryMiddleWidget(
             val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
-            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
-            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
+            val iconSize = (18f * eff).dp.coerceIn(12.dp, 44.dp)
+            val fontSize = (12f * eff).coerceIn(7f, 30f).sp
+            val whisperAlpha = (hudBackgroundAlpha * 0.14f + 0.04f).coerceIn(0.04f, 0.14f)
+            val crispShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.92f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
+                color = glassColor.copy(alpha = whisperAlpha),
                 shape = cardShape,
-                border = BorderStroke(
-                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = middleAccent.copy(alpha = 0.55f)
-                )
+                border = null
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .themeSurfaceDecorator(
-                            mode = uiStyle.surfaceDecoratorMode,
-                            highlightColor = middleAccent,
-                            isActive = false
-                        )
                         .padding(horizontal = hPad, vertical = vPad),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    ThemeDecoratedIcon(
+                    Icon(
                         imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                         contentDescription = "فتح المكتبة الذكية والأذكار",
                         tint = middleAccent,
-                        badgeMode = uiStyle.iconBadgeMode,
-                        iconSize = iconSize,
-                        containerSize = badgeSize
+                        modifier = Modifier.size(iconSize)
                     )
                     Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "المكتبة الذكية",
                         style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontSize = fontSize
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = fontSize,
+                            shadow = crispShadow
                         ),
                         color = TextPrimary,
                         textAlign = TextAlign.Center,
@@ -2529,45 +2525,43 @@ private fun OffRoadShortcutMiddleWidget(
             val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (8f * eff).dp.coerceIn(4.dp, 24.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
-            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
-            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11.5f * eff).coerceIn(6.5f, 30f).sp
+            val iconSize = (18f * eff).dp.coerceIn(12.dp, 44.dp)
+            val fontSize = (12f * eff).coerceIn(7f, 30f).sp
+            val whisperAlpha = (hudBackgroundAlpha * 0.14f + 0.04f).coerceIn(0.04f, 0.14f)
+            val crispShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.92f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.16f).coerceIn(0.28f, 0.88f)),
+                color = glassColor.copy(alpha = whisperAlpha),
                 shape = cardShape,
-                border = BorderStroke(
-                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = offRoadGold.copy(alpha = 0.72f)
-                )
+                border = null
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .themeSurfaceDecorator(
-                            mode = uiStyle.surfaceDecoratorMode,
-                            highlightColor = offRoadGold,
-                            isActive = false
-                        )
                         .padding(horizontal = hPad, vertical = vPad),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center
                 ) {
-                    ThemeDecoratedIcon(
+                    Icon(
                         imageVector = Icons.Rounded.Terrain,
                         contentDescription = "التبديل السريع إلى وضع البر والكشتات 4x4",
                         tint = offRoadGold,
-                        badgeMode = uiStyle.iconBadgeMode,
-                        iconSize = iconSize,
-                        containerSize = badgeSize
+                        modifier = Modifier.size(iconSize)
                     )
                     Spacer(modifier = Modifier.width((5f * eff).dp.coerceIn(2.dp, 10.dp)))
                     Text(
                         text = "وضع البر 4x4",
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontSize = fontSize,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold,
+                            shadow = crispShadow
                         ),
                         color = TextPrimary,
                         textAlign = TextAlign.Center,
@@ -2616,30 +2610,28 @@ private fun RoadHazardShortcutMiddleWidget(
             val eff = maxOf(fitScale, sScale * mScale * 0.85f).coerceIn(0.38f, 2.85f)
             val hPad = (7f * eff).dp.coerceIn(3.dp, 20.dp)
             val vPad = (4f * eff).dp.coerceIn(2.dp, 14.dp)
-            val iconSize = (16f * eff).dp.coerceIn(10.dp, 42.dp)
-            val badgeSize = (22f * eff).dp.coerceIn(14.dp, 54.dp)
-            val fontSize = (11f * eff).coerceIn(6.5f, 28f).sp
-            val countFontSize = (10.5f * eff).coerceIn(6f, 26f).sp
+            val iconSize = (18f * eff).dp.coerceIn(12.dp, 44.dp)
+            val fontSize = (11.5f * eff).coerceIn(7f, 28f).sp
+            val countFontSize = (11f * eff).coerceIn(6.5f, 26f).sp
             val dotSize = (6.5f * eff).dp.coerceIn(4.dp, 16.dp)
             val dividerWidth = (1f * eff.coerceIn(0.7f, 1.5f)).dp
+            val whisperAlpha = (hudBackgroundAlpha * 0.14f + 0.04f).coerceIn(0.04f, 0.14f)
+            val crispShadow = remember {
+                Shadow(
+                    color = Color.Black.copy(alpha = 0.92f),
+                    offset = Offset(0f, 1.5f),
+                    blurRadius = 5f
+                )
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
-                color = glassColor.copy(alpha = (hudBackgroundAlpha * 0.88f + 0.18f).coerceIn(0.34f, 0.92f)),
+                color = glassColor.copy(alpha = whisperAlpha),
                 shape = cardShape,
-                border = BorderStroke(
-                    width = (uiStyle.borderWidthDp * eff.coerceIn(0.6f, 1.8f)).dp,
-                    color = highlightColor.copy(alpha = if (hasGpsLock) 0.78f else 0.45f)
-                )
+                border = null
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .themeSurfaceDecorator(
-                            mode = uiStyle.surfaceDecoratorMode,
-                            highlightColor = highlightColor,
-                            isActive = false
-                        ),
+                    modifier = Modifier.fillMaxSize(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Primary 1-tap quick-save hazard area
@@ -2662,20 +2654,19 @@ private fun RoadHazardShortcutMiddleWidget(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        ThemeDecoratedIcon(
+                        Icon(
                             imageVector = Icons.Rounded.AddLocationAlt,
                             contentDescription = "حفظ نقطة تحذير سريعة على الطريق",
                             tint = highlightColor,
-                            badgeMode = uiStyle.iconBadgeMode,
-                            iconSize = iconSize,
-                            containerSize = badgeSize
+                            modifier = Modifier.size(iconSize)
                         )
                         Spacer(modifier = Modifier.width((4f * eff).dp.coerceIn(2.dp, 10.dp)))
                         Text(
                             text = "حفظ تنبيه",
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontSize = fontSize,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                shadow = crispShadow
                             ),
                             color = TextPrimary,
                             maxLines = 1,
@@ -2687,8 +2678,8 @@ private fun RoadHazardShortcutMiddleWidget(
                     Box(
                         modifier = Modifier
                             .width(dividerWidth)
-                            .fillMaxHeight(0.62f)
-                            .background(highlightColor.copy(alpha = 0.30f))
+                            .fillMaxHeight(0.55f)
+                            .background(highlightColor.copy(alpha = 0.18f))
                     )
 
                     // Compact status & count badge to open Road Hazards Manager
@@ -2724,7 +2715,8 @@ private fun RoadHazardShortcutMiddleWidget(
                             text = "$savedCount",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 fontSize = countFontSize,
-                                fontWeight = FontWeight.Black
+                                fontWeight = FontWeight.Black,
+                                shadow = crispShadow
                             ),
                             color = TextPrimary,
                             maxLines = 1

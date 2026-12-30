@@ -252,6 +252,7 @@ fun CustomizationScreen(
     onTriggerTestSmartBanner: () -> Unit = {},
     onToggleSmartTips: (Boolean) -> Unit = {},
     onToggleSmartAiAuto: (Boolean) -> Unit = {},
+    onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit = {},
     onSmartIntervalChange: (Int) -> Unit = {},
     onToggleAthkarStartup: (Boolean) -> Unit = {},
     onToggleAthkarScreenAudio: (Boolean) -> Unit = {},
@@ -875,6 +876,7 @@ fun CustomizationScreen(
                     onTriggerTestSmartBanner = onTriggerTestSmartBanner,
                     onToggleSmartTips = onToggleSmartTips,
                     onToggleSmartAiAuto = onToggleSmartAiAuto,
+                    onToggleSmartAdvisorVoiceReply = onToggleSmartAdvisorVoiceReply,
                     onSmartIntervalChange = onSmartIntervalChange
                 )
             }
@@ -3594,6 +3596,7 @@ private fun SmartCoachAndVinSettingsCard(
     onTriggerTestSmartBanner: () -> Unit,
     onToggleSmartTips: (Boolean) -> Unit,
     onToggleSmartAiAuto: (Boolean) -> Unit,
+    onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit,
     onSmartIntervalChange: (Int) -> Unit
 ) {
     val accent = LocalCockpitAccent.current
@@ -3773,6 +3776,23 @@ private fun SmartCoachAndVinSettingsCard(
                     onCheckedChange = onToggleSmartAiAuto,
                     colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = accent.primary),
                     modifier = Modifier.testTag("settings_smart_ai_switch")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("صوت المستشار الذكي (محرك Puck الهجين)", style = MaterialTheme.typography.titleSmall, color = textColors.heading)
+                    Text("تشغيل التنبيهات الحرجة بدون إنترنت ونطق ردود وتقارير المستشار بصوت Puck مع كاش محلي", style = MaterialTheme.typography.labelSmall, color = textColors.secondary)
+                }
+                Switch(
+                    checked = settings.smartAdvisorVoiceReplyEnabled,
+                    onCheckedChange = onToggleSmartAdvisorVoiceReply,
+                    colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = accent.primary),
+                    modifier = Modifier.testTag("settings_smart_advisor_voice_switch")
                 )
             }
 

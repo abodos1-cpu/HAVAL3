@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -14,16 +15,21 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -68,23 +74,34 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import com.example.data.advisor.AdvisorActionType
 import com.example.data.advisor.PendingAdvisorCallConfirmation
 import com.example.data.advisor.ProactiveAdvisorAlert
@@ -140,6 +157,7 @@ fun ProactiveAdvisorCardOverlay(
                 ProactiveAlertKind.MORNING_BRIEFING -> Icons.Rounded.WbSunny
                 ProactiveAlertKind.WEATHER_SHIFT -> Icons.Rounded.Cloud
                 ProactiveAlertKind.THERMAL_WARNING -> Icons.Rounded.WarningAmber
+                ProactiveAlertKind.LOW_TIRE_PRESSURE -> Icons.Rounded.TireRepair
                 ProactiveAlertKind.NEW_DTC_FAULT -> Icons.Rounded.Build
                 ProactiveAlertKind.CONTINUOUS_DRIVING_REST -> Icons.Rounded.Coffee
             }
@@ -342,6 +360,150 @@ fun FloatingVoiceCopilotButton(
                     tint = ringColor,
                     modifier = Modifier.size(25.dp)
                 )
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen non-blocking overlay that lets the user freely drag the floating Smart Advisor
+ * mic button anywhere on screen by finger, clamps it safely within bounds, and persists its
+ * normalized (xFrac, yFrac) position while keeping single-tap activation instant.
+ */
+@Composable
+fun DraggableFloatingVoiceCopilotOverlay(
+    visible: Boolean,
+    voiceState: VoiceRecognizerUiState,
+    savedXFrac: Float?,
+    savedYFrac: Float?,
+    onCommitPosition: (Float, Float) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val parentIsRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val currentOnCommit by rememberUpdatedState(onCommitPosition)
+
+    // Force LTR coordinate space on BoxWithConstraints itself so Alignment.TopStart is physical (0,0)
+    // and IntOffset(topLeftX, topLeftY) + finger drag deltas align 1:1 without RTL double-offsetting.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BoxWithConstraints(
+            modifier = modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopStart
+        ) {
+            val density = LocalDensity.current
+            val maxWpx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val maxHpx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+            val buttonSizeDp = 60.dp
+            val buttonSizePx = with(density) { buttonSizeDp.toPx() }
+            val halfBtnPx = buttonSizePx / 2f
+            val safeEdgePx = with(density) { 8.dp.toPx() }
+            val defaultStartPx = with(density) { 14.dp.toPx() }
+            val defaultBottomPx = with(density) { 86.dp.toPx() }
+
+            val minCenterX = (halfBtnPx + safeEdgePx).coerceAtMost(maxWpx / 2f)
+            val maxCenterX = (maxWpx - halfBtnPx - safeEdgePx).coerceAtLeast(minCenterX)
+            val minCenterY = (halfBtnPx + safeEdgePx).coerceAtMost(maxHpx / 2f)
+            val maxCenterY = (maxHpx - halfBtnPx - safeEdgePx).coerceAtLeast(minCenterY)
+
+            val defaultCenterX = if (parentIsRtl) {
+                (maxWpx - defaultStartPx - halfBtnPx).coerceIn(minCenterX, maxCenterX)
+            } else {
+                (defaultStartPx + halfBtnPx).coerceIn(minCenterX, maxCenterX)
+            }
+            val defaultCenterY = (maxHpx - defaultBottomPx - halfBtnPx).coerceIn(minCenterY, maxCenterY)
+
+            val resolvedXFrac = savedXFrac ?: (defaultCenterX / maxWpx)
+            val resolvedYFrac = savedYFrac ?: (defaultCenterY / maxHpx)
+
+            var liveXFrac by remember(savedXFrac, if (savedXFrac == null) maxWpx else 0f) {
+                mutableFloatStateOf(resolvedXFrac)
+            }
+            var liveYFrac by remember(savedYFrac, if (savedYFrac == null) maxHpx else 0f) {
+                mutableFloatStateOf(resolvedYFrac)
+            }
+            var isDragging by remember { mutableStateOf(false) }
+
+            val centerXpx = (liveXFrac * maxWpx).coerceIn(minCenterX, maxCenterX)
+            val centerYpx = (liveYFrac * maxHpx).coerceIn(minCenterY, maxCenterY)
+            val topLeftX = (centerXpx - halfBtnPx).roundToInt()
+            val topLeftY = (centerYpx - halfBtnPx).roundToInt()
+
+            val dragScale by animateFloatAsState(
+                targetValue = if (isDragging) 1.12f else 1f,
+                animationSpec = tween(durationMillis = 120),
+                label = "floating_advisor_drag_scale"
+            )
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(topLeftX, topLeftY) }
+            ) {
+                AnimatedVisibility(
+                    visible = visible,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    FloatingVoiceCopilotButton(
+                        voiceState = voiceState,
+                        onClick = onClick,
+                        modifier = Modifier
+                            .scale(dragScale)
+                            .pointerInput(maxWpx, maxHpx) {
+                                val touchSlop = viewConfiguration.touchSlop
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(
+                                        requireUnconsumed = false,
+                                        pass = PointerEventPass.Initial
+                                    )
+                                    var totalDx = 0f
+                                    var totalDy = 0f
+                                    var draggingStarted = false
+                                    try {
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            val activeChange = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull { it.pressed }
+                                            if (activeChange != null && activeChange.pressed) {
+                                                val delta = activeChange.positionChange()
+                                                if (!draggingStarted) {
+                                                    totalDx += delta.x
+                                                    totalDy += delta.y
+                                                    if (hypot(totalDx, totalDy) > touchSlop) {
+                                                        draggingStarted = true
+                                                        isDragging = true
+                                                        val nextX = (liveXFrac * maxWpx + totalDx)
+                                                            .coerceIn(minCenterX, maxCenterX)
+                                                        val nextY = (liveYFrac * maxHpx + totalDy)
+                                                            .coerceIn(minCenterY, maxCenterY)
+                                                        liveXFrac = nextX / maxWpx
+                                                        liveYFrac = nextY / maxHpx
+                                                        activeChange.consume()
+                                                    }
+                                                } else {
+                                                    if (delta != Offset.Zero) {
+                                                        val nextX = (liveXFrac * maxWpx + delta.x)
+                                                            .coerceIn(minCenterX, maxCenterX)
+                                                        val nextY = (liveYFrac * maxHpx + delta.y)
+                                                            .coerceIn(minCenterY, maxCenterY)
+                                                        liveXFrac = nextX / maxWpx
+                                                        liveYFrac = nextY / maxHpx
+                                                    }
+                                                    activeChange.consume()
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    } finally {
+                                        if (draggingStarted) {
+                                            isDragging = false
+                                            val finalX = (liveXFrac * maxWpx).coerceIn(minCenterX, maxCenterX) / maxWpx
+                                            val finalY = (liveYFrac * maxHpx).coerceIn(minCenterY, maxCenterY) / maxHpx
+                                            currentOnCommit(finalX, finalY)
+                                        }
+                                    }
+                                }
+                            }
+                    )
+                }
             }
         }
     }

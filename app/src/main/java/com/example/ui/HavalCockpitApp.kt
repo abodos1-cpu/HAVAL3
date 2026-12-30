@@ -1383,30 +1383,27 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             )
                         }
 
-                        AnimatedVisibility(
+                        com.example.ui.components.DraggableFloatingVoiceCopilotOverlay(
                             visible = !isInteractiveTourOpen &&
                                 !isTapExplainModeOpen &&
                                 !isEditLayoutMode &&
                                 !isOffRoadModeOpen &&
                                 currentDestination == CockpitDestination.COCKPIT,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .padding(bottom = 86.dp, start = 14.dp)
-                                .zIndex(92f)
-                        ) {
-                            com.example.ui.components.FloatingVoiceCopilotButton(
-                                voiceState = voiceRecognizerState,
-                                onClick = {
-                                    if (voiceRecognizerState is com.example.data.audio.VoiceRecognizerUiState.Listening) {
-                                        viewModel.stopVoiceCopilotListening()
-                                    } else {
-                                        requestMicAndListenAction(true)
-                                    }
+                            voiceState = voiceRecognizerState,
+                            savedXFrac = state.settings.floatingAdvisorPosXFrac,
+                            savedYFrac = state.settings.floatingAdvisorPosYFrac,
+                            onCommitPosition = viewModel::setFloatingAdvisorPosition,
+                            onClick = {
+                                if (voiceRecognizerState is com.example.data.audio.VoiceRecognizerUiState.Listening) {
+                                    viewModel.stopVoiceCopilotListening()
+                                } else {
+                                    requestMicAndListenAction(true)
                                 }
-                            )
-                        }
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(92f)
+                        )
 
                         AnimatedVisibility(
                             visible = state.settings.helpInquiryBadgeEnabled &&
@@ -1644,6 +1641,7 @@ private fun CockpitCustomizationTabHost(
         onTriggerTestSmartBanner = { viewModel.showNextSmartBannerNow(preferAiIfOnline = false) },
         onToggleSmartTips = viewModel::setSmartTipsEnabled,
         onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
+        onToggleSmartAdvisorVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
         onSmartIntervalChange = viewModel::setSmartTipsAutoIntervalMinutes,
         onToggleAthkarStartup = viewModel::setAthkarStartupEnabled,
         onToggleAthkarScreenAudio = viewModel::setAthkarScreenToggleAudioEnabled,

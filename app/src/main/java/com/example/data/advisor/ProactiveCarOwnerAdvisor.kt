@@ -1,5 +1,6 @@
 package com.example.data.advisor
 
+import com.example.data.audio.PuckVoiceClip
 import com.example.data.weather.WeatherService
 import com.example.data.weather.WeatherUiState
 import java.util.Calendar
@@ -40,6 +41,7 @@ enum class ProactiveAlertKind(val badgeAr: String) {
     MORNING_BRIEFING("تقرير بداية التشغيل"),
     WEATHER_SHIFT("تغيّر جوي متوقع"),
     THERMAL_WARNING("تنبيه حرارة السيارة"),
+    LOW_TIRE_PRESSURE("تنبيه ضغط الإطارات"),
     NEW_DTC_FAULT("كود عطل OBD2 جديد"),
     CONTINUOUS_DRIVING_REST("توصية استراحة القيادة")
 }
@@ -54,7 +56,9 @@ data class ProactiveAdvisorAlert(
     val suggestedActionType: AdvisorActionType,
     val suggestedActionParams: Map<String, String> = emptyMap(),
     val isUrgent: Boolean = false,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val puckClip: PuckVoiceClip? = null,
+    val speakDynamicAfterClip: Boolean = false
 )
 
 data class MaintenanceDueSnapshot(
@@ -220,7 +224,9 @@ class ProactiveCarOwnerAdvisor {
             suggestedActionParams = actionParams,
             isUrgent = topDueMaint != null && topDueMaint.remainingKm <= 0.0 ||
                 input.urgentDocuments.any { it.status == DocumentExpiryStatus.EXPIRED },
-            createdAtMillis = input.nowMillis
+            createdAtMillis = input.nowMillis,
+            puckClip = PuckVoiceClip.WELCOME,
+            speakDynamicAfterClip = true
         )
     }
 
@@ -323,6 +329,12 @@ class ProactiveCarOwnerAdvisor {
         lastWeatherShiftSignature = signature
         markEmitted(ProactiveAlertKind.WEATHER_SHIFT, nowMillis)
 
+        val matchedWeatherClip = when {
+            isRainOrStorm -> PuckVoiceClip.RAIN_ALERT
+            isStrongWind -> PuckVoiceClip.DUST_ALERT
+            else -> null
+        }
+
         return ProactiveAdvisorAlert(
             id = "weather_shift_$nowMillis",
             kind = ProactiveAlertKind.WEATHER_SHIFT,
@@ -333,7 +345,9 @@ class ProactiveCarOwnerAdvisor {
             suggestedActionType = actionType,
             suggestedActionParams = actionParams,
             isUrgent = isRainOrStorm || isFog || isStrongWind || isExtremeHeat,
-            createdAtMillis = nowMillis
+            createdAtMillis = nowMillis,
+            puckClip = matchedWeatherClip,
+            speakDynamicAfterClip = false
         )
     }
 
@@ -380,7 +394,39 @@ class ProactiveCarOwnerAdvisor {
             suggestedActionLabelAr = "فحص أعطال OBD2",
             suggestedActionType = AdvisorActionType.RUN_OBD_SCAN,
             isUrgent = true,
-            createdAtMillis = nowMillis
+            createdAtMillis = nowMillis,
+            puckClip = PuckVoiceClip.ENGINE_HOT,
+            speakDynamicAfterClip = false
+        )
+    }
+
+    /**
+     * Emits a proactive low tire pressure alert paired with the instant offline Puck voice clip
+     * (`voice_puck_tire_low`) and a one-tap nearest tire shop navigation button.
+     */
+    fun evaluateLowTireEvent(
+        lowTiresSummaryAr: String,
+        minTirePsi: Int,
+        isLiveOrDemo: Boolean,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ProactiveAdvisorAlert? {
+        if (!isLiveOrDemo || lowTiresSummaryAr.isBlank() || minTirePsi <= 0) return null
+        if (isOnCooldown(ProactiveAlertKind.LOW_TIRE_PRESSURE, nowMillis, TIRE_COOLDOWN_MS)) return null
+
+        markEmitted(ProactiveAlertKind.LOW_TIRE_PRESSURE, nowMillis)
+        return ProactiveAdvisorAlert(
+            id = "tire_low_$nowMillis",
+            kind = ProactiveAlertKind.LOW_TIRE_PRESSURE,
+            titleAr = "تنبيه انخفاض ضغط الإطارات ($minTirePsi PSI)",
+            bodyAr = "تم رصد انخفاض هواء في: $lowTiresSummaryAr. خفّف السرعة وتوجّه لأقرب بنشر لفحص وتعبئة الكفرات.",
+            spokenSummaryAr = "تنبيه مهم: ضغط أحد الإطارات منخفض إلى $minTirePsi. خفف السرعة وتوجه لأقرب بنشر.",
+            suggestedActionLabelAr = "أقرب بنشر كفرات",
+            suggestedActionType = AdvisorActionType.NAVIGATE_MAPS,
+            suggestedActionParams = mapOf("query" to "أقرب بنشر كفرات"),
+            isUrgent = true,
+            createdAtMillis = nowMillis,
+            puckClip = PuckVoiceClip.TIRE_LOW,
+            speakDynamicAfterClip = false
         )
     }
 
@@ -515,6 +561,7 @@ class ProactiveCarOwnerAdvisor {
         private const val WEATHER_SHIFT_COOLDOWN_MS = 35L * 60L * 1_000L
         private const val WEATHER_MIN_GAP_MS = 10L * 60L * 1_000L
         private const val THERMAL_COOLDOWN_MS = 10L * 60L * 1_000L
+        private const val TIRE_COOLDOWN_MS = 10L * 60L * 1_000L
         private const val DTC_COOLDOWN_MS = 15L * 60L * 1_000L
     }
 }

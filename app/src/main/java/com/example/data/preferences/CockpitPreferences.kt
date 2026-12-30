@@ -291,7 +291,6 @@ val DEFAULT_HOME_MIDDLE_WIDGETS_ORDER = listOf(
 
 val DEFAULT_TOP_BAR_ICONS_ORDER = listOf(
     "layout_editor",
-    "dimensions",
     "compass",
     "connectivity",
     "mini_map"
@@ -315,6 +314,8 @@ fun clampMiddleWidgetScale(value: Float, widgetKey: String? = null): Float =
     )
 fun clampFreeWidgetOffsetFrac(value: Float): Float =
     finiteFloat(value, 0.50f).coerceIn(-0.65f, 1.65f)
+fun clampFloatingAdvisorPosFrac(value: Float, fallback: Float = 0.08f): Float =
+    finiteFloat(value, fallback).coerceIn(0.03f, 0.97f)
 
 fun resolveDefaultMiddleWidgetPosition(widgetKey: String, isWide: Boolean): Pair<Float, Float> {
     return if (isWide) {
@@ -504,7 +505,7 @@ data class CockpitSettings(
     val showTopLayoutEditor: Boolean = true,
     val showTopCompass: Boolean = true,
     val showTopWeather: Boolean = true,
-    val showTopDimensions: Boolean = true,
+    val showTopDimensions: Boolean = false,
     val showTopConnectivity: Boolean = true,
     val showTopMiniMap: Boolean = true,
     val gpsAutoSpeedLimit: Boolean = true,
@@ -630,7 +631,9 @@ data class CockpitSettings(
     val helpInquiryBadgeEnabled: Boolean = false,
     val periodicTipsLastRefreshMillis: Long = 0L,
     val periodicTipsVehicleKey: String = "",
-    val periodicTipsModelUsed: String = ""
+    val periodicTipsModelUsed: String = "",
+    val floatingAdvisorPosXFrac: Float? = null,
+    val floatingAdvisorPosYFrac: Float? = null
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -845,6 +848,8 @@ class CockpitPreferencesRepository(private val context: Context) {
         val ROAD_HAZARD_BACK_OFFSET_ENABLED = booleanPreferencesKey("road_hazard_back_offset_enabled")
         val INTERACTIVE_TOUR_COMPLETED = booleanPreferencesKey("interactive_tour_completed")
         val HELP_INQUIRY_BADGE_ENABLED = booleanPreferencesKey("help_inquiry_badge_enabled")
+        val FLOATING_ADVISOR_POS_X = floatPreferencesKey("floating_advisor_pos_x")
+        val FLOATING_ADVISOR_POS_Y = floatPreferencesKey("floating_advisor_pos_y")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1024,7 +1029,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             showTopLayoutEditor = prefs[Keys.SHOW_TOP_LAYOUT_EDITOR] ?: true,
             showTopCompass = prefs[Keys.SHOW_TOP_COMPASS] ?: true,
             showTopWeather = prefs[Keys.SHOW_TOP_WEATHER] ?: true,
-            showTopDimensions = prefs[Keys.SHOW_TOP_DIMENSIONS] ?: true,
+            showTopDimensions = prefs[Keys.SHOW_TOP_DIMENSIONS] ?: false,
             showTopConnectivity = prefs[Keys.SHOW_TOP_CONNECTIVITY] ?: true,
             showTopMiniMap = prefs[Keys.SHOW_TOP_MINI_MAP] ?: true,
             gpsAutoSpeedLimit = prefs[Keys.GPS_AUTO_SPEED_LIMIT] ?: true,
@@ -1177,7 +1182,13 @@ class CockpitPreferencesRepository(private val context: Context) {
             roadHazardVoiceEnabled = prefs[Keys.ROAD_HAZARD_VOICE_ENABLED] ?: true,
             roadHazardBackOffsetEnabled = prefs[Keys.ROAD_HAZARD_BACK_OFFSET_ENABLED] ?: true,
             interactiveTourCompleted = prefs[Keys.INTERACTIVE_TOUR_COMPLETED] ?: false,
-            helpInquiryBadgeEnabled = prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] ?: false
+            helpInquiryBadgeEnabled = prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] ?: false,
+            floatingAdvisorPosXFrac = prefs[Keys.FLOATING_ADVISOR_POS_X]?.takeIf { it.isFinite() }?.let {
+                clampFloatingAdvisorPosFrac(it, 0.08f)
+            },
+            floatingAdvisorPosYFrac = prefs[Keys.FLOATING_ADVISOR_POS_Y]?.takeIf { it.isFinite() }?.let {
+                clampFloatingAdvisorPosFrac(it, 0.80f)
+            }
         )
     }
 
@@ -1520,6 +1531,15 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setFloatingAdvisorPosition(xFrac: Float, yFrac: Float) {
+        val sx = clampFloatingAdvisorPosFrac(xFrac, 0.08f)
+        val sy = clampFloatingAdvisorPosFrac(yFrac, 0.80f)
+        updatePrefs { prefs ->
+            prefs[Keys.FLOATING_ADVISOR_POS_X] = sx
+            prefs[Keys.FLOATING_ADVISOR_POS_Y] = sy
+        }
+    }
+
     suspend fun setHomeWidgetVisible(widgetKey: String, visible: Boolean) {
         updatePrefs { prefs ->
             when (widgetKey) {
@@ -1580,6 +1600,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs.remove(Keys.POS_OFFROAD_MODE_Y)
             prefs.remove(Keys.POS_ROAD_HAZARD_X)
             prefs.remove(Keys.POS_ROAD_HAZARD_Y)
+            prefs.remove(Keys.FLOATING_ADVISOR_POS_X)
+            prefs.remove(Keys.FLOATING_ADVISOR_POS_Y)
             prefs[Keys.SHOW_HOME_VEHICLE_HERO] = true
             prefs[Keys.SHOW_HOME_SPEEDOMETER] = true
             prefs[Keys.SHOW_HOME_PRAYER_WIDGET] = true
@@ -1607,7 +1629,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.SHOW_TOP_LAYOUT_EDITOR] = true
             prefs[Keys.SHOW_TOP_COMPASS] = true
             prefs[Keys.SHOW_TOP_WEATHER] = true
-            prefs[Keys.SHOW_TOP_DIMENSIONS] = true
+            prefs[Keys.SHOW_TOP_DIMENSIONS] = false
             prefs[Keys.SHOW_TOP_CONNECTIVITY] = true
             prefs[Keys.SHOW_TOP_MINI_MAP] = true
         }

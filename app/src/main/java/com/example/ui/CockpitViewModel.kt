@@ -39,8 +39,10 @@ import com.example.data.backup.CockpitBackupManager
 import com.example.ui.components.VinDecodeUiState
 import com.example.data.apps.DeviceAppsLoader
 import com.example.data.apps.InstalledAppInfo
+import com.example.data.audio.AdvisorVoiceEngine
 import com.example.data.audio.AthkarVoicePlayer
 import com.example.data.audio.CarAudioEngine
+import com.example.data.audio.PuckVoiceClip
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
 import com.example.data.audio.RoadHazardVoiceAnnouncer
@@ -391,6 +393,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         isAthkarBusy = { athkarVoicePlayer.isCurrentlyPlaying() },
         onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
     )
+    private val advisorVoiceEngine = AdvisorVoiceEngine(
+        context = application,
+        scope = viewModelScope,
+        isOnline = { connectivityMonitor.state.value.isInternetConnected },
+        isAthkarBusy = { athkarVoicePlayer.isCurrentlyPlaying() },
+        onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
+    )
     private val screenPowerReceiver = ScreenPowerStateReceiver(
         context = application,
         onScreenOn = { scheduleScreenTurnedOnAthkar() },
@@ -505,7 +514,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         },
         onTiltDangerAlert = { kind ->
             if (kind != TiltDangerKind.NONE) {
-                roadHazardVoiceAnnouncer.announceRolloverDanger(kind.spokenAlertAr)
+                advisorVoiceEngine.playBundledClip(
+                    clip = PuckVoiceClip.ROLLOVER_DANGER,
+                    fallbackSpokenTextAr = kind.spokenAlertAr,
+                    allowOverAthkar = true
+                )
             }
         }
     )
@@ -1197,6 +1210,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     if (key != dismissedTireAlertKey) {
                         tirePressureAlertActiveFlow.value = true
                         startContinuousTireAlarm()
+                        val minLowPsi = lowTires.minOf { it.pressurePsi }
+                        val lowTireAlert = proactiveCarOwnerAdvisor.evaluateLowTireEvent(
+                            lowTiresSummaryAr = lowTireAlertSummaryFlow.value,
+                            minTirePsi = minLowPsi,
+                            isLiveOrDemo = telemetry.hasLiveTpms || telemetry.isObdConnected || telemetry.isDemoSimulationActive
+                        )
+                        if (lowTireAlert != null) {
+                            emitProactiveAlert(lowTireAlert, autoSpeakIfEnabled = true)
+                        }
                     }
                 } else {
                     if (tires.all { it.pressurePsi >= 30 } || thresholds.sandTireModeEnabled) {
@@ -1588,6 +1610,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun setMiddleWidgetPosition(widgetKey: String, xFrac: Float, yFrac: Float) {
         viewModelScope.launch { prefsRepo.setMiddleWidgetPosition(widgetKey, xFrac, yFrac) }
+    }
+
+    fun setFloatingAdvisorPosition(xFrac: Float, yFrac: Float) {
+        viewModelScope.launch { prefsRepo.setFloatingAdvisorPosition(xFrac, yFrac) }
     }
 
     fun bringMiddleWidgetToFront(widgetKey: String) {
@@ -3408,7 +3434,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         if (autoSpeakIfEnabled && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-            roadHazardVoiceAnnouncer.speakAdvisorResponse(alert.spokenSummaryAr)
+            advisorVoiceEngine.speakAlertOrText(
+                spokenTextAr = alert.spokenSummaryAr,
+                bundledClip = alert.puckClip,
+                speakDynamicAfterClip = alert.speakDynamicAfterClip
+            )
         }
     }
 
@@ -3418,19 +3448,25 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun speakProactiveAlert(alert: ProactiveAdvisorAlert) {
-        roadHazardVoiceAnnouncer.speakAdvisorResponse(alert.spokenSummaryAr)
+        advisorVoiceEngine.speakAlertOrText(
+            spokenTextAr = alert.spokenSummaryAr,
+            bundledClip = alert.puckClip,
+            speakDynamicAfterClip = alert.speakDynamicAfterClip
+        )
     }
 
     fun speakAdvisorText(textAr: String) {
-        roadHazardVoiceAnnouncer.speakAdvisorResponse(textAr)
+        advisorVoiceEngine.speakText(textAr)
     }
 
     fun stopAdvisorSpeech() {
+        advisorVoiceEngine.stop()
         roadHazardVoiceAnnouncer.stopAdvisorSpeech()
     }
 
     fun setSmartAdvisorVoiceReplyEnabled(enabled: Boolean) {
         if (!enabled) {
+            advisorVoiceEngine.stop()
             roadHazardVoiceAnnouncer.stopAdvisorSpeech()
         }
         viewModelScope.launch { prefsRepo.setSmartAdvisorVoiceReplyEnabled(enabled) }
@@ -3450,6 +3486,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun startVoiceCopilotListening(openDialog: Boolean = true) {
+        advisorVoiceEngine.stop()
         roadHazardVoiceAnnouncer.stopAdvisorSpeech()
         if (openDialog) {
             isSmartLibraryOpenFlow.value = true
@@ -3529,7 +3566,11 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             actionStatusAr = "تقرير فوري شامل لسيارتك"
         )
         if (autoSpeak && current.settings.smartAdvisorVoiceReplyEnabled) {
-            roadHazardVoiceAnnouncer.speakAdvisorResponse(report.spokenSummaryAr)
+            advisorVoiceEngine.speakAlertOrText(
+                spokenTextAr = report.spokenSummaryAr,
+                bundledClip = report.puckClip,
+                speakDynamicAfterClip = true
+            )
         }
     }
 
@@ -3548,7 +3589,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 actionStatusAr = "جاري التحديث"
             )
             if (autoSpeak && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-                roadHazardVoiceAnnouncer.speakAdvisorResponse(msg)
+                advisorVoiceEngine.speakText(msg)
             }
             return
         }
@@ -3565,7 +3606,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             actionStatusAr = "توقعات الـ 6 ساعات القادمة"
         )
         if (autoSpeak && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-            roadHazardVoiceAnnouncer.speakAdvisorResponse(reply)
+            advisorVoiceEngine.speakText(reply)
         }
     }
 
@@ -3596,7 +3637,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     actionStatusAr = status
                 )
                 if (autoSpeakReply && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-                    roadHazardVoiceAnnouncer.speakAdvisorResponse(reply)
+                    advisorVoiceEngine.speakText(reply)
                 }
                 return
             }
@@ -3627,7 +3668,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     }
                     advisorCommandStateFlow.value = result.copy(actionStatusAr = actionStatus)
                     if (autoSpeakReply && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-                        roadHazardVoiceAnnouncer.speakAdvisorResponse(resp.replyAr)
+                        advisorVoiceEngine.speakText(resp.replyAr)
                     }
                 }
                 else -> {
@@ -3655,7 +3696,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             actionStatusAr = status
         )
         if (uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-            roadHazardVoiceAnnouncer.speakAdvisorResponse(ack)
+            advisorVoiceEngine.speakText(ack)
         }
     }
 
@@ -4059,6 +4100,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
         voiceCommandRecognizer.release()
+        advisorVoiceEngine.release()
         appUpdateController.release()
         athkarVoicePlayer.release()
         roadHazardVoiceAnnouncer.release()

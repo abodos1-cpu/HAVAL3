@@ -3779,6 +3779,95 @@ class ExampleUnitTest {
         assertEquals(com.example.data.advisor.AdvisorActionType.CALL_CONTACT, callCmd!!.first)
         assertEquals("أبو فهد", callCmd.second["contactName"])
     }
+
+    @Test
+    fun puckVoiceEngineCacheLruWavAndProactiveClipMappingWork() {
+        // 1. Deterministic SHA-256 cache key normalization
+        val keyA = com.example.data.audio.AdvisorVoiceEngine.computeTextCacheKey("  مرحباً بك في سيارتك!  ")
+        val keyB = com.example.data.audio.AdvisorVoiceEngine.computeTextCacheKey("مرحباً   بك في سيارتك!")
+        val keyC = com.example.data.audio.AdvisorVoiceEngine.computeTextCacheKey("نص مختلف")
+        assertEquals(64, keyA.length)
+        assertEquals(keyA, keyB)
+        assertTrue(keyA != keyC)
+
+        // 2. Sample rate parsing & PCM-16 mono -> RIFF/WAVE wrapping
+        assertEquals(24_000, com.example.data.audio.AdvisorVoiceEngine.parseSampleRateFromMime("audio/L16;codec=pcm;rate=24000"))
+        assertEquals(16_000, com.example.data.audio.AdvisorVoiceEngine.parseSampleRateFromMime("audio/pcm;rate=16000"))
+        val rawPcm = ByteArray(100) { (it % 127).toByte() }
+        val (wavBytes, wavExt) = com.example.data.audio.AdvisorVoiceEngine.preparePlayableAudioBytes(rawPcm, "audio/L16;codec=pcm;rate=24000")
+        assertEquals("wav", wavExt)
+        assertEquals(144, wavBytes.size)
+        assertEquals('R'.code.toByte(), wavBytes[0])
+        assertEquals('I'.code.toByte(), wavBytes[1])
+        assertEquals('F'.code.toByte(), wavBytes[2])
+        assertEquals('F'.code.toByte(), wavBytes[3])
+        assertEquals('W'.code.toByte(), wavBytes[8])
+        assertEquals('A'.code.toByte(), wavBytes[9])
+        assertEquals('V'.code.toByte(), wavBytes[10])
+        assertEquals('E'.code.toByte(), wavBytes[11])
+
+        // Already-encoded MP3 bytes pass through without re-wrapping
+        val fakeMp3 = byteArrayOf('I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 0x04, 0x00, 0x01, 0x02, 0x03)
+        val (mp3Out, mp3Ext) = com.example.data.audio.AdvisorVoiceEngine.preparePlayableAudioBytes(fakeMp3, "audio/mpeg")
+        assertEquals("mp3", mp3Ext)
+        assertEquals(fakeMp3.size, mp3Out.size)
+
+        // 3. LRU Cache eviction (oldest lastModified deleted first when over cap)
+        val tempDir = java.nio.file.Files.createTempDirectory("puck_cache_test").toFile()
+        try {
+            val f1 = java.io.File(tempDir, "old.wav").apply {
+                writeBytes(ByteArray(400))
+                setLastModified(1_000_000L)
+            }
+            val f2 = java.io.File(tempDir, "mid.wav").apply {
+                writeBytes(ByteArray(400))
+                setLastModified(2_000_000L)
+            }
+            val f3 = java.io.File(tempDir, "new.wav").apply {
+                writeBytes(ByteArray(400))
+                setLastModified(3_000_000L)
+            }
+            com.example.data.audio.AdvisorVoiceEngine.enforceCacheLruLimit(tempDir, maxBytes = 850L)
+            assertFalse("Expected oldest file to be evicted", f1.exists())
+            assertTrue("Expected newer files to remain", f2.exists() && f3.exists())
+        } finally {
+            tempDir.deleteRecursively()
+        }
+
+        // 4. ProactiveCarOwnerAdvisor Puck clip mappings (Welcome, Rain, Dust, Engine Hot, Tire Low)
+        val advisor = com.example.data.advisor.ProactiveCarOwnerAdvisor()
+        val t0 = 1_760_100_000_000L
+
+        val rainAlert = advisor.evaluateWeatherTransition(
+            previous = com.example.data.weather.WeatherUiState.Ready("الرياض", 29, 10, "سماء صافية", 0, true, false),
+            current = com.example.data.weather.WeatherUiState.Ready("الرياض", 25, 18, "أمطار", 63, true, false),
+            nowMillis = t0
+        )
+        assertNotNull(rainAlert)
+        assertEquals(com.example.data.audio.PuckVoiceClip.RAIN_ALERT, rainAlert!!.puckClip)
+
+        val dustAdvisor = com.example.data.advisor.ProactiveCarOwnerAdvisor()
+        val dustAlert = dustAdvisor.evaluateWeatherTransition(
+            previous = null,
+            current = com.example.data.weather.WeatherUiState.Ready("الدمام", 34, 42, "غائم جزئياً", 2, true, false, maxUpcomingWindKmh = 42),
+            nowMillis = t0
+        )
+        assertNotNull(dustAlert)
+        assertEquals(com.example.data.audio.PuckVoiceClip.DUST_ALERT, dustAlert!!.puckClip)
+
+        val hotAlert = advisor.evaluateThermalEvent(engineTempC = 109, gearboxTempC = 85, isObdOrDemoLive = true, nowMillis = t0)
+        assertNotNull(hotAlert)
+        assertEquals(com.example.data.audio.PuckVoiceClip.ENGINE_HOT, hotAlert!!.puckClip)
+
+        val tireAlert = advisor.evaluateLowTireEvent("أمامي يمين (24 PSI)", minTirePsi = 24, isLiveOrDemo = true, nowMillis = t0)
+        assertNotNull(tireAlert)
+        assertEquals(com.example.data.advisor.ProactiveAlertKind.LOW_TIRE_PRESSURE, tireAlert!!.kind)
+        assertEquals(com.example.data.audio.PuckVoiceClip.TIRE_LOW, tireAlert.puckClip)
+        assertEquals(com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS, tireAlert.suggestedActionType)
+        assertEquals("أقرب بنشر كفرات", tireAlert.suggestedActionParams["query"])
+        assertNull(advisor.evaluateLowTireEvent("أمامي يمين (24 PSI)", minTirePsi = 24, isLiveOrDemo = true, nowMillis = t0 + 60_000L))
+    }
 }
+
 
 

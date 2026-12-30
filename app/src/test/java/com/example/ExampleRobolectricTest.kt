@@ -412,4 +412,21 @@ class ExampleRobolectricTest {
         )
         assertEquals(com.example.data.advisor.AdvisorActionType.NONE, unknownResp.actionType)
     }
+
+    @Test
+    fun bundledPuckVoiceRawResourcesOpenCleanly() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clips = com.example.data.audio.PuckVoiceClip.entries
+        assertEquals(6, clips.size)
+        for (clip in clips) {
+            val afd = context.resources.openRawResourceFd(clip.rawResId)
+            assertTrue("Expected raw clip ${clip.rawName} to exist", afd != null)
+            afd.use { descriptor ->
+                assertTrue(
+                    "Expected ${clip.rawName} size >= 20KB, got ${descriptor.length}",
+                    descriptor.length >= 20_000L
+                )
+            }
+        }
+    }
 }

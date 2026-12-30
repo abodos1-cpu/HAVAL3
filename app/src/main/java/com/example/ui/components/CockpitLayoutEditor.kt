@@ -566,12 +566,13 @@ fun CockpitLayoutEditorContent(
                 )
                 val topMeta = mapOf(
                     "layout_editor" to Triple("زر الواجهة في الشريط العلوي", Icons.Rounded.DashboardCustomize, settings.showTopLayoutEditor),
-                    "dimensions" to Triple("زر أبعاد الشاشة", Icons.Rounded.AspectRatio, settings.showTopDimensions),
                     "compass" to Triple("البوصلة المباشرة", Icons.Rounded.Explore, settings.showTopCompass),
                     "connectivity" to Triple("GPS والإنترنت والبلوتوث", Icons.Rounded.GpsFixed, settings.showTopConnectivity),
                     "mini_map" to Triple("أيقونة الخريطة المصغرة العائمة", Icons.Rounded.Navigation, settings.showTopMiniMap)
                 )
-                val orderedTop = (settings.topBarIconsOrder + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in settings.topBarIconsOrder }).distinct()
+                val orderedTop = (settings.topBarIconsOrder + DEFAULT_TOP_BAR_ICONS_ORDER.filterNot { it in settings.topBarIconsOrder })
+                    .filterNot { it == "dimensions" }
+                    .distinct()
                 orderedTop.forEachIndexed { idx, key ->
                     val meta = topMeta[key] ?: return@forEachIndexed
                     LayoutToggleRow(
