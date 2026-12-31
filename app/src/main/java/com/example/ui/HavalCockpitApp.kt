@@ -108,10 +108,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     // Collect high-frequency flows as State<T> WITHOUT reading .value in HavalCockpitApp
     // so speed, RPM, compass, and clock updates only recompose leaf views that invoke the providers.
     val liveSpeedState = viewModel.liveSpeedKmhFlow.collectAsStateWithLifecycle()
+    val liveRawObdSpeedState = viewModel.liveRawObdSpeedKmhFlow.collectAsStateWithLifecycle()
     val liveRpmState = viewModel.liveRpmFlow.collectAsStateWithLifecycle()
     val liveCompassState = viewModel.liveCompassBearingFlow.collectAsStateWithLifecycle()
     val liveClockState = viewModel.liveClockDateFlow.collectAsStateWithLifecycle()
     val speedKmhProvider = remember(liveSpeedState) { { liveSpeedState.value } }
+    val rawObdSpeedKmhProvider = remember(liveRawObdSpeedState) { { liveRawObdSpeedState.value } }
     val rpmProvider = remember(liveRpmState) { { liveRpmState.value } }
     val compassBearingProvider = remember(liveCompassState) { { liveCompassState.value } }
     val clockDateProvider = remember(liveClockState) { { liveClockState.value } }
@@ -122,6 +124,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val obdDtcScanState by viewModel.obdDtcScanState.collectAsStateWithLifecycle()
     val obdDtcClearState by viewModel.obdDtcClearState.collectAsStateWithLifecycle()
     val obdDtcAiExplainState by viewModel.obdDtcAiExplainState.collectAsStateWithLifecycle()
+    val gearboxDiagnosticState by viewModel.gearboxDiagnosticState.collectAsStateWithLifecycle()
     val backupRestoreState by viewModel.backupRestoreState.collectAsStateWithLifecycle()
     val roadHazards by viewModel.roadHazards.collectAsStateWithLifecycle()
     val activeRoadHazardAlert by viewModel.activeRoadHazardAlert.collectAsStateWithLifecycle()
@@ -1055,6 +1058,12 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onOpenObdDevicePicker = openObdPickerWithPermission,
                                             onAutoConnectObdNow = viewModel::autoConnectObdNow,
                                             onDisconnectObd = viewModel::disconnectObd,
+                                            gearboxDiagnosticState = gearboxDiagnosticState,
+                                            onDiagnoseGearboxTemp = viewModel::diagnoseGearboxTempSensor,
+                                            rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+                                            onSpeedCalibrationPercentChange = viewModel::setSpeedCalibrationPercent,
+                                            onSpeedCalibrationOffsetChange = viewModel::setSpeedCalibrationOffsetKmh,
+                                            onResetSpeedCalibration = viewModel::resetSpeedCalibration,
                                             onOpenDtcScanner = { showObdDtcDialog = true },
                                             onOpenOffRoadMode = { isOffRoadModeOpen = true },
                                             speedKmhProvider = speedKmhProvider,
@@ -1069,6 +1078,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             state = state,
                                             solarDisplayState = solarDisplayState,
                                             viewModel = viewModel,
+                                            gearboxDiagnosticState = gearboxDiagnosticState,
+                                            rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+                                            calibratedSpeedKmhProvider = speedKmhProvider,
                                             screenMetrics = metricsInfo,
                                             selectedSection = customizationSection,
                                             onSelectSection = { customizationSection = it },
@@ -1614,6 +1626,9 @@ private fun CockpitCustomizationTabHost(
     state: CockpitUiState,
     solarDisplayState: SolarDisplayState,
     viewModel: CockpitViewModel,
+    gearboxDiagnosticState: com.example.data.telemetry.GearboxDiagnosticUiState,
+    rawObdSpeedKmhProvider: () -> Int?,
+    calibratedSpeedKmhProvider: () -> Int,
     screenMetrics: ScreenMetricsInfo,
     selectedSection: CustomizationSection,
     onSelectSection: (CustomizationSection) -> Unit,
@@ -1710,6 +1725,13 @@ private fun CockpitCustomizationTabHost(
         onOpenObdDevicePicker = onOpenObdDevicePicker,
         onAutoConnectObdNow = viewModel::autoConnectObdNow,
         onDisconnectObd = viewModel::disconnectObd,
+        gearboxDiagnosticState = gearboxDiagnosticState,
+        onDiagnoseGearboxTemp = viewModel::diagnoseGearboxTempSensor,
+        rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+        calibratedSpeedKmhProvider = calibratedSpeedKmhProvider,
+        onSpeedCalibrationPercentChange = viewModel::setSpeedCalibrationPercent,
+        onSpeedCalibrationOffsetChange = viewModel::setSpeedCalibrationOffsetKmh,
+        onResetSpeedCalibration = viewModel::resetSpeedCalibration,
         appUpdateState = state.appUpdate.checkState,
         apkInstallState = state.appUpdate.installState,
         onCheckAndInstallOneTap = {

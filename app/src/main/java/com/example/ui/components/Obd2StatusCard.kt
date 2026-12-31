@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CockpitSettings
+import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdConnectionStatus
 import com.example.data.telemetry.ObdDeviceCandidate
@@ -88,6 +89,13 @@ fun Obd2ConnectionCard(
     onOpenDevicePicker: () -> Unit,
     onAutoConnectNow: () -> Unit,
     onDisconnect: () -> Unit,
+    gearboxDiagnosticState: GearboxDiagnosticUiState = GearboxDiagnosticUiState.Idle,
+    onDiagnoseGearboxTemp: () -> Unit = {},
+    rawObdSpeedKmhProvider: () -> Int? = { obdSnapshot.speedKmh },
+    calibratedSpeedKmhProvider: () -> Int = { obdSnapshot.speedKmh ?: 0 },
+    onSpeedCalibrationPercentChange: (Float) -> Unit = {},
+    onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
+    onResetSpeedCalibration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -306,6 +314,23 @@ fun Obd2ConnectionCard(
                     }
                 }
             }
+
+            ObdGearboxDiagnosticSection(
+                settings = settings,
+                obdSnapshot = obdSnapshot,
+                diagnosticState = gearboxDiagnosticState,
+                onDiagnoseGearboxTemp = onDiagnoseGearboxTemp
+            )
+
+            ObdSpeedCalibrationSection(
+                settings = settings,
+                isObdConnected = obdSnapshot.isConnected,
+                rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+                calibratedSpeedKmhProvider = calibratedSpeedKmhProvider,
+                onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
+                onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
+                onResetSpeedCalibration = onResetSpeedCalibration
+            )
         }
     }
 }

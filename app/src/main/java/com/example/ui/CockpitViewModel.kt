@@ -78,6 +78,7 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.telemetry.BluetoothTiltDeviceItem
 import com.example.data.telemetry.BluetoothTiltSensorManager
 import com.example.data.telemetry.BluetoothTiltSensorState
+import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.HavalTerrainId
 import com.example.data.telemetry.InclinometerCalibrationState
 import com.example.data.telemetry.InclinometerMountMode
@@ -385,7 +386,19 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val weatherService = WeatherService()
     private val audioEngine = CarAudioEngine(application, viewModelScope)
     private val connectivityMonitor = SystemConnectivityMonitor(application)
-    private val obd2Manager = Obd2Manager(application, viewModelScope)
+    private val obd2Manager = Obd2Manager(
+        context = application,
+        scope = viewModelScope,
+        onTcuConfigDiscovered = { header, rxFilter, pid ->
+            viewModelScope.launch(Dispatchers.IO) {
+                prefsRepo.setCachedTcuConfig(
+                    header = header,
+                    rxFilter = rxFilter,
+                    pid = pid
+                )
+            }
+        }
+    )
     private val smartAdvisorService = VehicleSmartAdvisorService(application)
     private val athkarVoicePlayer = AthkarVoicePlayer(
         context = application,
@@ -470,6 +483,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         .map { it.speedKmh }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val liveRawObdSpeedKmhFlow: StateFlow<Int?> = telemetryManager.state
+        .map { it.rawObdSpeedKmh }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val liveRpmFlow: StateFlow<Int> = telemetryManager.state
         .map { it.rpm }
         .distinctUntilChanged()
@@ -551,6 +568,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     val obdDtcClearState: StateFlow<ObdDtcClearUiState> = obdDtcClearStateFlow.asStateFlow()
     private val obdDtcAiExplainStateFlow = MutableStateFlow<ObdDtcAiExplainUiState>(ObdDtcAiExplainUiState.Idle)
     val obdDtcAiExplainState: StateFlow<ObdDtcAiExplainUiState> = obdDtcAiExplainStateFlow.asStateFlow()
+    private val gearboxDiagnosticStateFlow = MutableStateFlow<GearboxDiagnosticUiState>(GearboxDiagnosticUiState.Idle)
+    val gearboxDiagnosticState: StateFlow<GearboxDiagnosticUiState> = gearboxDiagnosticStateFlow.asStateFlow()
+    private var gearboxDiagnosticJob: Job? = null
     private val backupRestoreStateFlow = MutableStateFlow<BackupRestoreUiState>(BackupRestoreUiState.Idle)
     val backupRestoreState: StateFlow<BackupRestoreUiState> = backupRestoreStateFlow.asStateFlow()
     private val periodicTipsStateFlow = MutableStateFlow<PeriodicTipsUiState>(PeriodicTipsUiState.Idle)
@@ -830,6 +850,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         .map { tel ->
             tel.copy(
                 speedKmh = 0,
+                rawObdSpeedKmh = null,
                 rpm = 750,
                 compassBearingDeg = 0f,
                 pitchDeg = 0f,
@@ -1076,6 +1097,29 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         savedAddress = cfg.savedAddress,
                         host = cfg.host,
                         port = cfg.port
+                    )
+                }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.settingsFlow
+                .map { s -> Triple(s.cachedTcuHeader, s.cachedTcuRxFilter, s.cachedTcuPid) }
+                .distinctUntilChanged()
+                .collect { (header, rxFilter, pid) ->
+                    obd2Manager.setCachedTcuConfig(
+                        header = header,
+                        rxFilter = rxFilter,
+                        pid = pid
+                    )
+                }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { s -> s.speedCalibrationPercent to s.speedCalibrationOffsetKmh }
+                .distinctUntilChanged()
+                .collect { (percent, offsetKmh) ->
+                    telemetryManager.setSpeedCalibration(
+                        percent = percent,
+                        offsetKmh = offsetKmh
                     )
                 }
         }
@@ -2070,7 +2114,43 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun disconnectObd() {
+        gearboxDiagnosticJob?.cancel()
+        gearboxDiagnosticStateFlow.value = GearboxDiagnosticUiState.Idle
         obd2Manager.disconnect(userInitiated = true)
+    }
+
+    fun diagnoseGearboxTempSensor() {
+        gearboxDiagnosticJob?.cancel()
+        gearboxDiagnosticStateFlow.value = GearboxDiagnosticUiState.Scanning
+        gearboxDiagnosticJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = obd2Manager.diagnoseGearboxTempSensor()
+            gearboxDiagnosticStateFlow.value = result
+        }
+    }
+
+    fun setSpeedCalibrationPercent(percent: Float) {
+        val snapped = (kotlin.math.round(percent.coerceIn(-10f, 10f) * 2f) / 2f)
+        val currentOffset = uiState.value.settings.speedCalibrationOffsetKmh
+        telemetryManager.setSpeedCalibration(percent = snapped, offsetKmh = currentOffset)
+        viewModelScope.launch {
+            prefsRepo.setSpeedCalibrationPercent(snapped)
+        }
+    }
+
+    fun setSpeedCalibrationOffsetKmh(offsetKmh: Int) {
+        val clamped = offsetKmh.coerceIn(-8, 8)
+        val currentPercent = uiState.value.settings.speedCalibrationPercent
+        telemetryManager.setSpeedCalibration(percent = currentPercent, offsetKmh = clamped)
+        viewModelScope.launch {
+            prefsRepo.setSpeedCalibrationOffsetKmh(clamped)
+        }
+    }
+
+    fun resetSpeedCalibration() {
+        telemetryManager.setSpeedCalibration(percent = 0f, offsetKmh = 0)
+        viewModelScope.launch {
+            prefsRepo.resetSpeedCalibration()
+        }
     }
 
     // Quran Radio & Audio Player

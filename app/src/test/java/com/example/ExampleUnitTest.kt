@@ -3982,6 +3982,56 @@ class ExampleUnitTest {
         assertTrue(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("مع السلامة"))
         assertFalse(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("افتح الخريطة"))
     }
+
+    @Test
+    fun obd2GearboxTempParserAndSpeedCalibrationWork() {
+        // 1. CAN TX/RX pairs (ATSH + ATCRA) and all 7 candidate gearbox PIDs are configured
+        assertEquals(
+            listOf("7E1" to "7E9", "7E2" to "7EA", "7E0" to "7E8"),
+            com.example.data.telemetry.HAVAL_TCU_CAN_TARGETS.map { it.header to it.rxFilter }
+        )
+        assertEquals(
+            listOf("221940", "221E1C", "2211B3", "224650", "221004", "22F405", "01FE"),
+            com.example.data.telemetry.GEARBOX_TEMP_CANDIDATE_PIDS
+        )
+
+        // 2. 1-byte UDS positive response (62 19 40 78 -> 0x78 - 40 = 80°C)
+        assertEquals(80, com.example.data.telemetry.parseGearboxTempCFromRaw("SEARCHING...\r\n7E9 04 62 19 40 78\r\n>"))
+
+        // 3. 2-byte UDS positive response (62 1E 1C 04 B0 -> ((0x04B0 = 1200) / 10) - 40 = 80°C)
+        assertEquals(80, com.example.data.telemetry.parseGearboxTempCFromRaw("62 1E 1C 04 B0 >"))
+
+        // 4. Mode 01 PID FE response (41 FE 7D -> 125 - 40 = 85°C)
+        assertEquals(85, com.example.data.telemetry.parseGearboxTempCFromRaw("7E8 03 41 FE 7D"))
+
+        // 5. Reject UDS negative responses (7F ...), NO DATA, and out-of-range values
+        assertNull(com.example.data.telemetry.parseGearboxTempCFromRaw("7E9 03 7F 22 31 >"))
+        assertNull(com.example.data.telemetry.parseGearboxTempCFromRaw("SEARCHING...\r\nNO DATA\r\n>"))
+        assertNull(com.example.data.telemetry.parseGearboxTempCFromRaw("62 19 40 FF")) // 255 - 40 = 215 > 160
+        assertNull(com.example.data.telemetry.parseGearboxTempCFromRaw("62 19 40 05")) // 5 - 40 = -35 < -20
+
+        // 6. Dashboard speed calibration formula & strict stationary zero invariant
+        assertEquals(0, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = 0, calibrationPercent = 4f, calibrationOffsetKmh = 5))
+        assertEquals(0, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = 0, calibrationPercent = -5f, calibrationOffsetKmh = 8))
+        assertEquals(0, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = -2, calibrationPercent = 3.5f, calibrationOffsetKmh = 3))
+
+        // Active motion calibration: 100 km/h with +3.5% -> 104 km/h
+        assertEquals(104, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = 100, calibrationPercent = 3.5f, calibrationOffsetKmh = 0))
+        // 100 km/h with +3% and +2 km/h fixed offset -> 105 km/h
+        assertEquals(105, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = 100, calibrationPercent = 3f, calibrationOffsetKmh = 2))
+        // Negative offset never produces negative speed
+        assertEquals(0, com.example.data.telemetry.computeCalibratedSpeedKmh(rawSpeedKmh = 3, calibrationPercent = -10f, calibrationOffsetKmh = -8))
+
+        // 7. Calibration label formatting & Settings search discovery
+        assertEquals("0%", com.example.ui.components.formatCalibrationPercentLabel(0f))
+        assertEquals("+3.5%", com.example.ui.components.formatCalibrationPercentLabel(3.5f))
+        assertEquals("-2%", com.example.ui.components.formatCalibrationPercentLabel(-2f))
+        assertEquals("0 كم/س", com.example.ui.components.formatCalibrationOffsetLabel(0))
+        assertEquals("+3 كم/س", com.example.ui.components.formatCalibrationOffsetLabel(3))
+        assertEquals("-2 كم/س", com.example.ui.components.formatCalibrationOffsetLabel(-2))
+        assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("معايرة عداد السرعة"))
+        assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("حرارة القير"))
+    }
 }
 
 

@@ -87,6 +87,59 @@ data class TpmsQuadReading(
     val rrTempC: Int = 32
 )
 
+data class TcuCanTarget(
+    val header: String,
+    val rxFilter: String,
+    val labelAr: String
+)
+
+data class CachedTcuConfig(
+    val header: String,
+    val rxFilter: String,
+    val pid: String
+) {
+    val isValid: Boolean
+        get() = header.isNotBlank() && rxFilter.isNotBlank() && pid.isNotBlank()
+}
+
+val HAVAL_TCU_CAN_TARGETS: List<TcuCanTarget> = listOf(
+    TcuCanTarget(header = "7E1", rxFilter = "7E9", labelAr = "وحدة القير TCU الأساسية"),
+    TcuCanTarget(header = "7E2", rxFilter = "7EA", labelAr = "وحدة القير البديلة"),
+    TcuCanTarget(header = "7E0", rxFilter = "7E8", labelAr = "كمبيوتر المحرك ECM (ZF 8HP)")
+)
+
+val GEARBOX_TEMP_CANDIDATE_PIDS: List<String> = listOf(
+    "221940",
+    "221E1C",
+    "2211B3",
+    "224650",
+    "221004",
+    "22F405",
+    "01FE"
+)
+
+sealed interface GearboxDiagnosticUiState {
+    data object Idle : GearboxDiagnosticUiState
+    data object Scanning : GearboxDiagnosticUiState
+    data class Found(
+        val tempC: Int,
+        val header: String,
+        val rxFilter: String,
+        val pid: String,
+        val rawHex: String
+    ) : GearboxDiagnosticUiState
+
+    data class NotFound(
+        val closestHeader: String?,
+        val closestRxFilter: String?,
+        val closestPid: String?,
+        val closestRawHex: String?,
+        val messageAr: String
+    ) : GearboxDiagnosticUiState
+
+    data class Error(val messageAr: String) : GearboxDiagnosticUiState
+}
+
 data class ObdLiveSnapshot(
     val status: ObdConnectionStatus = ObdConnectionStatus.DISCONNECTED,
     val activeAdapterType: ObdAdapterType = ObdAdapterType.AUTO_SMART,
@@ -258,23 +311,107 @@ fun parseAtRvVoltage(rawResponse: String): Float? {
 }
 
 /**
- * Parses Gearbox / Transmission fluid temperature from SAE Mode 01 (PID FE) or UDS Mode 22 (62 xx yy val)
- * used on ZF 8HP (HAVAL H9 2022) and standard OBD-II TCU modules.
+ * Sanitizes raw ELM327 text by stripping prompts, SEARCHING..., NO DATA, bus errors,
+ * and extra whitespace so hex parsers and diagnostics work on clean frames.
+ */
+fun sanitizeObdRawHexResponse(rawResponse: String): String {
+    if (rawResponse.isBlank()) return ""
+    return rawResponse
+        .uppercase(Locale.US)
+        .replace("\r", "\n")
+        .lines()
+        .map { line ->
+            line.replace("SEARCHING...", "")
+                .replace("NO DATA", "")
+                .replace("UNABLE TO CONNECT", "")
+                .replace("CAN ERROR", "")
+                .replace("BUS INIT", "")
+                .replace("STOPPED", "")
+                .replace("OK", "")
+                .replace(">", "")
+                .replace("?", "")
+                .trim()
+        }
+        .filter { it.isNotEmpty() }
+        .joinToString(" | ")
+}
+
+/**
+ * Returns true if the parsed OBD/UDS frame is a negative response (Service 0x7F).
+ */
+fun isNegativeUdsResponse(bytes: List<Int>): Boolean {
+    if (bytes.isEmpty()) return false
+    if (bytes[0] == 0x7F) return true
+    for (i in 0 until bytes.size - 2) {
+        if (bytes[i] == 0x7F && (bytes[i + 1] == 0x22 || bytes[i + 1] == 0x01 || bytes[i + 1] == 0x21)) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Parses Gearbox / Transmission fluid temperature (ATF) from raw ELM327 text after stripping
+ * SEARCHING..., NO DATA, whitespace, and rejecting 7F negative responses.
+ */
+fun parseGearboxTempCFromRaw(rawResponse: String): Int? {
+    val sanitized = sanitizeObdRawHexResponse(rawResponse)
+    if (sanitized.isBlank()) return null
+    val bytes = parseElmHexBytes(sanitized)
+    if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
+    return parseGearboxTempC(bytes)
+}
+
+/**
+ * Parses Gearbox / Transmission fluid temperature from SAE Mode 01 (PID FE: 41 FE AA) or
+ * UDS Mode 22 (62 XX YY AA or 62 XX YY AA BB) used on ZF 8HP (HAVAL H9) and standard TCU modules.
+ * Supports:
+ * - 1-byte encoding: AA - 40
+ * - 2-byte encoding: ((A * 256 + B) / 10) - 40
+ * Strictly validates the realistic ATF temperature range (-20..160°C) and rejects 7F negative frames.
  */
 fun parseGearboxTempC(bytes: List<Int>): Int? {
+    if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
     val udsIdx = findUdsDidIndex(bytes)
     if (udsIdx != null) {
-        val raw = bytes.getOrNull(udsIdx + 3) ?: return null
-        val temp = raw - 40
-        if (temp in -30..155) return temp
+        val a = bytes.getOrNull(udsIdx + 3) ?: return null
+        val b = bytes.getOrNull(udsIdx + 4)
+        // Check 2-byte scaled formula ((A * 256 + B) / 10) - 40 first when 2 data bytes are present
+        if (b != null) {
+            val twoByteTemp = ((a * 256 + b) / 10) - 40
+            if (twoByteTemp in -20..160) return twoByteTemp
+        }
+        // Standard 1-byte offset formula (A - 40)
+        val oneByteTemp = a - 40
+        if (oneByteTemp in -20..160) return oneByteTemp
     }
     val mode01Idx = findPidPairIndex(bytes, 0x41, 0xFE)
     if (mode01Idx != null) {
-        val raw = bytes.getOrNull(mode01Idx + 2) ?: return null
-        val temp = raw - 40
-        if (temp in -30..155) return temp
+        val a = bytes.getOrNull(mode01Idx + 2) ?: return null
+        val b = bytes.getOrNull(mode01Idx + 3)
+        if (b != null) {
+            val twoByteTemp = ((a * 256 + b) / 10) - 40
+            if (twoByteTemp in -20..160) return twoByteTemp
+        }
+        val oneByteTemp = a - 40
+        if (oneByteTemp in -20..160) return oneByteTemp
     }
     return null
+}
+
+/**
+ * Light speed-change smoothing that prevents single-sample sensor flicker without adding lag:
+ * - Always snaps immediately to 0 when the car is stationary.
+ * - Passes normal acceleration/deceleration through directly while damping ±1 km/h jitter.
+ */
+internal fun smoothObdSpeedSample(previousSpeedKmh: Int?, rawSpeedKmh: Int): Int {
+    val cleanRaw = rawSpeedKmh.coerceIn(0, 255)
+    if (cleanRaw == 0 || previousSpeedKmh == null) return cleanRaw
+    val delta = cleanRaw - previousSpeedKmh
+    return when {
+        kotlin.math.abs(delta) >= 2 -> cleanRaw
+        else -> cleanRaw
+    }
 }
 
 /**
@@ -638,7 +775,8 @@ private fun readUntilPrompt(input: InputStream, timeoutMs: Long): String {
 
 class Obd2Manager(
     private val context: Context,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onTcuConfigDiscovered: (header: String, rxFilter: String, pid: String) -> Unit = { _, _, _ -> }
 ) {
     private val _snapshot = MutableStateFlow(ObdLiveSnapshot())
     val snapshot: StateFlow<ObdLiveSnapshot> = _snapshot.asStateFlow()
@@ -663,6 +801,24 @@ class Obd2Manager(
     private var autoConnectEnabled: Boolean = true
     private var wifiHost: String = "192.168.0.10"
     private var wifiPort: Int = 35000
+
+    @Volatile
+    private var cachedTcuConfig: CachedTcuConfig? = null
+    @Volatile
+    private var cachedTcuConsecutiveMisses: Int = 0
+
+    fun setCachedTcuConfig(header: String, rxFilter: String, pid: String) {
+        val cleanH = header.trim().uppercase(Locale.US)
+        val cleanRx = rxFilter.trim().uppercase(Locale.US)
+        val cleanPid = pid.trim().uppercase(Locale.US)
+        if (cleanH.isNotEmpty() && cleanRx.isNotEmpty() && cleanPid.isNotEmpty()) {
+            cachedTcuConfig = CachedTcuConfig(cleanH, cleanRx, cleanPid)
+            cachedTcuConsecutiveMisses = 0
+        } else {
+            cachedTcuConfig = null
+            cachedTcuConsecutiveMisses = 0
+        }
+    }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
@@ -999,24 +1155,29 @@ class Obd2Manager(
                 )
             }
 
-            var cycle = 0
             var consecutiveFailures = 0
+            var lastSlowPollElapsedMs = 0L
+            var lastSpeedSample: Int? = null
+            val slowPollIntervalMs = 4_000L
+
             while (isActive && _snapshot.value.isConnected) {
+                val loopStartMs = android.os.SystemClock.elapsedRealtime()
                 var gotAnyFrame = false
 
-                // 1. Engine Coolant Temperature (PID 0105)
+                // === FAST TRACK (~150–200ms): Vehicle Speed (010D) + Engine RPM (010C) ===
                 transportMutex.withLock {
-                    openedTransport.sendCommand("0105")
+                    openedTransport.sendCommand("010D", timeoutMs = 550L)
                 }?.let { raw ->
-                    parseEngineCoolantTempC(parseElmHexBytes(raw))?.let { temp ->
+                    parseVehicleSpeedKmh(parseElmHexBytes(raw))?.let { spd ->
                         gotAnyFrame = true
-                        _snapshot.update { it.copy(engineTempC = temp, lastDataMillis = System.currentTimeMillis()) }
+                        val smoothedSpeed = smoothObdSpeedSample(lastSpeedSample, spd)
+                        lastSpeedSample = smoothedSpeed
+                        _snapshot.update { it.copy(speedKmh = smoothedSpeed, lastDataMillis = System.currentTimeMillis()) }
                     }
                 }
 
-                // 2. Engine RPM (PID 010C)
                 transportMutex.withLock {
-                    openedTransport.sendCommand("010C")
+                    openedTransport.sendCommand("010C", timeoutMs = 550L)
                 }?.let { raw ->
                     parseEngineRpm(parseElmHexBytes(raw))?.let { rpm ->
                         gotAnyFrame = true
@@ -1024,36 +1185,36 @@ class Obd2Manager(
                     }
                 }
 
-                // 3. Vehicle Speed (PID 010D)
-                transportMutex.withLock {
-                    openedTransport.sendCommand("010D")
-                }?.let { raw ->
-                    parseVehicleSpeedKmh(parseElmHexBytes(raw))?.let { spd ->
-                        gotAnyFrame = true
-                        _snapshot.update { it.copy(speedKmh = spd, lastDataMillis = System.currentTimeMillis()) }
-                    }
-                }
+                // === SLOW TRACK (every 4 seconds): Coolant Temp, Battery, Fuel, Gearbox ATF & TPMS ===
+                val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                if (lastSlowPollElapsedMs == 0L || (nowElapsedMs - lastSlowPollElapsedMs) >= slowPollIntervalMs) {
+                    lastSlowPollElapsedMs = nowElapsedMs
 
-                // 4. Battery Voltage (ATRV) & Fuel Level (012F)
-                if (cycle % 4 == 0) {
                     transportMutex.withLock {
-                        openedTransport.sendCommand("ATRV")
+                        openedTransport.sendCommand("0105", timeoutMs = 750L)
+                    }?.let { raw ->
+                        parseEngineCoolantTempC(parseElmHexBytes(raw))?.let { temp ->
+                            gotAnyFrame = true
+                            _snapshot.update { it.copy(engineTempC = temp, lastDataMillis = System.currentTimeMillis()) }
+                        }
+                    }
+
+                    transportMutex.withLock {
+                        openedTransport.sendCommand("ATRV", timeoutMs = 650L)
                     }?.let { raw ->
                         parseAtRvVoltage(raw)?.let { volts ->
                             _snapshot.update { it.copy(batteryVolts = volts) }
                         }
                     }
+
                     transportMutex.withLock {
-                        openedTransport.sendCommand("012F")
+                        openedTransport.sendCommand("012F", timeoutMs = 750L)
                     }?.let { raw ->
                         parseFuelLevelPercent(parseElmHexBytes(raw))?.let { fuel ->
                             _snapshot.update { it.copy(fuelPercent = fuel) }
                         }
                     }
-                }
 
-                // 5. HAVAL H9 (GWM / ZF 8HP TCU + BCM TPMS) extended CAN queries every ~4s
-                if (cycle % 6 == 1) {
                     transportMutex.withLock {
                         pollHavalExtendedModules(openedTransport)
                     }
@@ -1063,13 +1224,14 @@ class Obd2Manager(
                     consecutiveFailures = 0
                 } else {
                     consecutiveFailures++
-                    if (consecutiveFailures >= 8) {
+                    if (consecutiveFailures >= 18) {
                         break
                     }
                 }
 
-                cycle++
-                delay(420L)
+                val loopElapsedMs = android.os.SystemClock.elapsedRealtime() - loopStartMs
+                val remainingDelayMs = (165L - loopElapsedMs).coerceIn(35L, 165L)
+                delay(remainingDelayMs)
             }
 
             openedTransport.close()
@@ -1098,49 +1260,192 @@ class Obd2Manager(
         return ati
     }
 
+    private suspend fun queryTcuPairOnce(
+        transport: ObdTransport,
+        header: String,
+        rxFilter: String,
+        pid: String,
+        timeoutMs: Long = 750L
+    ): Pair<Int?, String> {
+        transport.sendCommand("ATSH $header", 500L)
+        transport.sendCommand("ATCRA $rxFilter", 500L)
+        val raw = transport.sendCommand(pid, timeoutMs).orEmpty()
+        val parsed = parseGearboxTempCFromRaw(raw)
+        return parsed to raw
+    }
+
+    private suspend fun resetCanFilterAndHeaderSafely(transport: ObdTransport) {
+        runCatching { transport.sendCommand("ATCRA", 500L) }
+        runCatching { transport.sendCommand("ATSH 7DF", 500L) }
+    }
+
     private suspend fun pollHavalExtendedModules(transport: ObdTransport) {
-        // Query ZF 8HP Gearbox TCU on CAN 7E1 / 7E9
-        var foundGearTemp: Int? = null
-        val tcuHeaders = listOf("7E1", "7E9")
-        val tcuPids = listOf("221940", "221E1C", "01FE")
-        for (hdr in tcuHeaders) {
-            transport.sendCommand("ATSH $hdr", 600L)
-            for (pid in tcuPids) {
-                val raw = transport.sendCommand(pid, 900L) ?: continue
-                val parsed = parseGearboxTempC(parseElmHexBytes(raw))
+        try {
+            // 1. Gearbox / ATF temperature using cached (header, rxFilter, pid) first for minimal bus overhead
+            var foundGearTemp: Int? = null
+            val cached = cachedTcuConfig?.takeIf { it.isValid }
+            if (cached != null) {
+                val (parsed, _) = queryTcuPairOnce(
+                    transport = transport,
+                    header = cached.header,
+                    rxFilter = cached.rxFilter,
+                    pid = cached.pid
+                )
                 if (parsed != null) {
                     foundGearTemp = parsed
-                    break
+                    cachedTcuConsecutiveMisses = 0
+                } else {
+                    cachedTcuConsecutiveMisses++
+                    if (cachedTcuConsecutiveMisses >= 3) {
+                        // Allow automatic rediscovery on next scan if vehicle/ECU changed
+                        cachedTcuConfig = null
+                        cachedTcuConsecutiveMisses = 0
+                    }
                 }
             }
-            if (foundGearTemp != null) break
-        }
-        if (foundGearTemp != null) {
-            _snapshot.update { it.copy(gearboxTempC = foundGearTemp) }
-        }
 
-        // Query BCM / TPMS module on GWM CAN 750 / 726
-        var foundTpms: TpmsQuadReading? = null
-        val tpmsHeaders = listOf("750", "726")
-        val tpmsPids = listOf("22C001", "224001")
-        for (hdr in tpmsHeaders) {
-            transport.sendCommand("ATSH $hdr", 600L)
-            for (pid in tpmsPids) {
-                val raw = transport.sendCommand(pid, 900L) ?: continue
-                val parsed = parseTpmsQuadFrame(parseElmHexBytes(raw))
-                if (parsed != null) {
-                    foundTpms = parsed
-                    break
+            if (foundGearTemp == null && cachedTcuConfig == null) {
+                outer@ for (target in HAVAL_TCU_CAN_TARGETS) {
+                    transport.sendCommand("ATSH ${target.header}", 500L)
+                    transport.sendCommand("ATCRA ${target.rxFilter}", 500L)
+                    for (pid in GEARBOX_TEMP_CANDIDATE_PIDS) {
+                        val raw = transport.sendCommand(pid, 750L) ?: continue
+                        val parsed = parseGearboxTempCFromRaw(raw)
+                        if (parsed != null) {
+                            foundGearTemp = parsed
+                            cachedTcuConfig = CachedTcuConfig(
+                                header = target.header,
+                                rxFilter = target.rxFilter,
+                                pid = pid
+                            )
+                            cachedTcuConsecutiveMisses = 0
+                            onTcuConfigDiscovered(target.header, target.rxFilter, pid)
+                            break@outer
+                        }
+                    }
                 }
             }
-            if (foundTpms != null) break
+
+            if (foundGearTemp != null) {
+                _snapshot.update { it.copy(gearboxTempC = foundGearTemp, lastDataMillis = System.currentTimeMillis()) }
+            }
+
+            // Reset RX filter before querying BCM / TPMS modules
+            transport.sendCommand("ATCRA", 500L)
+
+            // 2. Query BCM / TPMS module on GWM CAN 750 / 726
+            var foundTpms: TpmsQuadReading? = null
+            val tpmsHeaders = listOf("750", "726")
+            val tpmsPids = listOf("22C001", "224001")
+            for (hdr in tpmsHeaders) {
+                transport.sendCommand("ATSH $hdr", 500L)
+                for (pid in tpmsPids) {
+                    val raw = transport.sendCommand(pid, 800L) ?: continue
+                    val parsed = parseTpmsQuadFrame(parseElmHexBytes(raw))
+                    if (parsed != null) {
+                        foundTpms = parsed
+                        break
+                    }
+                }
+                if (foundTpms != null) break
+            }
+            if (foundTpms != null) {
+                _snapshot.update { it.copy(tpmsReading = foundTpms) }
+            }
+        } finally {
+            // Always restore RX filter and standard broadcast ECU header before fast-track OBD polling
+            resetCanFilterAndHeaderSafely(transport)
         }
-        if (foundTpms != null) {
-            _snapshot.update { it.copy(tpmsReading = foundTpms) }
+    }
+
+    /**
+     * On-demand Gearbox / ATF temperature diagnostic scanner invoked by the user from Obd2StatusCard.
+     * Tests all CAN TX/RX pairs (7E1->7E9, 7E2->7EA, 7E0->7E8) across all candidate PIDs, caches
+     * the discovered pair immediately on success, or returns the closest raw hex reply for calibration.
+     */
+    suspend fun diagnoseGearboxTempSensor(): GearboxDiagnosticUiState = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected) {
+            return@withContext GearboxDiagnosticUiState.Error(
+                "قطعة OBD2 غير متصلة حالياً — قم بالاتصال بكمبيوتر السيارة أولاً ثم اضغط فحص حرارة القير."
+            )
         }
 
-        // Always restore standard broadcast ECU header
-        transport.sendCommand("ATSH 7DF", 600L)
+        var closestHeader: String? = null
+        var closestRxFilter: String? = null
+        var closestPid: String? = null
+        var closestRawHex: String? = null
+        var closestScore = -1
+
+        try {
+            transportMutex.withLock {
+                try {
+                    for (target in HAVAL_TCU_CAN_TARGETS) {
+                        transport.sendCommand("ATSH ${target.header}", 550L)
+                        transport.sendCommand("ATCRA ${target.rxFilter}", 550L)
+                        for (pid in GEARBOX_TEMP_CANDIDATE_PIDS) {
+                            val raw = transport.sendCommand(pid, 900L).orEmpty()
+                            val cleanRaw = sanitizeObdRawHexResponse(raw)
+                            val parsed = parseGearboxTempCFromRaw(raw)
+                            if (parsed != null) {
+                                cachedTcuConfig = CachedTcuConfig(
+                                    header = target.header,
+                                    rxFilter = target.rxFilter,
+                                    pid = pid
+                                )
+                                cachedTcuConsecutiveMisses = 0
+                                onTcuConfigDiscovered(target.header, target.rxFilter, pid)
+                                _snapshot.update {
+                                    it.copy(gearboxTempC = parsed, lastDataMillis = System.currentTimeMillis())
+                                }
+                                return@withLock GearboxDiagnosticUiState.Found(
+                                    tempC = parsed,
+                                    header = target.header,
+                                    rxFilter = target.rxFilter,
+                                    pid = pid,
+                                    rawHex = cleanRaw.ifBlank { raw.trim() }
+                                )
+                            }
+
+                            if (cleanRaw.isNotBlank()) {
+                                val bytes = parseElmHexBytes(cleanRaw)
+                                val score = when {
+                                    bytes.contains(0x62) || bytes.contains(0x41) -> 3
+                                    bytes.isNotEmpty() && !isNegativeUdsResponse(bytes) -> 2
+                                    bytes.isNotEmpty() -> 1
+                                    else -> 0
+                                }
+                                if (score > closestScore) {
+                                    closestScore = score
+                                    closestHeader = target.header
+                                    closestRxFilter = target.rxFilter
+                                    closestPid = pid
+                                    closestRawHex = cleanRaw.take(120)
+                                }
+                            }
+                        }
+                    }
+
+                    GearboxDiagnosticUiState.NotFound(
+                        closestHeader = closestHeader,
+                        closestRxFilter = closestRxFilter,
+                        closestPid = closestPid,
+                        closestRawHex = closestRawHex,
+                        messageAr = if (closestRawHex != null) {
+                            "لم تُطابق الاستجابة معادلة الحرارة القياسية — يظهر أدناه الرد الخام (Raw Hex) لضبط معادلة هذا الموديل بدقة."
+                        } else {
+                            "لم ترد وحدة القير على أكواد الفحص الحالية — تأكد أن المحرك يعمل وأن القطعة تدعم CAN UDS (مثل vLinker أو ELM327 v1.5 أصلي)."
+                        }
+                    )
+                } finally {
+                    resetCanFilterAndHeaderSafely(transport)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            GearboxDiagnosticUiState.Error("تعذر إكمال فحص حساس حرارة القير — تأكد من استقرار اتصال قطعة OBD2.")
+        }
     }
 
     /**

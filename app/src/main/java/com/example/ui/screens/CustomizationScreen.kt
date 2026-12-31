@@ -119,6 +119,7 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.advisor.VehicleDocumentType
 import com.example.data.backup.BackupRestoreUiState
+import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
 import com.example.data.update.ApkDownloadResult
@@ -239,6 +240,13 @@ fun CustomizationScreen(
     onOpenObdDevicePicker: () -> Unit = {},
     onAutoConnectObdNow: () -> Unit = {},
     onDisconnectObd: () -> Unit = {},
+    gearboxDiagnosticState: GearboxDiagnosticUiState = GearboxDiagnosticUiState.Idle,
+    onDiagnoseGearboxTemp: () -> Unit = {},
+    rawObdSpeedKmhProvider: () -> Int? = { obdSnapshot.speedKmh },
+    calibratedSpeedKmhProvider: () -> Int = { obdSnapshot.speedKmh ?: 0 },
+    onSpeedCalibrationPercentChange: (Float) -> Unit = {},
+    onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
+    onResetSpeedCalibration: () -> Unit = {},
     appUpdateState: UpdateCheckState = UpdateCheckState.Idle,
     apkInstallState: ApkInstallUiState = ApkInstallUiState.Idle,
     onCheckAndInstallOneTap: () -> Unit = {},
@@ -1062,7 +1070,14 @@ fun CustomizationScreen(
                 onSelectAdapterType = onSelectObdAdapterType,
                 onOpenDevicePicker = onOpenObdDevicePicker,
                 onAutoConnectNow = onAutoConnectObdNow,
-                onDisconnect = onDisconnectObd
+                onDisconnect = onDisconnectObd,
+                gearboxDiagnosticState = gearboxDiagnosticState,
+                onDiagnoseGearboxTemp = onDiagnoseGearboxTemp,
+                rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+                calibratedSpeedKmhProvider = calibratedSpeedKmhProvider,
+                onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
+                onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
+                onResetSpeedCalibration = onResetSpeedCalibration
             )
         }
         } // end OBD2_CONNECTION

@@ -287,8 +287,8 @@ enum class SettingsCardKey(
     OBD2_CONNECTION(
         section = CustomizationSection.VEHICLE_SMART,
         subTab = SettingsSubTab.OBD2_SENSING,
-        titleAr = "اتصال OBD-II وحساسات السيارة",
-        searchKeywords = "obd obd2 او بي دي بلوتوث واي فاي فحص حساسات السيارة elm327 vlinker اتصال قطعة الفحص"
+        titleAr = "اتصال OBD-II وحساسات السيارة ومعايرة السرعة",
+        searchKeywords = "obd obd2 او بي دي بلوتوث واي فاي فحص حساسات السيارة elm327 vlinker اتصال قطعة الفحص حرارة القير زيت القير tcu atf معايرة عداد السرعة تطابق الطبلون سرعة الطبلون"
     ),
     THEMES_PRESETS(
         section = CustomizationSection.THEMES,

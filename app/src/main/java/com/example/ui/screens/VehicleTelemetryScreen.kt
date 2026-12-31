@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
+import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.CockpitUiState
 import com.example.ui.components.Car3DStudioCard
@@ -39,6 +40,12 @@ fun VehicleTelemetryScreen(
     onOpenObdDevicePicker: () -> Unit = {},
     onAutoConnectObdNow: () -> Unit = {},
     onDisconnectObd: () -> Unit = {},
+    gearboxDiagnosticState: GearboxDiagnosticUiState = GearboxDiagnosticUiState.Idle,
+    onDiagnoseGearboxTemp: () -> Unit = {},
+    rawObdSpeedKmhProvider: () -> Int? = { state.obdSnapshot.speedKmh },
+    onSpeedCalibrationPercentChange: (Float) -> Unit = {},
+    onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
+    onResetSpeedCalibration: () -> Unit = {},
     onOpenDtcScanner: () -> Unit = {},
     onOpenOffRoadMode: () -> Unit = {},
     speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
@@ -101,7 +108,14 @@ fun VehicleTelemetryScreen(
                 onSelectAdapterType = onSelectObdAdapterType,
                 onOpenDevicePicker = onOpenObdDevicePicker,
                 onAutoConnectNow = onAutoConnectObdNow,
-                onDisconnect = onDisconnectObd
+                onDisconnect = onDisconnectObd,
+                gearboxDiagnosticState = gearboxDiagnosticState,
+                onDiagnoseGearboxTemp = onDiagnoseGearboxTemp,
+                rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
+                calibratedSpeedKmhProvider = speedKmhProvider,
+                onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
+                onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
+                onResetSpeedCalibration = onResetSpeedCalibration
             )
         }
 

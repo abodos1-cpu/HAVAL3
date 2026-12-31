@@ -288,6 +288,11 @@ object CockpitBackupManager {
         put("obdAdapterType", s.obdAdapterType.id)
         put("obdWifiHost", s.obdWifiHost)
         put("obdWifiPort", s.obdWifiPort)
+        put("cachedTcuHeader", s.cachedTcuHeader)
+        put("cachedTcuRxFilter", s.cachedTcuRxFilter)
+        put("cachedTcuPid", s.cachedTcuPid)
+        put("speedCalibrationPercent", s.speedCalibrationPercent.toDouble())
+        put("speedCalibrationOffsetKmh", s.speedCalibrationOffsetKmh)
         put("vehicleVin", s.vehicleVin)
         put("vinDecodedMake", s.vinDecodedMake)
         put("vinDecodedModel", s.vinDecodedModel)
@@ -418,6 +423,11 @@ object CockpitBackupManager {
             obdAdapterType = ObdAdapterType.fromId(o.optString("obdAdapterType", defaults.obdAdapterType.id)),
             obdWifiHost = rawWifiHost.takeIf(::isValidObdWifiHost) ?: defaults.obdWifiHost,
             obdWifiPort = o.optInt("obdWifiPort", defaults.obdWifiPort).coerceIn(1, 65535),
+            cachedTcuHeader = o.optString("cachedTcuHeader", "").trim().uppercase().take(8),
+            cachedTcuRxFilter = o.optString("cachedTcuRxFilter", "").trim().uppercase().take(8),
+            cachedTcuPid = o.optString("cachedTcuPid", "").trim().uppercase().take(12),
+            speedCalibrationPercent = safeFloat("speedCalibrationPercent", 0f).coerceIn(-10f, 10f),
+            speedCalibrationOffsetKmh = o.optInt("speedCalibrationOffsetKmh", 0).coerceIn(-8, 8),
             vehicleVin = o.optString("vehicleVin", "").trim().take(17),
             vinDecodedMake = o.optString("vinDecodedMake", "").trim().take(48),
             vinDecodedModel = o.optString("vinDecodedModel", "").trim().take(48),

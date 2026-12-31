@@ -634,7 +634,13 @@ data class CockpitSettings(
     val periodicTipsModelUsed: String = "",
     val floatingAdvisorPosXFrac: Float? = null,
     val floatingAdvisorPosYFrac: Float? = null,
-    val wakeWordAutoListenEnabled: Boolean = false
+    val wakeWordAutoListenEnabled: Boolean = false,
+    // Cached OBD2 Gearbox / TCU CAN target & PID + Speedometer calibration
+    val cachedTcuHeader: String = "",
+    val cachedTcuRxFilter: String = "",
+    val cachedTcuPid: String = "",
+    val speedCalibrationPercent: Float = 0f,
+    val speedCalibrationOffsetKmh: Int = 0
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -852,6 +858,11 @@ class CockpitPreferencesRepository(private val context: Context) {
         val FLOATING_ADVISOR_POS_X = floatPreferencesKey("floating_advisor_pos_x")
         val FLOATING_ADVISOR_POS_Y = floatPreferencesKey("floating_advisor_pos_y")
         val WAKE_WORD_AUTO_LISTEN_ENABLED = booleanPreferencesKey("wake_word_auto_listen_enabled")
+        val CACHED_TCU_HEADER = stringPreferencesKey("cached_tcu_header")
+        val CACHED_TCU_RX_FILTER = stringPreferencesKey("cached_tcu_rx_filter")
+        val CACHED_TCU_PID = stringPreferencesKey("cached_tcu_pid")
+        val SPEED_CALIBRATION_PERCENT = floatPreferencesKey("speed_calibration_percent")
+        val SPEED_CALIBRATION_OFFSET_KMH = intPreferencesKey("speed_calibration_offset_kmh")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1191,7 +1202,12 @@ class CockpitPreferencesRepository(private val context: Context) {
             floatingAdvisorPosYFrac = prefs[Keys.FLOATING_ADVISOR_POS_Y]?.takeIf { it.isFinite() }?.let {
                 clampFloatingAdvisorPosFrac(it, 0.80f)
             },
-            wakeWordAutoListenEnabled = prefs[Keys.WAKE_WORD_AUTO_LISTEN_ENABLED] ?: false
+            wakeWordAutoListenEnabled = prefs[Keys.WAKE_WORD_AUTO_LISTEN_ENABLED] ?: false,
+            cachedTcuHeader = prefs[Keys.CACHED_TCU_HEADER].orEmpty().trim().uppercase().take(8),
+            cachedTcuRxFilter = prefs[Keys.CACHED_TCU_RX_FILTER].orEmpty().trim().uppercase().take(8),
+            cachedTcuPid = prefs[Keys.CACHED_TCU_PID].orEmpty().trim().uppercase().take(12),
+            speedCalibrationPercent = finiteFloat(prefs[Keys.SPEED_CALIBRATION_PERCENT] ?: 0f, 0f).coerceIn(-10f, 10f),
+            speedCalibrationOffsetKmh = (prefs[Keys.SPEED_CALIBRATION_OFFSET_KMH] ?: 0).coerceIn(-8, 8)
         )
     }
 
@@ -2034,6 +2050,42 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setCachedTcuConfig(header: String, rxFilter: String, pid: String) {
+        val cleanHeader = header.trim().uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(8)
+        val cleanRx = rxFilter.trim().uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(8)
+        val cleanPid = pid.trim().uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(12)
+        updatePrefs {
+            it[Keys.CACHED_TCU_HEADER] = cleanHeader
+            it[Keys.CACHED_TCU_RX_FILTER] = cleanRx
+            it[Keys.CACHED_TCU_PID] = cleanPid
+        }
+    }
+
+    suspend fun clearCachedTcuConfig() {
+        updatePrefs {
+            it[Keys.CACHED_TCU_HEADER] = ""
+            it[Keys.CACHED_TCU_RX_FILTER] = ""
+            it[Keys.CACHED_TCU_PID] = ""
+        }
+    }
+
+    suspend fun setSpeedCalibrationPercent(percent: Float) {
+        val clamped = finiteFloat(percent, 0f).coerceIn(-10f, 10f)
+        val snapped = kotlin.math.round(clamped * 2f) / 2f
+        updatePrefs { it[Keys.SPEED_CALIBRATION_PERCENT] = snapped }
+    }
+
+    suspend fun setSpeedCalibrationOffsetKmh(offsetKmh: Int) {
+        updatePrefs { it[Keys.SPEED_CALIBRATION_OFFSET_KMH] = offsetKmh.coerceIn(-8, 8) }
+    }
+
+    suspend fun resetSpeedCalibration() {
+        updatePrefs {
+            it[Keys.SPEED_CALIBRATION_PERCENT] = 0f
+            it[Keys.SPEED_CALIBRATION_OFFSET_KMH] = 0
+        }
+    }
+
     suspend fun resetScreenDimensionsToAuto() {
         updatePrefs {
             it[Keys.SCREEN_DIMENSION_MODE] = ScreenDimensionMode.AUTO.id
@@ -2596,6 +2648,11 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.INTERACTIVE_TOUR_COMPLETED] = restored.interactiveTourCompleted
             prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] = restored.helpInquiryBadgeEnabled
             prefs[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] = restored.smartAdvisorVoiceReplyEnabled
+            prefs[Keys.CACHED_TCU_HEADER] = restored.cachedTcuHeader.trim().uppercase().take(8)
+            prefs[Keys.CACHED_TCU_RX_FILTER] = restored.cachedTcuRxFilter.trim().uppercase().take(8)
+            prefs[Keys.CACHED_TCU_PID] = restored.cachedTcuPid.trim().uppercase().take(12)
+            prefs[Keys.SPEED_CALIBRATION_PERCENT] = finiteFloat(restored.speedCalibrationPercent, 0f).coerceIn(-10f, 10f)
+            prefs[Keys.SPEED_CALIBRATION_OFFSET_KMH] = restored.speedCalibrationOffsetKmh.coerceIn(-8, 8)
         }
     }
 

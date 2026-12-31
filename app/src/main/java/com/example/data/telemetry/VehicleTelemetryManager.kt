@@ -128,6 +128,7 @@ object DrivingDynamicsDetector {
 
 data class VehicleTelemetryState(
     val speedKmh: Int = 0,
+    val rawObdSpeedKmh: Int? = null,
     val rpm: Int = 750,
     val engineTempC: Int = 88,
     val gearboxTempC: Int = 78,
@@ -196,6 +197,24 @@ fun formatCoordinatesCompact(lat: Double?, lon: Double?): String {
     return "${String.format(java.util.Locale.US, "%.4f", abs(lat))}°$latDir, ${String.format(java.util.Locale.US, "%.4f", abs(lon))}°$lonDir"
 }
 
+/**
+ * Applies dashboard speedometer calibration to a raw OBD-II speed reading.
+ * Critical invariant: when [rawSpeedKmh] is <= 0, calibrated speed is ALWAYS 0
+ * so a stationary car never displays a phantom non-zero speed from fixed offset.
+ */
+fun computeCalibratedSpeedKmh(
+    rawSpeedKmh: Int,
+    calibrationPercent: Float,
+    calibrationOffsetKmh: Int
+): Int {
+    if (rawSpeedKmh <= 0) return 0
+    val safePercent = if (calibrationPercent.isFinite()) calibrationPercent.coerceIn(-10f, 10f) else 0f
+    val safeOffset = calibrationOffsetKmh.coerceIn(-8, 8)
+    return (rawSpeedKmh * (1f + safePercent / 100f) + safeOffset)
+        .roundToInt()
+        .coerceAtLeast(0)
+}
+
 class VehicleTelemetryManager(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -259,6 +278,12 @@ class VehicleTelemetryManager(
     private var preferredInclinometerMode: InclinometerPreferredMode = InclinometerPreferredMode.AUTO_SMART
     @Volatile
     private var antiVibrationFilterEnabled: Boolean = true
+    @Volatile
+    private var speedCalibrationPercent: Float = 0f
+    @Volatile
+    private var speedCalibrationOffsetKmh: Int = 0
+    @Volatile
+    private var lastRawObdSpeedKmh: Int? = null
     private var lastCompassUiEmitMillis = 0L
     private var lastTiltUiEmitMillis = 0L
     private var lastBarometerUiEmitMillis = 0L
@@ -1045,14 +1070,38 @@ class VehicleTelemetryManager(
         }
     }
 
+    fun setSpeedCalibration(percent: Float, offsetKmh: Int) {
+        val safePercent = if (percent.isFinite()) percent.coerceIn(-10f, 10f) else 0f
+        val safeOffset = offsetKmh.coerceIn(-8, 8)
+        speedCalibrationPercent = safePercent
+        speedCalibrationOffsetKmh = safeOffset
+        val rawSpeed = lastRawObdSpeedKmh
+        _state.update { current ->
+            if (!current.isDemoSimulationActive && current.isObdConnected && rawSpeed != null) {
+                current.copy(
+                    speedKmh = computeCalibratedSpeedKmh(rawSpeed, safePercent, safeOffset),
+                    rawObdSpeedKmh = rawSpeed
+                )
+            } else {
+                current
+            }
+        }
+    }
+
     fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
         if (snapshot.isConnected && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
             updateLongitudinalAccelSample(snapshot.speedKmh.toFloat(), System.currentTimeMillis(), fromObd = true)
+        }
+        if (!snapshot.isConnected) {
+            lastRawObdSpeedKmh = null
+        } else if (snapshot.speedKmh != null) {
+            lastRawObdSpeedKmh = snapshot.speedKmh
         }
         _state.update { current ->
             if (current.isDemoSimulationActive) {
                 return@update current.copy(
                     isObdConnected = snapshot.isConnected,
+                    rawObdSpeedKmh = if (snapshot.isConnected) snapshot.speedKmh ?: lastRawObdSpeedKmh else null,
                     obdStatusLabelAr = if (snapshot.isConnected) {
                         "OBD مباشر • ${snapshot.connectedDeviceName ?: "متصل"}"
                     } else {
@@ -1063,6 +1112,7 @@ class VehicleTelemetryManager(
             if (!snapshot.isConnected) {
                 current.copy(
                     isObdConnected = false,
+                    rawObdSpeedKmh = null,
                     obdStatusLabelAr = snapshot.lastErrorAr ?: snapshot.status.labelAr,
                     hasLiveEngineTemp = false,
                     hasLiveGearboxTemp = false,
@@ -1070,19 +1120,28 @@ class VehicleTelemetryManager(
                 )
             } else {
                 val tpms = snapshot.tpmsReading
+                val effectiveRawSpeed = snapshot.speedKmh ?: lastRawObdSpeedKmh
+                val calibratedSpeed = effectiveRawSpeed?.let { raw ->
+                    computeCalibratedSpeedKmh(
+                        rawSpeedKmh = raw,
+                        calibrationPercent = speedCalibrationPercent,
+                        calibrationOffsetKmh = speedCalibrationOffsetKmh
+                    )
+                }
                 current.copy(
                     isObdConnected = true,
                     obdStatusLabelAr = "OBD مباشر • ${snapshot.connectedDeviceName ?: "كمبيوتر السيارة"}",
                     hasLiveEngineTemp = snapshot.hasFreshEngineTemp,
                     hasLiveGearboxTemp = snapshot.hasFreshGearboxTemp,
                     hasLiveTpms = snapshot.hasFreshTpms,
-                    speedKmh = snapshot.speedKmh ?: current.speedKmh,
+                    speedKmh = calibratedSpeed ?: current.speedKmh,
+                    rawObdSpeedKmh = effectiveRawSpeed,
                     rpm = snapshot.rpm ?: current.rpm,
                     engineTempC = snapshot.engineTempC ?: current.engineTempC,
                     gearboxTempC = snapshot.gearboxTempC ?: current.gearboxTempC,
                     batteryVolts = snapshot.batteryVolts ?: current.batteryVolts,
                     fuelPercent = snapshot.fuelPercent ?: current.fuelPercent,
-                    gear = if ((snapshot.speedKmh ?: current.speedKmh) > 1 && current.gear == DriveGear.PARK) {
+                    gear = if ((effectiveRawSpeed ?: current.speedKmh) > 1 && current.gear == DriveGear.PARK) {
                         DriveGear.DRIVE
                     } else {
                         current.gear
