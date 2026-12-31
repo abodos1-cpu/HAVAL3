@@ -14,11 +14,14 @@ import com.example.data.telemetry.ObdDtcEntry
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -45,6 +48,8 @@ private const val FALLBACK_TIMEOUT_MS = 22_000L
 private const val TERTIARY_TIMEOUT_MS = 13_000L
 private const val FIRST_RETRY_BACKOFF_MS = 1_000L
 private const val SECOND_RETRY_BACKOFF_MS = 1_500L
+private const val FAST_CHAT_TIMEOUT_MS = 16_000L
+private const val MAX_FAST_CHAT_HISTORY_MESSAGES = 10
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -413,6 +418,188 @@ class VehicleSmartAdvisorService(
             modelName = "gemini-3.8-flash",
             generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
+        )
+    }
+
+    private val fastChatSystemInstruction = content {
+        text(
+            "أنت مساعد قيادة ذكي وصديق سعودي خفيف الدم وعملي داخل سيارة هافال H9. " +
+                "تتكلم بلهجة سعودية بيضاء واضحة ومختصرة (1 إلى 3 جمل فقط لأن ردك يُقرأ صوتياً للسائق). " +
+                "تجيب عن أي سؤال عام أو سواليف طريق، وتستخدم بيانات السيارة الحية المرسلة عند السؤال عنها، " +
+                "وتنفّذ أوامر التطبيق المتاحة عبر الأدوات فوراً."
+        )
+    }
+
+    /**
+     * Ultra-low-latency plain-text Saudi-dialect voice chat & function-calling model.
+     * Uses gemini-3.5-flash-lite with ThinkingLevel.MINIMAL, maxOutputTokens = 300,
+     * and NO responseMimeType = "application/json" for immediate first-sentence streaming TTS.
+     */
+    private val fastChatModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                maxOutputTokens = 300
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = fastChatSystemInstruction,
+            tools = listOf(Tool.functionDeclarations(buildFastChatFunctionDeclarations()))
+        )
+    }
+
+    private val fastChatHistoryLock = Any()
+    private val fastChatHistory = ArrayDeque<Content>()
+
+    fun clearFastChatHistory() {
+        synchronized(fastChatHistoryLock) {
+            fastChatHistory.clear()
+        }
+    }
+
+    fun recordLocalTurnInFastChatHistory(userMessage: String, assistantReply: String) {
+        val cleanUser = sanitizePromptField(userMessage, 240)
+        val cleanReply = sanitizePromptField(assistantReply, 320)
+        if (cleanUser.isBlank() || cleanReply.isBlank()) return
+        synchronized(fastChatHistoryLock) {
+            fastChatHistory.addLast(content("user") { text(cleanUser) })
+            fastChatHistory.addLast(content("model") { text(cleanReply) })
+            while (fastChatHistory.size > MAX_FAST_CHAT_HISTORY_MESSAGES) {
+                fastChatHistory.removeFirst()
+            }
+        }
+    }
+
+    /**
+     * Streams a fast Saudi-dialect conversational reply (preserving the last 10 messages)
+     * and executes Firebase AI FunctionDeclarations immediately when triggered.
+     */
+    suspend fun sendFastChatMessage(
+        userMessage: String,
+        vehicleLiveContext: String,
+        onStreamChunk: (String) -> Unit,
+        onFunctionCall: suspend (AdvisorActionType, Map<String, String>) -> FastChatToolExecutionResult? = { _, _ -> null }
+    ): FastChatResult = withContext(Dispatchers.IO) {
+        val cleanUser = sanitizePromptField(userMessage, 260)
+        if (cleanUser.isBlank()) {
+            return@withContext FastChatResult(
+                fullReplyAr = "",
+                errorMessageAr = "تكلم أو اكتب سؤالك للمساعد."
+            )
+        }
+        ensureFirebaseReadyErrorAr()?.let { initErr ->
+            return@withContext FastChatResult(fullReplyAr = "", errorMessageAr = initErr)
+        }
+
+        val safeContext = sanitizePromptField(vehicleLiveContext, 420)
+        val promptForTurn = if (safeContext.isNotBlank()) {
+            "[بيانات السيارة الحية الآن: $safeContext]\nالسائق: $cleanUser"
+        } else {
+            cleanUser
+        }
+
+        val historySnapshot: List<Content> = synchronized(fastChatHistoryLock) {
+            fastChatHistory.toList()
+        }
+
+        var lastError: Exception? = null
+        for (attempt in 0..1) {
+            try {
+                val chat = fastChatModel.startChat(history = historySnapshot)
+                val accumulated = StringBuilder()
+                val collectedFunctionCalls = mutableListOf<FunctionCallPart>()
+
+                withTimeout(FAST_CHAT_TIMEOUT_MS) {
+                    chat.sendMessageStream(promptForTurn).collect { chunk ->
+                        currentCoroutineContext().ensureActive()
+                        val delta = chunk.text.orEmpty()
+                        if (delta.isNotEmpty()) {
+                            accumulated.append(delta)
+                            onStreamChunk(delta)
+                        }
+                        if (chunk.functionCalls.isNotEmpty()) {
+                            collectedFunctionCalls.addAll(chunk.functionCalls)
+                        }
+                    }
+                }
+
+                var executedType = AdvisorActionType.NONE
+                var executedParams: Map<String, String> = emptyMap()
+                var actionStatusAr = ""
+
+                val firstCall = collectedFunctionCalls.firstOrNull()
+                if (firstCall != null) {
+                    val (mappedType, mappedParams) = mapFunctionCallToAdvisorAction(
+                        name = firstCall.name,
+                        args = firstCall.args
+                    )
+                    if (mappedType != AdvisorActionType.NONE) {
+                        executedType = mappedType
+                        executedParams = mappedParams
+                        val toolResult = onFunctionCall(mappedType, mappedParams)
+                        if (toolResult != null) {
+                            actionStatusAr = toolResult.actionStatusAr
+                            if (accumulated.isBlank() && toolResult.replyAr.isNotBlank()) {
+                                accumulated.append(toolResult.replyAr)
+                                onStreamChunk(toolResult.replyAr)
+                            }
+                        }
+                    }
+                }
+
+                val finalReply = accumulated.toString().trim()
+                if (finalReply.isBlank()) {
+                    return@withContext FastChatResult(
+                        fullReplyAr = "",
+                        executedActionType = executedType,
+                        executedActionParams = executedParams,
+                        actionStatusAr = actionStatusAr,
+                        modelUsed = "gemini-3.5-flash-lite",
+                        errorMessageAr = "ما وصلني رد واضح، جرب تقولها مرة ثانية."
+                    )
+                }
+
+                recordLocalTurnInFastChatHistory(cleanUser, finalReply)
+
+                return@withContext FastChatResult(
+                    fullReplyAr = finalReply,
+                    executedActionType = executedType,
+                    executedActionParams = executedParams,
+                    actionStatusAr = actionStatusAr,
+                    modelUsed = "gemini-3.5-flash-lite"
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: TimeoutCancellationException) {
+                lastError = e
+                Log.w(TAG, "fastChatModel timed out on attempt ${attempt + 1}")
+                if (attempt == 0) delay(500L)
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(
+                    TAG,
+                    "fastChatModel attempt ${attempt + 1} failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+                )
+                if (attempt == 0 && isTransientAiFailure(e)) {
+                    delay(500L)
+                } else {
+                    break
+                }
+            }
+        }
+
+        val err = lastError
+        FastChatResult(
+            fullReplyAr = "",
+            modelUsed = "gemini-3.5-flash-lite",
+            errorMessageAr = if (err is TimeoutCancellationException) {
+                "تأخر الرد شوي بسبب الشبكة، جرب مرة ثانية."
+            } else if (err != null) {
+                formatAiFailureMessageAr(err)
+            } else {
+                "تعذر الاتصال بالمساعد حالياً."
+            }
         )
     }
 

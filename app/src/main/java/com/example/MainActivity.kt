@@ -1,11 +1,15 @@
 package com.example
 
-import android.animation.ValueAnimator
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import android.view.WindowManager
-import android.view.animation.DecelerateInterpolator
+import coil.Coil
+import coil.ImageLoader
+import coil.memory.MemoryCache
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -26,16 +30,22 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
 import com.example.data.ai.configureAppCheck
 import com.example.ui.CockpitViewModel
 import com.example.ui.HavalCockpitApp
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val cockpitViewModel: CockpitViewModel by viewModels()
     private var hasCompletedInitialResume: Boolean = false
-    private var brightnessAnimator: ValueAnimator? = null
+    private var brightnessStepJob: Job? = null
     private var lastAppliedWindowBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    private val resumeFullscreenRunnable = Runnable {
+        applyImmersiveFullscreen(force = false)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,25 +53,29 @@ class MainActivity : ComponentActivity() {
         // Configure Firebase App Check synchronously with launch intent BEFORE setContent, ViewModels, or any Firebase call
         configureAppCheck(this, intent)
 
+        // Configure memory-efficient Coil ImageLoader for 1–2 GB RAM car head units before setContent
+        configureMemoryOptimizedCoil(applicationContext)
+
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
+        // Fold transient-swipe immersive fullscreen into the initial window setup BEFORE setContent
+        // so WindowManager never has to run a secondary mid-startup SurfaceSyncGroup relayout while
+        // the cockpit HUD is inflating.
+        applyImmersiveFullscreen(force = true)
+
         // Complete the initial WindowManager SurfaceSyncGroup (#0) in <30ms with a pure obsidian
-        // frame before instantiating CockpitViewModel, loading TTF fonts, or composing the full HUD,
-        // then apply transient-swipe immersive fullscreen after the window transaction has settled.
+        // frame before instantiating CockpitViewModel, loading TTF fonts, or composing the full HUD.
         setContent {
             var isAppMounted by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
                 withFrameNanos { }
+                withFrameNanos { }
                 isAppMounted = true
-                withFrameNanos { }
-                withFrameNanos { }
-                delay(420L)
-                applyImmersiveFullscreen(force = false)
             }
 
             if (isAppMounted) {
@@ -80,13 +94,19 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         if (hasCompletedInitialResume) {
             // Re-hide system bars only when returning from another app if they became visible,
-            // avoiding any onWindowFocusChanged thrashing during in-app Dialog transitions.
-            window?.decorView?.post {
-                applyImmersiveFullscreen(force = false)
+            // delayed slightly so app-switch WindowManager transition syncs settle first.
+            window?.decorView?.let { decor ->
+                decor.removeCallbacks(resumeFullscreenRunnable)
+                decor.postDelayed(resumeFullscreenRunnable, 250L)
             }
         } else {
             hasCompletedInitialResume = true
         }
+    }
+
+    override fun onPause() {
+        window?.decorView?.removeCallbacks(resumeFullscreenRunnable)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -95,20 +115,22 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        brightnessAnimator?.cancel()
-        brightnessAnimator = null
+        window?.decorView?.removeCallbacks(resumeFullscreenRunnable)
+        brightnessStepJob?.cancel()
+        brightnessStepJob = null
         super.onDestroy()
     }
 
     /**
-     * Smoothly adjusts app window brightness via WindowManager.LayoutParams.screenBrightness
-     * without requiring WRITE_SETTINGS permission. Resets to BRIGHTNESS_OVERRIDE_NONE when disabled.
+     * Adjusts app window brightness via WindowManager.LayoutParams.screenBrightness
+     * without requiring WRITE_SETTINGS permission. Uses coarse throttled steps instead of
+     * per-VSync window.attributes updates so WindowManager SurfaceSyncGroup never backs up.
      */
     fun applySolarWindowBrightness(enabled: Boolean, targetBrightness: Float) {
         if (isFinishing || isDestroyed) return
         if (!enabled || targetBrightness < 0f || !targetBrightness.isFinite()) {
-            brightnessAnimator?.cancel()
-            brightnessAnimator = null
+            brightnessStepJob?.cancel()
+            brightnessStepJob = null
             lastAppliedWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             setWindowScreenBrightnessImmediate(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE)
             return
@@ -117,30 +139,35 @@ class MainActivity : ComponentActivity() {
         val clampedTarget = targetBrightness.coerceIn(0.15f, 1.0f)
         val currentWindowVal = window?.attributes?.screenBrightness
             ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+        val isInitialApply = lastAppliedWindowBrightness < 0f && currentWindowVal < 0f
         val startBrightness = when {
             lastAppliedWindowBrightness >= 0f -> lastAppliedWindowBrightness
             currentWindowVal >= 0f -> currentWindowVal
             else -> clampedTarget
         }
         val delta = abs(clampedTarget - startBrightness)
-        if (delta < 0.02f) {
-            brightnessAnimator?.cancel()
-            brightnessAnimator = null
+        if (isInitialApply || delta < 0.08f) {
+            brightnessStepJob?.cancel()
+            brightnessStepJob = null
             lastAppliedWindowBrightness = clampedTarget
             setWindowScreenBrightnessImmediate(clampedTarget)
             return
         }
 
-        brightnessAnimator?.cancel()
-        brightnessAnimator = ValueAnimator.ofFloat(startBrightness, clampedTarget).apply {
-            duration = if (delta > 0.20f) 650L else 220L
-            interpolator = DecelerateInterpolator()
-            addUpdateListener { anim ->
-                val value = (anim.animatedValue as Float).coerceIn(0.15f, 1.0f)
+        brightnessStepJob?.cancel()
+        brightnessStepJob = lifecycleScope.launch {
+            val steps = if (delta > 0.25f) 4 else 2
+            for (step in 1..steps) {
+                val fraction = step.toFloat() / steps.toFloat()
+                val eased = 1f - (1f - fraction) * (1f - fraction)
+                val value = (startBrightness + (clampedTarget - startBrightness) * eased)
+                    .coerceIn(0.15f, 1.0f)
                 lastAppliedWindowBrightness = value
                 setWindowScreenBrightnessImmediate(value)
+                if (step < steps) {
+                    delay(120L)
+                }
             }
-            start()
         }
     }
 
@@ -148,7 +175,12 @@ class MainActivity : ComponentActivity() {
         if (isFinishing || isDestroyed) return
         val w = window ?: return
         val attrs = w.attributes
-        if (attrs.screenBrightness != value) {
+        val alreadyMatches = if (value < 0f) {
+            attrs.screenBrightness < 0f
+        } else {
+            attrs.screenBrightness >= 0f && abs(attrs.screenBrightness - value) < 0.01f
+        }
+        if (!alreadyMatches) {
             attrs.screenBrightness = value
             w.attributes = attrs
         }
@@ -168,5 +200,28 @@ class MainActivity : ComponentActivity() {
         controller.systemBarsBehavior =
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    companion object {
+        private val isCoilConfigured = AtomicBoolean(false)
+
+        private fun configureMemoryOptimizedCoil(appContext: Context) {
+            if (!isCoilConfigured.compareAndSet(false, true)) return
+            Coil.setImageLoader {
+                val activityManager =
+                    appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                val maxMemoryPercent = if (activityManager?.isLowRamDevice == true) 0.10 else 0.15
+                ImageLoader.Builder(appContext)
+                    .memoryCache {
+                        MemoryCache.Builder(appContext)
+                            .maxSizePercent(maxMemoryPercent)
+                            .build()
+                    }
+                    .allowRgb565(true)
+                    .respectCacheHeaders(false)
+                    .crossfade(180)
+                    .build()
+            }
+        }
     }
 }

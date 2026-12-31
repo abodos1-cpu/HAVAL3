@@ -134,6 +134,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val activeProactiveAlert by viewModel.activeProactiveAlert.collectAsStateWithLifecycle()
     val advisorCommandState by viewModel.advisorCommandState.collectAsStateWithLifecycle()
     val voiceRecognizerState by viewModel.voiceRecognizerState.collectAsStateWithLifecycle()
+    val handsFreeVoiceState by viewModel.handsFreeVoiceState.collectAsStateWithLifecycle()
+    val fastChatMessages by viewModel.fastChatMessages.collectAsStateWithLifecycle()
+    val isFastChatStreaming by viewModel.isFastChatStreaming.collectAsStateWithLifecycle()
+    val smartLibraryInitialTab by viewModel.smartLibraryInitialTab.collectAsStateWithLifecycle()
     val pendingAdvisorAction by viewModel.pendingAdvisorAction.collectAsStateWithLifecycle()
     val pendingCallConfirmation by viewModel.pendingCallConfirmation.collectAsStateWithLifecycle()
     var showMiniMapOverlay by remember { mutableStateOf(false) }
@@ -187,11 +191,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
 
     LaunchedEffect(
         isSettingsLoaded,
-        isPostFirstFrame,
+        isAmbientEffectsReady,
         state.settings.interactiveTourCompleted,
         hasEvaluatedFirstRunTour
     ) {
-        if (!isSettingsLoaded || !isPostFirstFrame || hasEvaluatedFirstRunTour) return@LaunchedEffect
+        if (!isSettingsLoaded || !isAmbientEffectsReady || hasEvaluatedFirstRunTour) return@LaunchedEffect
         if (state.settings.interactiveTourCompleted) {
             hasEvaluatedFirstRunTour = true
             return@LaunchedEffect
@@ -205,7 +209,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                     isPostFirstFrame = isPostFirstFrame
                 )
             ) {
-                kotlinx.coroutines.delay(500L)
+                kotlinx.coroutines.delay(750L)
                 val latestState = viewModel.uiState.value
                 val latestSpeed = viewModel.liveSpeedKmhFlow.value
                 if (
@@ -252,24 +256,34 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         withFrameNanos { }
         isChromeReady = true
         withFrameNanos { }
-        // Yield briefly so WindowManager SurfaceSyncGroup receives the clean frame immediately
-        kotlinx.coroutines.delay(90L)
+        // Yield cleanly so initial WindowManager SurfaceSyncGroup finishes before bitmap decodes
+        kotlinx.coroutines.delay(160L)
         withContext(Dispatchers.IO) {
             context.imageLoader
         }
+        withFrameNanos { }
         isPostFirstFrame = true
-        kotlinx.coroutines.delay(650L)
+        kotlinx.coroutines.delay(850L)
         isAmbientEffectsReady = true
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val hostActivity = context as? Activity
+    var hasAppliedSolarBrightness by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         hostActivity,
+        isSettingsLoaded,
+        isPostFirstFrame,
         solarDisplayState.isAutoEnabled,
         solarDisplayState.targetBrightness
     ) {
+        if (!isSettingsLoaded || !isPostFirstFrame) return@LaunchedEffect
+        if (!solarDisplayState.isAutoEnabled && !hasAppliedSolarBrightness) return@LaunchedEffect
+        if (!hasAppliedSolarBrightness) {
+            kotlinx.coroutines.delay(300L)
+            hasAppliedSolarBrightness = true
+        }
         val mainActivity = hostActivity as? com.example.MainActivity
         if (mainActivity != null) {
             mainActivity.applySolarWindowBrightness(
@@ -300,9 +314,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 Lifecycle.Event.ON_RESUME -> {
                     viewModel.setForegroundActivity(hostActivity)
                     viewModel.resumePendingInstallIfPermitted()
+                    viewModel.onAppForegroundChanged(true)
                 }
                 Lifecycle.Event.ON_PAUSE -> {
                     viewModel.setForegroundActivity(null)
+                    viewModel.onAppForegroundChanged(false)
                 }
                 else -> Unit
             }
@@ -311,6 +327,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.setForegroundActivity(null)
+            viewModel.onAppForegroundChanged(false)
         }
     }
 
@@ -371,18 +388,31 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
         }
     }
 
+    var pendingEnableWakeWordAfterMicGrant by remember { mutableStateOf(false) }
+
     val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        val wasWakeWordRequest = pendingEnableWakeWordAfterMicGrant
+        pendingEnableWakeWordAfterMicGrant = false
         if (granted) {
-            viewModel.startVoiceCopilotListening(openDialog = true)
+            if (wasWakeWordRequest) {
+                viewModel.setWakeWordAutoListenEnabled(true)
+            } else {
+                viewModel.startVoiceCopilotListening(openDialog = true, openLiveVoiceTab = true)
+            }
         } else {
+            if (wasWakeWordRequest) {
+                viewModel.setWakeWordAutoListenEnabled(false)
+            }
             Toast.makeText(
                 context,
                 "يرجى منح صلاحية الميكروفون لتفعيل الأوامر الصوتية للمستشار الذكي",
                 Toast.LENGTH_LONG
             ).show()
-            viewModel.openSmartLibrary()
+            if (!wasWakeWordRequest) {
+                viewModel.openLiveVoiceChatDialog()
+            }
         }
     }
 
@@ -393,9 +423,29 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 Manifest.permission.RECORD_AUDIO
             ) == PackageManager.PERMISSION_GRANTED
             if (hasMic) {
-                viewModel.startVoiceCopilotListening(openDialog = openDialog)
+                viewModel.startVoiceCopilotListening(openDialog = openDialog, openLiveVoiceTab = true)
             } else {
+                pendingEnableWakeWordAfterMicGrant = false
                 recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    val toggleWakeWordAction: (Boolean) -> Unit = remember(context, viewModel, recordAudioPermissionLauncher) {
+        { enable ->
+            if (!enable) {
+                viewModel.setWakeWordAutoListenEnabled(false)
+            } else {
+                val hasMic = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMic) {
+                    viewModel.setWakeWordAutoListenEnabled(true)
+                } else {
+                    pendingEnableWakeWordAfterMicGrant = true
+                    recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
             }
         }
     }
@@ -491,6 +541,20 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                 showMiniMapOverlay = false
                 currentDestination = CockpitDestination.MAINTENANCE
             }
+            com.example.data.advisor.AdvisorActionType.OPEN_QURAN -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                showMiniMapOverlay = false
+                currentDestination = CockpitDestination.MEDIA
+            }
+            com.example.data.advisor.AdvisorActionType.OPEN_HOME -> {
+                viewModel.closeSmartLibrary()
+                isOffRoadModeOpen = false
+                showMiniMapOverlay = false
+                isEditLayoutMode = false
+                customizationSection = CustomizationSection.DEFAULT
+                currentDestination = CockpitDestination.COCKPIT
+            }
             com.example.data.advisor.AdvisorActionType.OPEN_CUSTOMIZATION -> {
                 viewModel.closeSmartLibrary()
                 isOffRoadModeOpen = false
@@ -500,17 +564,24 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             }
             com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS -> {
                 viewModel.closeSmartLibrary()
-                val query = event.actionParams["query"].orEmpty()
-                val tel = viewModel.uiState.value.telemetry
-                com.example.data.advisor.SmartAdvisorActionRouter.launchExternalNavigation(
-                    context = context,
-                    query = query,
-                    latitude = tel.latitude,
-                    longitude = tel.longitude,
-                    onFallbackOpenPreferred = { fallbackQ ->
-                        openPreferredNavigationApp(queryOverride = fallbackQ, adjacentSplit = false)
-                    }
-                )
+                val query = event.actionParams["query"].orEmpty().trim()
+                if (query.isBlank()) {
+                    isOffRoadModeOpen = false
+                    showMiniMapOverlay = false
+                    isEditLayoutMode = false
+                    currentDestination = CockpitDestination.NAVIGATION
+                } else {
+                    val tel = viewModel.uiState.value.telemetry
+                    com.example.data.advisor.SmartAdvisorActionRouter.launchExternalNavigation(
+                        context = context,
+                        query = query,
+                        latitude = tel.latitude,
+                        longitude = tel.longitude,
+                        onFallbackOpenPreferred = { fallbackQ ->
+                            openPreferredNavigationApp(queryOverride = fallbackQ, adjacentSplit = false)
+                        }
+                    )
+                }
             }
             com.example.data.advisor.AdvisorActionType.CALL_CONTACT -> {
                 viewModel.closeSmartLibrary()
@@ -543,6 +614,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
             com.example.data.advisor.AdvisorActionType.WEB_SEARCH,
             com.example.data.advisor.AdvisorActionType.PLAY_ATHKAR,
             com.example.data.advisor.AdvisorActionType.PLAY_QURAN,
+            com.example.data.advisor.AdvisorActionType.STOP_QURAN,
+            com.example.data.advisor.AdvisorActionType.CHANGE_THEME,
+            com.example.data.advisor.AdvisorActionType.READ_TELEMETRY,
+            com.example.data.advisor.AdvisorActionType.READ_PRAYER_TIME,
+            com.example.data.advisor.AdvisorActionType.READ_WEATHER,
             com.example.data.advisor.AdvisorActionType.TOGGLE_DAY_NIGHT,
             com.example.data.advisor.AdvisorActionType.NONE -> Unit
         }
@@ -780,7 +856,9 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                     }
                                 },
                                 onSelectWeatherCity = viewModel::selectWeatherCity,
-                                onRefreshWeather = viewModel::refreshWeather
+                                onRefreshWeather = viewModel::refreshWeather,
+                                handsFreeVoiceState = handsFreeVoiceState,
+                                onVoiceIndicatorClick = { viewModel.openLiveVoiceChatDialog() }
                             )
                             }
 
@@ -1290,6 +1368,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             voiceState = voiceRecognizerState,
                             copilotCommandState = advisorCommandState,
                             pendingCallConfirmation = pendingCallConfirmation,
+                            initialSmartLibraryTab = smartLibraryInitialTab,
+                            fastChatMessages = fastChatMessages,
+                            isFastChatStreaming = isFastChatStreaming,
+                            handsFreeVoiceState = handsFreeVoiceState,
+                            onToggleWakeWord = toggleWakeWordAction,
                             onRequestMicAndListen = { requestMicAndListenAction(false) },
                             onOpenWebSearchExternal = { query ->
                                 if (!com.example.data.advisor.SmartAdvisorActionRouter.launchWebSearch(context, query)) {
@@ -1383,19 +1466,30 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             )
                         }
 
+                        val effectiveFloatingVoiceState = when {
+                            handsFreeVoiceState.mode == com.example.data.audio.HandsFreeVoiceMode.ACTIVE_COMMAND ||
+                                handsFreeVoiceState.mode == com.example.data.audio.HandsFreeVoiceMode.FOLLOW_UP ->
+                                com.example.data.audio.VoiceRecognizerUiState.Listening(
+                                    partialText = handsFreeVoiceState.partialText,
+                                    rmsDb = handsFreeVoiceState.rmsDb
+                                )
+                            else -> voiceRecognizerState
+                        }
                         com.example.ui.components.DraggableFloatingVoiceCopilotOverlay(
                             visible = !isInteractiveTourOpen &&
                                 !isTapExplainModeOpen &&
                                 !isEditLayoutMode &&
                                 !isOffRoadModeOpen &&
                                 currentDestination == CockpitDestination.COCKPIT,
-                            voiceState = voiceRecognizerState,
+                            voiceState = effectiveFloatingVoiceState,
                             savedXFrac = state.settings.floatingAdvisorPosXFrac,
                             savedYFrac = state.settings.floatingAdvisorPosYFrac,
                             onCommitPosition = viewModel::setFloatingAdvisorPosition,
                             onClick = {
-                                if (voiceRecognizerState is com.example.data.audio.VoiceRecognizerUiState.Listening) {
-                                    viewModel.stopVoiceCopilotListening()
+                                if (effectiveFloatingVoiceState is com.example.data.audio.VoiceRecognizerUiState.Listening ||
+                                    handsFreeVoiceState.mode == com.example.data.audio.HandsFreeVoiceMode.SPEAKING
+                                ) {
+                                    viewModel.cancelVoiceCopilotListening()
                                 } else {
                                     requestMicAndListenAction(true)
                                 }
@@ -1688,6 +1782,11 @@ private fun CockpitProOverlaysHost(
     voiceState: com.example.data.audio.VoiceRecognizerUiState,
     copilotCommandState: com.example.data.ai.AdvisorCommandUiState,
     pendingCallConfirmation: com.example.data.advisor.PendingAdvisorCallConfirmation?,
+    initialSmartLibraryTab: Int,
+    fastChatMessages: List<com.example.data.ai.FastChatMessage>,
+    isFastChatStreaming: Boolean,
+    handsFreeVoiceState: com.example.data.audio.HandsFreeVoiceUiState,
+    onToggleWakeWord: (Boolean) -> Unit,
     onRequestMicAndListen: () -> Unit,
     onOpenWebSearchExternal: (String) -> Unit,
     onConfirmPendingCall: (com.example.data.advisor.PendingAdvisorCallConfirmation) -> Unit,
@@ -1738,15 +1837,23 @@ private fun CockpitProOverlaysHost(
             pendingCallConfirmation = pendingCallConfirmation,
             onToggleVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
             onStartVoiceListening = onRequestMicAndListen,
-            onStopVoiceListening = viewModel::stopVoiceCopilotListening,
-            onSubmitCopilotCommand = { cmd -> viewModel.submitCopilotCommand(cmd, autoSpeakReply = true) },
+            onStopVoiceListening = viewModel::cancelVoiceCopilotListening,
+            onSubmitCopilotCommand = { cmd -> viewModel.sendLiveAdvisorMessage(cmd, autoSpeakReply = true) },
             onSpeakAdvisorText = viewModel::speakAdvisorText,
             onTriggerVehicleReportNow = { viewModel.triggerMorningBriefingNow(autoSpeak = true) },
             onTriggerWeatherForecastNow = { viewModel.showWeatherForecastSummaryInAdvisor(autoSpeak = true) },
             onExecuteQuickAction = viewModel::executeQuickAdvisorAction,
             onOpenWebSearchExternal = onOpenWebSearchExternal,
             onConfirmPendingCall = onConfirmPendingCall,
-            onDismissPendingCall = viewModel::dismissCallConfirmation
+            onDismissPendingCall = viewModel::dismissCallConfirmation,
+            initialTab = initialSmartLibraryTab,
+            onSelectTab = viewModel::setSmartLibraryTab,
+            fastChatMessages = fastChatMessages,
+            isFastChatStreaming = isFastChatStreaming,
+            handsFreeVoiceState = handsFreeVoiceState,
+            onToggleWakeWord = onToggleWakeWord,
+            onSendLiveVoiceMessage = { msg -> viewModel.sendLiveAdvisorMessage(msg, autoSpeakReply = true) },
+            onClearFastChat = viewModel::clearFastChatConversation
         )
     }
 

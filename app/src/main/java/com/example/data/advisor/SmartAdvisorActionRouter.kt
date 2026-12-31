@@ -303,42 +303,134 @@ object SmartAdvisorActionRouter {
     }
 
     /**
-     * Fast local Arabic intent detector used when offline or for immediate hands-free cockpit
-     * controls so critical driving commands always work even in desert areas with no signal.
+     * Sub-100ms local Arabic command matcher executed BEFORE calling cloud AI so essential
+     * cockpit navigation, Quran radio controls, themes, and live telemetry/prayer/weather
+     * queries respond instantly both online and offline.
      */
-    fun matchOfflineQuickCommand(rawUtterance: String): Pair<AdvisorActionType, Map<String, String>>? {
+    fun matchLocalFastPathCommand(rawUtterance: String): Pair<AdvisorActionType, Map<String, String>>? {
         val norm = normalizeArabicForSearch(rawUtterance)
         if (norm.isBlank()) return null
+
+        val hasStopVerb = norm.contains("وقف") || norm.contains("ايقاف") ||
+            norm.contains("قفل") || norm.contains("اغلق") || norm.contains("سكر") ||
+            norm.contains("طفي") || norm.contains("اطفي") || norm.contains("اسكت") ||
+            norm.contains("اكتم")
+        val hasOpenVerb = norm.contains("افتح") || norm.contains("شاشه") ||
+            norm.contains("صفحه") || norm.contains("روح") || norm.contains("انتقل") ||
+            norm.contains("وديني") || norm.contains("رجعني") || norm.contains("ارجع")
+        val hasThemeWord = norm.contains("ثيم") || norm.contains("خلفيه") ||
+            norm.contains("منظر") || norm.contains("الوان")
+
         return when {
-            (norm.contains("اغلق") || norm.contains("قفل") || norm.contains("اطلع") || norm.contains("خروج")) &&
-                (norm.contains("البر") || norm.contains("اوف رود") || norm.contains("4x4")) ->
+            // 1. Off-Road / البر close & open
+            (hasStopVerb || norm.contains("اطلع") || norm.contains("خروج")) &&
+                (norm.contains("البر") || norm.contains("اوف رود") || norm.contains("اوفرود") || norm.contains("4x4") || norm.contains("تطعيس")) ->
                 AdvisorActionType.CLOSE_OFFROAD to emptyMap()
 
             norm.contains("وضع البر") || norm.contains("شغل البر") || norm.contains("افتح البر") ||
-                norm.contains("اوف رود") || norm.contains("تطعيس") ->
+                norm.contains("شاشه البر") || norm.contains("اوف رود") || norm.contains("اوفرود") ||
+                norm.contains("تطعيس") ->
                 AdvisorActionType.OPEN_OFFROAD to emptyMap()
 
+            // 2. Mini map toggle (must come before generic maps open)
             norm.contains("خريطه مصغره") || norm.contains("الخريطه المصغره") || norm.contains("الميني ماب") ->
                 AdvisorActionType.TOGGLE_MINI_MAP to emptyMap()
 
+            // 3. Quran radio stop / play / open screen
+            hasStopVerb && (norm.contains("قران") || norm.contains("القران") || norm.contains("اذاعه") || norm.contains("الاذاعه")) ->
+                AdvisorActionType.STOP_QURAN to emptyMap()
+
+            (norm.contains("شغل") || norm.contains("اسمع") || norm.contains("بث") || norm.contains("اذاعه")) &&
+                (norm.contains("قران") || norm.contains("القران")) ->
+                AdvisorActionType.PLAY_QURAN to emptyMap()
+
+            hasOpenVerb && (norm.contains("قران") || norm.contains("القران") || norm.contains("الصوتيات")) ->
+                AdvisorActionType.OPEN_QURAN to emptyMap()
+
+            norm == "قران" || norm == "القران" || norm.contains("اذاعه القران") ->
+                AdvisorActionType.PLAY_QURAN to emptyMap()
+
+            // 4. Specific theme switching (الرياض / الصحراء / العلا / ليلي)
+            hasThemeWord && (norm.contains("الرياض") || norm.contains("رياض")) ->
+                AdvisorActionType.CHANGE_THEME to mapOf("sceneId" to "riyadh_towers", "themeKey" to "riyadh")
+
+            hasThemeWord && (norm.contains("الصحراء") || norm.contains("صحراء") || norm.contains("نفود") || norm.contains("رمال") || norm.contains("البر")) ->
+                AdvisorActionType.CHANGE_THEME to mapOf("sceneId" to "desert", "themeKey" to "desert")
+
+            hasThemeWord && (norm.contains("العلا") || norm.contains("للعلا") || norm.contains("الفيل")) ->
+                AdvisorActionType.CHANGE_THEME to mapOf("sceneId" to "alula_elephant_rock", "themeKey" to "alula")
+
+            hasThemeWord && (norm.contains("ليلي") || norm.contains("الليل") || norm.contains("داكن") || norm.contains("اسود")) ->
+                AdvisorActionType.CHANGE_THEME to mapOf("sceneId" to "obsidian_sky", "themeKey" to "night")
+
+            // 5. Home screen navigation
+            norm.contains("الرئيسيه") || norm.contains("الشاشه الرئيسيه") ||
+                norm.contains("الواجهه الرئيسيه") || norm.contains("الصفحه الرئيسيه") ->
+                AdvisorActionType.OPEN_HOME to emptyMap()
+
+            // 6. OBD scan & Athkar
             norm.contains("فحص") && (norm.contains("obd") || norm.contains("اعطال") || norm.contains("كمبيوتر") || norm.contains("او بي دي")) ->
                 AdvisorActionType.RUN_OBD_SCAN to emptyMap()
 
             norm.contains("اذكار") || norm.contains("دعاء السفر") || norm.contains("دعاء الركوب") ->
                 AdvisorActionType.PLAY_ATHKAR to emptyMap()
 
-            norm.contains("قران") || norm.contains("القران") || norm.contains("اذاعه القران") ->
-                AdvisorActionType.PLAY_QURAN to emptyMap()
-
-            norm.contains("الوضع الليلي") || norm.contains("الوضع النهاري") || norm.contains("ليلي") && norm.contains("نهاري") ->
+            // 7. Day/Night toggle
+            norm.contains("الوضع الليلي") || norm.contains("الوضع النهاري") ||
+                (norm.contains("ليلي") && norm.contains("نهاري")) ->
                 AdvisorActionType.TOGGLE_DAY_NIGHT to emptyMap()
 
-            norm.contains("الصيانه") || norm.contains("تذكير الصيانه") || norm.contains("الزيت") && norm.contains("افتح") ->
+            // 8. Live Vehicle Telemetry readouts (engine temp, gearbox temp, tires, battery, summary)
+            (norm.contains("حراره") || norm.contains("درجه")) &&
+                (norm.contains("محرك") || norm.contains("مكينه") || norm.contains("ماكينه") || norm.contains("رديتر")) &&
+                (norm.contains("قير") || norm.contains("جير")) ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "all")
+
+            (norm.contains("حراره") || norm.contains("درجه")) &&
+                (norm.contains("محرك") || norm.contains("مكينه") || norm.contains("ماكينه") || norm.contains("رديتر")) ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "engine_temp")
+
+            (norm.contains("حراره") || norm.contains("درجه")) &&
+                (norm.contains("قير") || norm.contains("جير") || norm.contains("فتيس")) ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "gearbox_temp")
+
+            (norm.contains("ضغط") || norm.contains("هواء") || norm.contains("كم") || norm.contains("اقرا") || norm.contains("حاله") || norm.contains("شيك")) &&
+                (norm.contains("كفر") || norm.contains("اطار")) ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "tires")
+
+            (norm.contains("بطاريه") || norm.contains("فولت")) &&
+                (norm.contains("كم") || norm.contains("جهد") || norm.contains("حاله") || norm.contains("اقرا") || norm.contains("شيك") || norm.contains("كيف")) ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "battery")
+
+            norm.contains("حاله السياره") || norm.contains("كيف السياره") || norm.contains("اخبار السياره") ||
+                norm.contains("قراءات السياره") || norm.contains("شيك علي السياره") ||
+                norm.contains("حراره السياره") || norm.contains("وضع السياره") ->
+                AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "all")
+
+            // 9. Next prayer time readout
+            norm.contains("وقت الصلاه") || norm.contains("متي الصلاه") || norm.contains("متي الاذان") ||
+                norm.contains("الصلاه القادمه") || norm.contains("الصلاه الجايه") ||
+                norm.contains("كم باقي علي الصلاه") || norm.contains("كم باقي علي الاذان") ||
+                norm.contains("متي الفجر") || norm.contains("متي الظهر") ||
+                norm.contains("متي العصر") || norm.contains("متي المغرب") || norm.contains("متي العشاء") ->
+                AdvisorActionType.READ_PRAYER_TIME to emptyMap()
+
+            // 10. Weather readout
+            norm.contains("حاله الطقس") || norm.contains("وش الجو") || norm.contains("كيف الجو") ||
+                norm.contains("كم الحراره برا") || norm.contains("درجه الحراره برا") ||
+                norm.contains("توقعات الطقس") || norm == "الطقس" || norm == "الجو" ||
+                (norm.contains("اقرا") && (norm.contains("الطقس") || norm.contains("الجو"))) ->
+                AdvisorActionType.READ_WEATHER to emptyMap()
+
+            // 11. Maintenance & Customization screens
+            norm.contains("الصيانه") || norm.contains("تذكير الصيانه") ||
+                (norm.contains("الزيت") && hasOpenVerb) ->
                 AdvisorActionType.OPEN_MAINTENANCE to emptyMap()
 
             norm.contains("التخصيص") || norm.contains("الاعدادات") || norm.contains("الثيمات") ->
                 AdvisorActionType.OPEN_CUSTOMIZATION to emptyMap()
 
+            // 12. Maps screen & Navigation queries
             norm.contains("اقرب محطه") || norm.contains("محطه بنزين") ->
                 AdvisorActionType.NAVIGATE_MAPS to mapOf("query" to "أقرب محطة بنزين")
 
@@ -348,11 +440,16 @@ object SmartAdvisorActionRouter {
             norm.contains("اقرب ورشه") || norm.contains("ورشه") ->
                 AdvisorActionType.NAVIGATE_MAPS to mapOf("query" to "أقرب ورشة سيارات")
 
+            (hasOpenVerb && (norm.contains("خريطه") || norm.contains("خرائط") || norm.contains("ملاحه"))) ||
+                norm == "الخرائط" || norm == "الخريطه" || norm == "الملاحه" ->
+                AdvisorActionType.NAVIGATE_MAPS to emptyMap()
+
             norm.startsWith("ودني ") || norm.startsWith("وجهني ") || norm.startsWith("طريق ") -> {
                 val dest = rawUtterance.trim().substringAfter(" ").trim()
                 if (dest.isNotBlank()) AdvisorActionType.NAVIGATE_MAPS to mapOf("query" to dest) else null
             }
 
+            // 13. Phone Call & WhatsApp
             norm.startsWith("اتصل علي ") || norm.startsWith("اتصل ب") || norm.startsWith("كلم ") -> {
                 val target = rawUtterance.trim()
                     .removePrefix("اتصل على")
@@ -374,6 +471,12 @@ object SmartAdvisorActionRouter {
             else -> null
         }
     }
+
+    /**
+     * Backward-compatible alias used when offline or for immediate hands-free cockpit controls.
+     */
+    fun matchOfflineQuickCommand(rawUtterance: String): Pair<AdvisorActionType, Map<String, String>>? =
+        matchLocalFastPathCommand(rawUtterance)
 
     internal fun normalizeArabicForSearch(input: String): String {
         return input.lowercase(Locale.ROOT)

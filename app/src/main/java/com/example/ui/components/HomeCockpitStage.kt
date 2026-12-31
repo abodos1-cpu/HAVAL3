@@ -396,6 +396,8 @@ fun HomeCockpitStage(
                     androidx.compose.runtime.LaunchedEffect(isPostFirstFrame) {
                         if (isPostFirstFrame) {
                             androidx.compose.runtime.withFrameNanos { }
+                            kotlinx.coroutines.delay(180L)
+                            androidx.compose.runtime.withFrameNanos { }
                             isSecondaryMiddleReady = true
                         } else {
                             isSecondaryMiddleReady = false

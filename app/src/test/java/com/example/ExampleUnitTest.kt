@@ -3867,6 +3867,121 @@ class ExampleUnitTest {
         assertEquals("أقرب بنشر كفرات", tireAlert.suggestedActionParams["query"])
         assertNull(advisor.evaluateLowTireEvent("أمامي يمين (24 PSI)", minTirePsi = 24, isLiveOrDemo = true, nowMillis = t0 + 60_000L))
     }
+
+    @Test
+    fun fastVoiceChatLocalFastPathSentenceSplitterAndWakeWordWork() {
+        // 1. SentenceStreamSplitter emits immediately on first Arabic comma/period without waiting for end
+        val splitter = com.example.data.ai.SentenceStreamSplitter()
+        assertTrue(splitter.appendChunk("أبشر يا غالي").isEmpty())
+        val firstBatch = splitter.appendChunk("، حرارة المكينة 89 درجة. وأمور ")
+        assertEquals(2, firstBatch.size)
+        assertEquals("أبشر يا غالي،", firstBatch[0])
+        assertEquals("حرارة المكينة 89 درجة.", firstBatch[1])
+        val secondBatch = splitter.appendChunk("القير طيبة")
+        assertTrue(secondBatch.isEmpty())
+        assertEquals("وأمور القير طيبة", splitter.flush())
+        assertNull(splitter.flush())
+
+        // 2. Sub-100ms Local Fast-Path command matching (screens, Quran play/stop, themes, telemetry, prayer, weather)
+        val router = com.example.data.advisor.SmartAdvisorActionRouter
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.NAVIGATE_MAPS to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("افتح الخريطة")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.OPEN_MAINTENANCE to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("افتح الصيانة")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.PLAY_QURAN to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("شغّل إذاعة القرآن")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.STOP_QURAN to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("وقف إذاعة القرآن")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.OPEN_QURAN to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("افتح شاشة القرآن")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.OPEN_OFFROAD to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("افتح الأوف رود")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.OPEN_CUSTOMIZATION to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("افتح التخصيص")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.OPEN_HOME to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("ارجع للشاشة الرئيسية")
+        )
+
+        val alulaTheme = router.matchLocalFastPathCommand("غيّر الثيم للعلا")
+        assertNotNull(alulaTheme)
+        assertEquals(com.example.data.advisor.AdvisorActionType.CHANGE_THEME, alulaTheme!!.first)
+        assertEquals("alula_elephant_rock", alulaTheme.second["sceneId"])
+
+        val riyadhTheme = router.matchLocalFastPathCommand("خلفية الرياض")
+        assertEquals("riyadh_towers", riyadhTheme?.second?.get("sceneId"))
+
+        val desertTheme = router.matchLocalFastPathCommand("ثيم الصحراء")
+        assertEquals("desert", desertTheme?.second?.get("sceneId"))
+
+        val nightTheme = router.matchLocalFastPathCommand("حولها ثيم ليلي")
+        assertEquals("obsidian_sky", nightTheme?.second?.get("sceneId"))
+
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "engine_temp"),
+            router.matchLocalFastPathCommand("كم حرارة المكينة؟")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "gearbox_temp"),
+            router.matchLocalFastPathCommand("كم حرارة القير")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "tires"),
+            router.matchLocalFastPathCommand("كم ضغط الكفرات")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_TELEMETRY to mapOf("metric" to "battery"),
+            router.matchLocalFastPathCommand("كم فولت البطارية")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_PRAYER_TIME to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("متى الصلاة الجاية؟")
+        )
+        assertEquals(
+            com.example.data.advisor.AdvisorActionType.READ_WEATHER to emptyMap<String, String>(),
+            router.matchLocalFastPathCommand("كيف الجو اليوم")
+        )
+        assertNull(router.matchLocalFastPathCommand("وش أحسن قهوة في الرياض؟"))
+
+        // 3. Hands-Free Wake Word detection + inline command extraction + stop-conversation phrases
+        val wakeOnly = com.example.data.audio.HandsFreeWakeWordController.detectWakeWordAndCommand("يا مساعد")
+        assertNotNull(wakeOnly)
+        assertEquals("", wakeOnly!!.trailingCommand)
+
+        val wakeWithCmd = com.example.data.audio.HandsFreeWakeWordController.detectWakeWordAndCommand("يا مساعد افتح الخريطة")
+        assertNotNull(wakeWithCmd)
+        assertEquals("افتح الخريطه", wakeWithCmd!!.trailingCommand)
+
+        val wakeKhawi = com.example.data.audio.HandsFreeWakeWordController.detectWakeWordAndCommand("يا خوي كم حرارة المكينة")
+        assertNotNull(wakeKhawi)
+        assertEquals("كم حراره المكينه", wakeKhawi!!.trailingCommand)
+
+        val wakeHala = com.example.data.audio.HandsFreeWakeWordController.detectWakeWordAndCommand("هلا مساعد شغل القرآن")
+        assertNotNull(wakeHala)
+        assertEquals("شغل القران", wakeHala!!.trailingCommand)
+
+        assertNull(com.example.data.audio.HandsFreeWakeWordController.detectWakeWordAndCommand("الجو جميل اليوم"))
+
+        assertTrue(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("خلاص"))
+        assertTrue(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("شكراً"))
+        assertTrue(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("قف"))
+        assertTrue(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("مع السلامة"))
+        assertFalse(com.example.data.audio.HandsFreeWakeWordController.isStopConversationPhrase("افتح الخريطة"))
+    }
 }
 
 

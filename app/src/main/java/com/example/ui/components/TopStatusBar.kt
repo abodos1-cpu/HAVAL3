@@ -102,6 +102,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
+import com.example.data.audio.HandsFreeVoiceUiState
 import com.example.data.preferences.DEFAULT_TOP_BAR_ICONS_ORDER
 import com.example.data.preferences.HudBackgroundStyle
 import com.example.data.preferences.TopIconsAlignment
@@ -184,6 +185,8 @@ fun TopStatusBar(
     onToggleMiniMap: () -> Unit,
     onSelectWeatherCity: (String) -> Unit,
     onRefreshWeather: () -> Unit,
+    handsFreeVoiceState: HandsFreeVoiceUiState = HandsFreeVoiceUiState(),
+    onVoiceIndicatorClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -230,12 +233,23 @@ fun TopStatusBar(
                             onClick = onBackToHome,
                             onFiveSecondHold = onOpenVehicleSelector
                         )
-                        TopClockAndDateBlock(
-                            clockDateProvider = clockDateProvider,
-                            headingColor = textColors.heading,
-                            accentColor = accent.topIconColor,
-                            compact = true
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (handsFreeVoiceState.showTopBarIndicator) {
+                                TopBarHandsFreeVoicePill(
+                                    handsFreeState = handsFreeVoiceState,
+                                    onClick = onVoiceIndicatorClick
+                                )
+                            }
+                            TopClockAndDateBlock(
+                                clockDateProvider = clockDateProvider,
+                                headingColor = textColors.heading,
+                                accentColor = accent.topIconColor,
+                                compact = true
+                            )
+                        }
                     }
                 }
                 if (showTopLayoutEditor || showTopConnectivity || showTopMiniMap || showTopCompass) {
@@ -351,6 +365,14 @@ fun TopStatusBar(
                     )
 
                     Spacer(modifier = Modifier.width(8.dp))
+
+                    if (handsFreeVoiceState.showTopBarIndicator) {
+                        TopBarHandsFreeVoicePill(
+                            handsFreeState = handsFreeVoiceState,
+                            onClick = onVoiceIndicatorClick
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
 
                     TopClockAndDateBlock(
                         clockDateProvider = clockDateProvider,

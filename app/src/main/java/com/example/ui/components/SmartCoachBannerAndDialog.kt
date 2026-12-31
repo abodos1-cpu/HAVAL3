@@ -46,6 +46,7 @@ import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -100,8 +101,10 @@ import com.example.data.advisor.SmartAdviceItem
 import com.example.data.advisor.SmartVehicleLibrary
 import com.example.data.ai.AdvisorCommandUiState
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.FastChatMessage
 import com.example.data.ai.PeriodicTipsUiState
 import com.example.data.ai.VehicleSpecsUiState
+import com.example.data.audio.HandsFreeVoiceUiState
 import com.example.data.audio.VoiceRecognizerUiState
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.resolveHudGlassColor
@@ -329,13 +332,25 @@ fun SmartVehicleLibraryDialog(
     onExecuteQuickAction: (AdvisorActionType, Map<String, String>, String) -> Unit = { _, _, _ -> },
     onOpenWebSearchExternal: (String) -> Unit = {},
     onConfirmPendingCall: (PendingAdvisorCallConfirmation) -> Unit = {},
-    onDismissPendingCall: () -> Unit = {}
+    onDismissPendingCall: () -> Unit = {},
+    initialTab: Int = 0,
+    onSelectTab: (Int) -> Unit = {},
+    fastChatMessages: List<FastChatMessage> = emptyList(),
+    isFastChatStreaming: Boolean = false,
+    handsFreeVoiceState: HandsFreeVoiceUiState = HandsFreeVoiceUiState(),
+    onToggleWakeWord: (Boolean) -> Unit = {},
+    onSendLiveVoiceMessage: (String) -> Unit = {},
+    onClearFastChat: () -> Unit = {}
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
     val context = LocalContext.current
     var selectedCategory by rememberSaveable { mutableStateOf(SmartAdviceCategory.ALL) }
     var customAiTopic by rememberSaveable { mutableStateOf("") }
+    var activeTab by rememberSaveable { mutableStateOf(initialTab.coerceIn(0, 1)) }
+    LaunchedEffect(initialTab) {
+        activeTab = initialTab.coerceIn(0, 1)
+    }
 
     val libraryItems = remember(
         settings.selectedVehicleModelId,
@@ -471,7 +486,126 @@ fun SmartVehicleLibraryDialog(
                         }
                     }
 
-                    // Main Scrollable Body
+                    // 2-Tab Switcher: Live Voice Assistant ("المساعد الصوتي المباشر") + Library & Tips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianBlack.copy(alpha = 0.35f))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isLiveVoiceSelected = activeTab == 1
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    activeTab = 1
+                                    onSelectTab(1)
+                                }
+                                .testTag("smart_library_tab_live_voice"),
+                            color = if (isLiveVoiceSelected) accent.primary else ObsidianBlack.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isLiveVoiceSelected) accent.primary else accent.primary.copy(alpha = 0.40f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Mic,
+                                    contentDescription = "المساعد الصوتي المباشر",
+                                    tint = if (isLiveVoiceSelected) ObsidianBlack else accent.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "المساعد الصوتي المباشر",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (isLiveVoiceSelected) ObsidianBlack else textColors.heading,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (handsFreeVoiceState.isWakeWordEnabled || handsFreeVoiceState.isLiveSessionActive) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isLiveVoiceSelected) ObsidianBlack else StatusOptimal)
+                                    )
+                                }
+                            }
+                        }
+
+                        val isLibrarySelected = activeTab == 0
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    activeTab = 0
+                                    onSelectTab(0)
+                                }
+                                .testTag("smart_library_tab_library"),
+                            color = if (isLibrarySelected) accent.primary else ObsidianBlack.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isLibrarySelected) accent.primary else Color.White.copy(alpha = 0.18f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                    contentDescription = "المكتبة والنصائح والأذكار",
+                                    tint = if (isLibrarySelected) ObsidianBlack else textColors.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "المكتبة والنصائح والأذكار",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (isLibrarySelected) ObsidianBlack else textColors.heading,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    if (activeTab == 1) {
+                        LiveVoiceAdvisorChatTab(
+                            messages = fastChatMessages,
+                            isStreaming = isFastChatStreaming,
+                            isInternetConnected = isInternetConnected,
+                            voiceReplyEnabled = settings.smartAdvisorVoiceReplyEnabled,
+                            wakeWordEnabled = settings.wakeWordAutoListenEnabled,
+                            handsFreeState = handsFreeVoiceState,
+                            onToggleVoiceReply = onToggleVoiceReply,
+                            onToggleWakeWord = onToggleWakeWord,
+                            onStartListening = onStartVoiceListening,
+                            onStopListening = onStopVoiceListening,
+                            onSendMessage = onSendLiveVoiceMessage,
+                            onSpeakText = onSpeakAdvisorText,
+                            onClearChat = onClearFastChat,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        )
+                    } else {
+                    // Main Scrollable Body (All Existing Advisor, VIN Specs, Athkar & Encyclopedia Sections)
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f)
@@ -776,6 +910,7 @@ fun SmartVehicleLibraryDialog(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

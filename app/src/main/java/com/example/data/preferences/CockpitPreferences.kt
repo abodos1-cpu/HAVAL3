@@ -633,7 +633,8 @@ data class CockpitSettings(
     val periodicTipsVehicleKey: String = "",
     val periodicTipsModelUsed: String = "",
     val floatingAdvisorPosXFrac: Float? = null,
-    val floatingAdvisorPosYFrac: Float? = null
+    val floatingAdvisorPosYFrac: Float? = null,
+    val wakeWordAutoListenEnabled: Boolean = false
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -850,6 +851,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val HELP_INQUIRY_BADGE_ENABLED = booleanPreferencesKey("help_inquiry_badge_enabled")
         val FLOATING_ADVISOR_POS_X = floatPreferencesKey("floating_advisor_pos_x")
         val FLOATING_ADVISOR_POS_Y = floatPreferencesKey("floating_advisor_pos_y")
+        val WAKE_WORD_AUTO_LISTEN_ENABLED = booleanPreferencesKey("wake_word_auto_listen_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1188,7 +1190,8 @@ class CockpitPreferencesRepository(private val context: Context) {
             },
             floatingAdvisorPosYFrac = prefs[Keys.FLOATING_ADVISOR_POS_Y]?.takeIf { it.isFinite() }?.let {
                 clampFloatingAdvisorPosFrac(it, 0.80f)
-            }
+            },
+            wakeWordAutoListenEnabled = prefs[Keys.WAKE_WORD_AUTO_LISTEN_ENABLED] ?: false
         )
     }
 
@@ -1537,6 +1540,12 @@ class CockpitPreferencesRepository(private val context: Context) {
         updatePrefs { prefs ->
             prefs[Keys.FLOATING_ADVISOR_POS_X] = sx
             prefs[Keys.FLOATING_ADVISOR_POS_Y] = sy
+        }
+    }
+
+    suspend fun setWakeWordAutoListenEnabled(enabled: Boolean) {
+        updatePrefs { prefs ->
+            prefs[Keys.WAKE_WORD_AUTO_LISTEN_ENABLED] = enabled
         }
     }
 

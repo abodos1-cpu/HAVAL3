@@ -30,7 +30,10 @@ import com.example.data.advisor.VehicleVinDecoder
 import com.example.data.ai.AdvisorCommandResponse
 import com.example.data.ai.AdvisorCommandUiState
 import com.example.data.ai.AiAdviceUiState
+import com.example.data.ai.FastChatMessage
+import com.example.data.ai.FastChatToolExecutionResult
 import com.example.data.ai.PeriodicTipsUiState
+import com.example.data.ai.SentenceStreamSplitter
 import com.example.data.ai.VehicleAdvicePromptContext
 import com.example.data.ai.VehicleSmartAdvisorService
 import com.example.data.ai.VehicleSpecsUiState
@@ -42,6 +45,9 @@ import com.example.data.apps.InstalledAppInfo
 import com.example.data.audio.AdvisorVoiceEngine
 import com.example.data.audio.AthkarVoicePlayer
 import com.example.data.audio.CarAudioEngine
+import com.example.data.audio.HandsFreeVoiceMode
+import com.example.data.audio.HandsFreeVoiceUiState
+import com.example.data.audio.HandsFreeWakeWordController
 import com.example.data.audio.PuckVoiceClip
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
@@ -599,10 +605,45 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val voiceCommandRecognizer = VoiceCommandRecognizer(
         context = application,
         onFinalTranscript = { spokenArabic ->
-            submitCopilotCommand(utterance = spokenArabic, autoSpeakReply = true)
+            sendLiveAdvisorMessage(utterance = spokenArabic, autoSpeakReply = true, fromHandsFree = false)
         }
     )
     val voiceRecognizerState: StateFlow<VoiceRecognizerUiState> = voiceCommandRecognizer.state
+
+    // Live Saudi-dialect fast voice chat & Hands-Free Wake Word ("يا مساعد")
+    private val smartLibraryInitialTabFlow = MutableStateFlow(0)
+    val smartLibraryInitialTab: StateFlow<Int> = smartLibraryInitialTabFlow.asStateFlow()
+    private val fastChatMessagesFlow = MutableStateFlow<List<FastChatMessage>>(emptyList())
+    val fastChatMessages: StateFlow<List<FastChatMessage>> = fastChatMessagesFlow.asStateFlow()
+    private val isFastChatStreamingFlow = MutableStateFlow(false)
+    val isFastChatStreaming: StateFlow<Boolean> = isFastChatStreamingFlow.asStateFlow()
+    private val fastChatMsgSeq = AtomicLong(0L)
+    private var fastChatJob: Job? = null
+
+    private val handsFreeController: HandsFreeWakeWordController = HandsFreeWakeWordController(
+        context = application,
+        scope = viewModelScope,
+        isAdvisorSpeaking = { advisorVoiceEngine.isSpeaking.value },
+        onWakeDetectedWithoutCommand = {
+            athkarVoicePlayer.stopPlayback()
+            roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+            advisorVoiceEngine.playWakeChimeAndAck(ackTextAr = "هلا، آمرني") {
+                handsFreeController.startActiveCommandListening(fromHandsFree = true)
+            }
+        },
+        onCommandTranscript = { spokenArabic, fromHandsFree ->
+            sendLiveAdvisorMessage(
+                utterance = spokenArabic,
+                autoSpeakReply = true,
+                fromHandsFree = fromHandsFree
+            )
+        },
+        onAudioDuckChanged = { duck ->
+            audioEngine.setTransientDuck(duck)
+        }
+    )
+    val handsFreeVoiceState: StateFlow<HandsFreeVoiceUiState> = handsFreeController.state
+
     private val advisorActionSeq = AtomicLong(0L)
     @Volatile
     private var lastReadyWeatherSnapshot: WeatherUiState.Ready? = null
@@ -977,6 +1018,18 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         observeInclinometer3DCalibration()
         observeRoadHazardRadar()
         startProactiveCarOwnerMonitoring()
+        observeWakeWordPreference()
+    }
+
+    private fun observeWakeWordPreference() {
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { it.wakeWordAutoListenEnabled }
+                .distinctUntilChanged()
+                .collect { enabled ->
+                    handsFreeController.setWakeWordEnabled(enabled)
+                }
+        }
     }
 
     private fun observeInclinometer3DCalibration() {
@@ -2454,13 +2507,24 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         activeSmartBannerFlow.value = null
     }
 
-    fun openSmartLibrary(initialItem: SmartAdviceItem? = null) {
+    fun openSmartLibrary(initialItem: SmartAdviceItem? = null, openLiveVoiceTab: Boolean = false) {
         if (initialItem != null) {
             selectedSmartAdviceFlow.value = initialItem
             dismissSmartBanner()
         }
+        smartLibraryInitialTabFlow.value = if (openLiveVoiceTab) 1 else 0
         isSmartLibraryOpenFlow.value = true
         refreshPeriodicSmartTips(force = false)
+    }
+
+    fun openLiveVoiceChatDialog() {
+        dismissSmartBanner()
+        smartLibraryInitialTabFlow.value = 1
+        isSmartLibraryOpenFlow.value = true
+    }
+
+    fun setSmartLibraryTab(tabIndex: Int) {
+        smartLibraryInitialTabFlow.value = tabIndex.coerceIn(0, 1)
     }
 
     fun openReaderFromActiveBanner() {
@@ -2473,6 +2537,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         if (active.adviceItem != null) {
             selectedSmartAdviceFlow.value = active.adviceItem
         }
+        smartLibraryInitialTabFlow.value = 0
         isSmartLibraryOpenFlow.value = true
     }
 
@@ -3485,21 +3550,489 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun startVoiceCopilotListening(openDialog: Boolean = true) {
+    fun startVoiceCopilotListening(
+        openDialog: Boolean = true,
+        openLiveVoiceTab: Boolean = true
+    ) {
         advisorVoiceEngine.stop()
         roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+        voiceCommandRecognizer.cancel()
         if (openDialog) {
+            smartLibraryInitialTabFlow.value = if (openLiveVoiceTab) 1 else 0
             isSmartLibraryOpenFlow.value = true
         }
-        voiceCommandRecognizer.startListening()
+        handsFreeController.startActiveCommandListening(fromHandsFree = false)
     }
 
     fun stopVoiceCopilotListening() {
         voiceCommandRecognizer.stopListening()
+        handsFreeController.stopActiveListeningOnly()
     }
 
     fun cancelVoiceCopilotListening() {
         voiceCommandRecognizer.cancel()
+        advisorVoiceEngine.stop()
+        handsFreeController.endLiveSessionAndReturnToStandby()
+    }
+
+    fun setWakeWordAutoListenEnabled(enabled: Boolean) {
+        handsFreeController.setWakeWordEnabled(enabled)
+        viewModelScope.launch { prefsRepo.setWakeWordAutoListenEnabled(enabled) }
+    }
+
+    fun onAppForegroundChanged(inForeground: Boolean) {
+        handsFreeController.onAppForegroundChanged(inForeground)
+    }
+
+    fun clearFastChatConversation() {
+        fastChatJob?.cancel()
+        isFastChatStreamingFlow.value = false
+        fastChatMessagesFlow.value = emptyList()
+        smartAdvisorService.clearFastChatHistory()
+        handsFreeController.clearError()
+    }
+
+    /**
+     * Ultra-low-latency Saudi-dialect live voice & text conversation pipeline:
+     * 1. Stop phrase check ("خلاص" / "شكراً" / "قف") -> polite close & restore media
+     * 2. Local Fast-Path (<0.1s, offline + online) -> instant screen/theme/Quran/telemetry execution
+     * 3. Firebase AI `fastChatModel` (gemini-3.5-flash-lite, MINIMAL thinking, 10-msg memory,
+     *    Function Calling) -> live streamed bubbles + first-sentence streaming TTS -> 6s live follow-up!
+     */
+    fun sendLiveAdvisorMessage(
+        utterance: String,
+        autoSpeakReply: Boolean = true,
+        fromHandsFree: Boolean = false
+    ) {
+        val clean = utterance.trim()
+        if (clean.isEmpty()) {
+            if (fromHandsFree) handsFreeController.endLiveSessionAndReturnToStandby()
+            return
+        }
+        voiceCommandRecognizer.clearErrorOrReset()
+        handsFreeController.clearError()
+        fastChatJob?.cancel()
+
+        val shouldSpeak = autoSpeakReply && uiState.value.settings.smartAdvisorVoiceReplyEnabled
+
+        // 1. Check stop-conversation phrase ("خلاص", "شكراً", "قف")
+        if (HandsFreeWakeWordController.isStopConversationPhrase(clean)) {
+            val byeText = "على الرحب والسعة، درب السلامة إن شاء الله."
+            appendFastChatMessage(isUser = true, textAr = clean)
+            appendFastChatMessage(
+                isUser = false,
+                textAr = byeText,
+                actionBadgeAr = "انتهت الجلسة",
+                isLocalFastPath = true
+            )
+            if (shouldSpeak) {
+                handsFreeController.markAdvisorSpeaking()
+                advisorVoiceEngine.speakText(
+                    spokenTextAr = byeText,
+                    allowOverAthkar = true,
+                    fastLiveMode = true
+                ) {
+                    handsFreeController.endLiveSessionAndReturnToStandby()
+                }
+            } else {
+                handsFreeController.endLiveSessionAndReturnToStandby()
+            }
+            return
+        }
+
+        // 2. Local Fast-Path (< 0.1s) BEFORE hitting cloud AI
+        val localMatch = SmartAdvisorActionRouter.matchLocalFastPathCommand(clean)
+        if (localMatch != null) {
+            val (actionType, params) = localMatch
+            val execResult = executeFastAdvisorTool(actionType, params)
+            appendFastChatMessage(isUser = true, textAr = clean)
+            appendFastChatMessage(
+                isUser = false,
+                textAr = execResult.replyAr,
+                actionBadgeAr = execResult.actionStatusAr,
+                isLocalFastPath = true
+            )
+            smartAdvisorService.recordLocalTurnInFastChatHistory(clean, execResult.replyAr)
+            advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+                response = AdvisorCommandResponse(
+                    replyAr = execResult.replyAr,
+                    actionType = actionType,
+                    actionParams = params,
+                    modelUsed = "Local Fast-Path",
+                    userQuery = clean
+                ),
+                actionStatusAr = execResult.actionStatusAr
+            )
+            if (shouldSpeak) {
+                handsFreeController.markAdvisorSpeaking()
+                advisorVoiceEngine.speakText(
+                    spokenTextAr = execResult.replyAr,
+                    allowOverAthkar = true,
+                    fastLiveMode = true
+                ) {
+                    handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                }
+            } else if (fromHandsFree) {
+                handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+            }
+            return
+        }
+
+        // 3. Offline check before cloud chat
+        val isOnline = connectivityMonitor.state.value.isInternetConnected
+        if (!isOnline) {
+            val offlineMsg = "ما فيه إنترنت حالياً، لكن أقدر أنفذ لك أوامر السيارة المباشرة مثل الخرائط أو القرآن أو الثيمات أو حرارة السيارة."
+            appendFastChatMessage(isUser = true, textAr = clean)
+            appendFastChatMessage(
+                isUser = false,
+                textAr = offlineMsg,
+                actionBadgeAr = "بدون إنترنت",
+                isLocalFastPath = true
+            )
+            if (shouldSpeak) {
+                handsFreeController.markAdvisorSpeaking()
+                advisorVoiceEngine.speakText(
+                    spokenTextAr = offlineMsg,
+                    allowOverAthkar = true,
+                    fastLiveMode = true
+                ) {
+                    handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = false)
+                }
+            } else {
+                handsFreeController.endLiveSessionAndReturnToStandby()
+            }
+            return
+        }
+
+        // 4. Ultra-low-latency streaming via fastChatModel (gemini-3.5-flash-lite)
+        appendFastChatMessage(isUser = true, textAr = clean)
+        val assistantMsgId = appendFastChatMessage(
+            isUser = false,
+            textAr = "",
+            isStreaming = true
+        )
+        isFastChatStreamingFlow.value = true
+
+        fastChatJob = viewModelScope.launch(Dispatchers.IO) {
+            val liveContext = buildCompactLiveContextForFastChat()
+            val splitter = SentenceStreamSplitter()
+            val streamedDisplay = StringBuilder()
+            var speechSessionStarted = false
+
+            try {
+                val result = smartAdvisorService.sendFastChatMessage(
+                    userMessage = clean,
+                    vehicleLiveContext = liveContext,
+                    onStreamChunk = { delta ->
+                        streamedDisplay.append(delta)
+                        updateFastChatMessage(
+                            id = assistantMsgId,
+                            textAr = streamedDisplay.toString(),
+                            isStreaming = true
+                        )
+                        if (shouldSpeak) {
+                            val readySentences = splitter.appendChunk(delta)
+                            for (sentence in readySentences) {
+                                if (!speechSessionStarted) {
+                                    speechSessionStarted = true
+                                    handsFreeController.markAdvisorSpeaking()
+                                    advisorVoiceEngine.beginStreamedSpeechSession(
+                                        allowOverAthkar = true
+                                    ) {
+                                        handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                                    }
+                                }
+                                advisorVoiceEngine.enqueueStreamedSentence(sentence)
+                            }
+                        }
+                    },
+                    onFunctionCall = { actionType, params ->
+                        executeFastAdvisorTool(actionType, params)
+                    }
+                )
+
+                val finalText = result.fullReplyAr.ifBlank {
+                    result.errorMessageAr ?: "ما وصلني رد واضح، جرب مرة ثانية."
+                }
+                updateFastChatMessage(
+                    id = assistantMsgId,
+                    textAr = finalText,
+                    actionBadgeAr = result.actionStatusAr,
+                    isStreaming = false
+                )
+
+                if (result.errorMessageAr == null) {
+                    advisorCommandStateFlow.value = AdvisorCommandUiState.Success(
+                        response = AdvisorCommandResponse(
+                            replyAr = finalText,
+                            actionType = result.executedActionType,
+                            actionParams = result.executedActionParams,
+                            modelUsed = result.modelUsed,
+                            userQuery = clean
+                        ),
+                        actionStatusAr = result.actionStatusAr
+                    )
+                }
+
+                if (shouldSpeak) {
+                    val trailing = splitter.flush()
+                    if (!trailing.isNullOrBlank()) {
+                        if (!speechSessionStarted) {
+                            speechSessionStarted = true
+                            handsFreeController.markAdvisorSpeaking()
+                            advisorVoiceEngine.beginStreamedSpeechSession(
+                                allowOverAthkar = true
+                            ) {
+                                handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                            }
+                        }
+                        advisorVoiceEngine.enqueueStreamedSentence(trailing)
+                    } else if (!speechSessionStarted && finalText.isNotBlank()) {
+                        speechSessionStarted = true
+                        handsFreeController.markAdvisorSpeaking()
+                        advisorVoiceEngine.beginStreamedSpeechSession(
+                            allowOverAthkar = true
+                        ) {
+                            handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                        }
+                        advisorVoiceEngine.enqueueStreamedSentence(finalText)
+                    }
+
+                    if (speechSessionStarted) {
+                        advisorVoiceEngine.finishStreamedSpeechSession()
+                    } else if (fromHandsFree) {
+                        handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                    }
+                } else if (fromHandsFree) {
+                    handsFreeController.onAdvisorFinishedSpeaking(allowFollowUp = true)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                isFastChatStreamingFlow.value = false
+            }
+        }
+    }
+
+    private fun appendFastChatMessage(
+        isUser: Boolean,
+        textAr: String,
+        actionBadgeAr: String = "",
+        isStreaming: Boolean = false,
+        isLocalFastPath: Boolean = false
+    ): String {
+        val id = "fcm_${fastChatMsgSeq.incrementAndGet()}"
+        val msg = FastChatMessage(
+            id = id,
+            isUser = isUser,
+            textAr = textAr,
+            actionBadgeAr = actionBadgeAr,
+            isStreaming = isStreaming,
+            isLocalFastPath = isLocalFastPath
+        )
+        fastChatMessagesFlow.value = (fastChatMessagesFlow.value + msg).takeLast(30)
+        return id
+    }
+
+    private fun updateFastChatMessage(
+        id: String,
+        textAr: String,
+        actionBadgeAr: String? = null,
+        isStreaming: Boolean
+    ) {
+        fastChatMessagesFlow.value = fastChatMessagesFlow.value.map { msg ->
+            if (msg.id == id) {
+                msg.copy(
+                    textAr = textAr,
+                    actionBadgeAr = actionBadgeAr ?: msg.actionBadgeAr,
+                    isStreaming = isStreaming
+                )
+            } else {
+                msg
+            }
+        }
+    }
+
+    private fun buildCompactLiveContextForFastChat(): String {
+        val current = uiState.value
+        val tel = telemetryManager.state.value
+        val minTire = minOf(
+            tel.frontLeftTire.pressurePsi,
+            tel.frontRightTire.pressurePsi,
+            tel.rearLeftTire.pressurePsi,
+            tel.rearRightTire.pressurePsi
+        )
+        val weather = weatherFlow.value as? WeatherUiState.Ready
+        val nextPrayer = current.prayerTimes.nextPrayer
+        val volts = String.format(java.util.Locale.US, "%.1f", tel.batteryVolts)
+        return buildString {
+            append("السيارة ${current.settings.vehicleName}، السرعة ${tel.speedKmh} كم/س")
+            append("، حرارة المكينة ${tel.engineTempC}°م، القير ${tel.gearboxTempC}°م")
+            append("، أقل ضغط كفرات $minTire PSI، البطارية ${volts}V")
+            if (weather != null) {
+                append("، الطقس في ${weather.cityNameAr}: ${weather.conditionAr} ${weather.temperatureC}°م رياح ${weather.windKmh} كم/س")
+            }
+            if (nextPrayer != null) {
+                append("، الصلاة القادمة ${nextPrayer.titleAr} الساعة ${nextPrayer.formattedTime} ${nextPrayer.periodAr} (باقي ${current.prayerTimes.remainingTextAr})")
+            }
+        }
+    }
+
+    private fun executeFastAdvisorTool(
+        actionType: AdvisorActionType,
+        params: Map<String, String>
+    ): FastChatToolExecutionResult {
+        val current = uiState.value
+        val tel = telemetryManager.state.value
+        val minTire = minOf(
+            tel.frontLeftTire.pressurePsi,
+            tel.frontRightTire.pressurePsi,
+            tel.rearLeftTire.pressurePsi,
+            tel.rearRightTire.pressurePsi
+        )
+        val voltsStr = String.format(java.util.Locale.US, "%.1f", tel.batteryVolts)
+
+        return when (actionType) {
+            AdvisorActionType.READ_TELEMETRY -> {
+                val metric = params["metric"]?.lowercase().orEmpty()
+                val reply = when (metric) {
+                    "engine_temp" -> {
+                        val note = if (tel.engineTempC >= 102) "مرتفعة شوي، خفف الدعسة وشيك عليها." else "وضعها طبيعي وممتاز."
+                        "حرارة المكينة الآن ${tel.engineTempC} درجة مئوية، $note"
+                    }
+                    "gearbox_temp" -> {
+                        val note = if (tel.gearboxTempC >= 105) "مرتفعة، يفضل تهدي شوي." else "ممتازة وطبيعية."
+                        "حرارة القير الآن ${tel.gearboxTempC} درجة مئوية، $note"
+                    }
+                    "tires" -> {
+                        val note = if (minTire < 28 && !current.settings.offRoadSandTireModeEnabled) "تحتاج تشيك على الهواء." else "أمورها طيبة."
+                        "ضغط الكفرات الآن: الأمامي يسار ${tel.frontLeftTire.pressurePsi} ويمين ${tel.frontRightTire.pressurePsi}، والخلفي يسار ${tel.rearLeftTire.pressurePsi} ويمين ${tel.rearRightTire.pressurePsi}، $note"
+                    }
+                    "battery" -> {
+                        val note = if (tel.batteryVolts < 12.2f) "ضعيفة شوي، انتبه لها." else "شحنها ممتاز."
+                        "جهد البطارية الآن $voltsStr فولت، $note"
+                    }
+                    else -> {
+                        "حرارة المكينة ${tel.engineTempC} درجة، والقير ${tel.gearboxTempC}، أقل ضغط كفرات $minTire، والبطارية $voltsStr فولت."
+                    }
+                }
+                FastChatToolExecutionResult(replyAr = reply, actionStatusAr = "قراءة فورية من العدادات")
+            }
+
+            AdvisorActionType.READ_PRAYER_TIME -> {
+                val pt = current.prayerTimes
+                val next = pt.nextPrayer
+                val reply = if (next != null) {
+                    "الصلاة الجاية صلاة ${next.titleAr} في ${pt.locationNameAr} الساعة ${next.formattedTime} ${next.periodAr}، باقي عليها ${pt.remainingTextAr}."
+                } else {
+                    "مواقيت الصلاة جاري تحديثها لموقعك الحالي."
+                }
+                FastChatToolExecutionResult(replyAr = reply, actionStatusAr = "مواقيت الصلاة")
+            }
+
+            AdvisorActionType.READ_WEATHER -> {
+                val weather = weatherFlow.value as? WeatherUiState.Ready
+                val reply = if (weather != null) {
+                    val shift = weather.upcomingShiftSummaryAr?.let { "، و$it" }.orEmpty()
+                    "الجو الآن في ${weather.cityNameAr} ${weather.conditionAr} والحرارة ${weather.temperatureC} درجة، والرياح ${weather.windKmh} كم بالساعة$shift."
+                } else {
+                    refreshWeather()
+                    "جاري تحديث حالة الطقس الآن، لحظات وتكون جاهزة."
+                }
+                FastChatToolExecutionResult(replyAr = reply, actionStatusAr = "حالة الطقس")
+            }
+
+            AdvisorActionType.CHANGE_THEME -> {
+                val sceneId = params["sceneId"].orEmpty()
+                val scene = CockpitBackgroundScene.fromId(sceneId)
+                selectBackgroundScene(scene)
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، غيرت لك خلفية الشاشة إلى ${scene.titleAr}.",
+                    actionStatusAr = "تم تغيير الثيم: ${scene.titleAr}"
+                )
+            }
+
+            AdvisorActionType.STOP_QURAN -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، وقفت لك إذاعة القرآن الكريم.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.PLAY_QURAN -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، شغلت لك إذاعة القرآن الكريم.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.OPEN_QURAN -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، فتحت لك شاشة القرآن والصوتيات.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.OPEN_HOME -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، رجعنا للشاشة الرئيسية.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.OPEN_OFFROAD -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، فتحت لك وضع البر والأوف-رود، الله يمتعك بالرحلة.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.CLOSE_OFFROAD -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، قفلت وضع البر ورجعنا للواجهة الرئيسية.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.OPEN_MAINTENANCE -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، فتحت لك شاشة الصيانة وتذكير الزيوت.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.OPEN_CUSTOMIZATION -> {
+                val status = prepareAndDispatchAdvisorAction(actionType, params, "")
+                FastChatToolExecutionResult(
+                    replyAr = "أبشر، فتحت لك شاشة التخصيص والإعدادات.",
+                    actionStatusAr = status
+                )
+            }
+
+            AdvisorActionType.NAVIGATE_MAPS -> {
+                val dest = params["query"].orEmpty().trim()
+                val reply = if (dest.isNotBlank()) {
+                    "أبشر، فتحت لك الملاحة على $dest."
+                } else {
+                    "أبشر، فتحت لك الخريطة."
+                }
+                val status = prepareAndDispatchAdvisorAction(actionType, params, reply)
+                FastChatToolExecutionResult(replyAr = reply, actionStatusAr = status)
+            }
+
+            else -> {
+                val reply = "أبشر، تم تنفيذ ${actionType.labelAr}."
+                val status = prepareAndDispatchAdvisorAction(actionType, params, reply)
+                FastChatToolExecutionResult(replyAr = reply, actionStatusAr = status)
+            }
+        }
     }
 
     fun dismissCallConfirmation() {
@@ -3722,10 +4255,26 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 }
                 "تم تشغيل إذاعة القرآن الكريم"
             }
+            AdvisorActionType.STOP_QURAN -> {
+                if (audioEngine.state.value.isPlaying) {
+                    audioEngine.togglePlayPause()
+                }
+                "تم إيقاف إذاعة القرآن الكريم"
+            }
+            AdvisorActionType.CHANGE_THEME -> {
+                val scene = CockpitBackgroundScene.fromId(actionParams["sceneId"].orEmpty())
+                selectBackgroundScene(scene)
+                "تم تغيير الثيم إلى ${scene.titleAr}"
+            }
             AdvisorActionType.TOGGLE_DAY_NIGHT -> {
                 val nextEnabled = !uiState.value.settings.autoDayNightEnabled
                 setAutoDayNightEnabled(nextEnabled)
                 if (nextEnabled) "تم تفعيل الوضع النهاري/الليلي التلقائي" else "تم إيقاف التبديل التلقائي للوضع الليلي"
+            }
+            AdvisorActionType.READ_TELEMETRY,
+            AdvisorActionType.READ_PRAYER_TIME,
+            AdvisorActionType.READ_WEATHER -> {
+                actionType.labelAr
             }
             AdvisorActionType.CALL_CONTACT -> {
                 val contactName = actionParams["contactName"].orEmpty()
@@ -4089,6 +4638,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         travelRestMonitorJob?.cancel()
         proactiveAlertDismissJob?.cancel()
         copilotCommandJob?.cancel()
+        fastChatJob?.cancel()
         periodicWeatherWatchJob?.cancel()
         screenOnAthkarJob?.cancel()
         delayedHomeExitWatcherJob?.cancel()
@@ -4099,6 +4649,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         engineAlertJob?.cancel()
         gearboxAlertJob?.cancel()
         maintenanceBannerJob?.cancel()
+        handsFreeController.release()
         voiceCommandRecognizer.release()
         advisorVoiceEngine.release()
         appUpdateController.release()

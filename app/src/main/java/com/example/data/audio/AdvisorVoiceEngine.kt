@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.ToneGenerator
 import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -26,6 +27,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -33,6 +35,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -100,6 +103,12 @@ class AdvisorVoiceEngine(
     private var isTtsReady: Boolean = false
     @Volatile
     private var isArabicTtsAvailable: Boolean = false
+    private val pendingTtsUtterances = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    private val streamQueueLock = Any()
+    private var activeSentenceChannel: Channel<String>? = null
+    @Volatile
+    private var keepFocusDuringStreamSession: Boolean = false
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -187,16 +196,152 @@ class AdvisorVoiceEngine(
      *     `ar-SA`), saves to cache (enforcing 15 MB LRU cap), and plays via MediaPlayer.
      *  3. On offline or any cloud failure, seamlessly speaks via Android TextToSpeech (`ar-SA`).
      */
-    fun speakText(spokenTextAr: String) {
-        speakAlertOrText(
-            spokenTextAr = spokenTextAr,
-            bundledClip = null,
-            speakDynamicAfterClip = false,
-            allowOverAthkar = false
-        )
+    fun speakText(
+        spokenTextAr: String,
+        allowOverAthkar: Boolean = false,
+        fastLiveMode: Boolean = false,
+        onComplete: (() -> Unit)? = null
+    ) {
+        if (isReleased.get()) {
+            onComplete?.invoke()
+            return
+        }
+        if (!allowOverAthkar && isAthkarBusy()) {
+            onComplete?.invoke()
+            return
+        }
+        val sanitized = sanitizeForSpeech(spokenTextAr)
+        if (sanitized.isBlank()) {
+            onComplete?.invoke()
+            return
+        }
+
+        closeStreamChannelInternal()
+        activePlaybackJob?.cancel()
+        activePlaybackJob = scope.launch(Dispatchers.IO) {
+            try {
+                if (isReleased.get() || (!allowOverAthkar && isAthkarBusy())) return@launch
+                stopCurrentPlaybackInternal(abandonFocus = false)
+                speakTextSuspend(sanitized, fastLiveMode = fastLiveMode)
+            } finally {
+                onComplete?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Begins a streamed sentence-by-sentence speech session for live voice chat.
+     * As soon as the first sentence arrives from Gemini, call [enqueueStreamedSentence] to begin
+     * speaking immediately without waiting for the rest of the reply.
+     * Call [finishStreamedSpeechSession] once the text stream ends; [onAllDone] fires after the
+     * last queued sentence finishes speaking.
+     */
+    fun beginStreamedSpeechSession(
+        allowOverAthkar: Boolean = true,
+        onAllDone: (() -> Unit)? = null
+    ) {
+        if (isReleased.get()) {
+            onAllDone?.invoke()
+            return
+        }
+        closeStreamChannelInternal()
+        activePlaybackJob?.cancel()
+
+        val channel = Channel<String>(Channel.UNLIMITED)
+        synchronized(streamQueueLock) {
+            activeSentenceChannel = channel
+            keepFocusDuringStreamSession = true
+        }
+
+        activePlaybackJob = scope.launch(Dispatchers.IO) {
+            var spokeAny = false
+            try {
+                if (isReleased.get() || (!allowOverAthkar && isAthkarBusy())) return@launch
+                stopCurrentPlaybackInternal(abandonFocus = false)
+                for (rawSentence in channel) {
+                    if (isReleased.get()) break
+                    val clean = sanitizeForSpeech(rawSentence)
+                    if (clean.isBlank()) continue
+                    if (!spokeAny) {
+                        requestDuckFocus()
+                        onSpeechDuckActive(true)
+                        _isSpeaking.value = true
+                        spokeAny = true
+                    }
+                    speakTextSuspend(clean, fastLiveMode = true)
+                }
+            } finally {
+                synchronized(streamQueueLock) {
+                    if (activeSentenceChannel === channel) {
+                        activeSentenceChannel = null
+                    }
+                    keepFocusDuringStreamSession = false
+                }
+                if (spokeAny) {
+                    finishFocus()
+                }
+                onAllDone?.invoke()
+            }
+        }
+    }
+
+    fun enqueueStreamedSentence(sentenceAr: String) {
+        val clean = sanitizeForSpeech(sentenceAr)
+        if (clean.isBlank() || isReleased.get()) return
+        val ch = synchronized(streamQueueLock) { activeSentenceChannel }
+        ch?.trySend(clean)
+    }
+
+    fun finishStreamedSpeechSession() {
+        val ch = synchronized(streamQueueLock) { activeSentenceChannel }
+        ch?.close()
+    }
+
+    /**
+     * Plays a crisp, low-volume confirmation beep and quick Saudi acknowledgment ("هلا، آمرني")
+     * when the hands-free wake word triggers, then invokes [onDone] to open the command mic.
+     */
+    fun playWakeChimeAndAck(
+        ackTextAr: String = "هلا، آمرني",
+        onDone: () -> Unit
+    ) {
+        if (isReleased.get()) {
+            onDone()
+            return
+        }
+        closeStreamChannelInternal()
+        activePlaybackJob?.cancel()
+        activePlaybackJob = scope.launch(Dispatchers.IO) {
+            try {
+                stopCurrentPlaybackInternal(abandonFocus = false)
+                requestDuckFocus()
+                onSpeechDuckActive(true)
+                runCatching {
+                    val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+                    tg.startTone(ToneGenerator.TONE_PROP_BEEP, 130)
+                    delay(160L)
+                    tg.release()
+                }
+                val cleanAck = sanitizeForSpeech(ackTextAr)
+                if (cleanAck.isNotBlank() && !isReleased.get()) {
+                    speakTextSuspend(cleanAck, fastLiveMode = true)
+                }
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    private fun closeStreamChannelInternal() {
+        synchronized(streamQueueLock) {
+            activeSentenceChannel?.close()
+            activeSentenceChannel = null
+            keepFocusDuringStreamSession = false
+        }
     }
 
     fun stop() {
+        closeStreamChannelInternal()
         activePlaybackJob?.cancel()
         activePlaybackJob = null
         stopCurrentPlaybackInternal(abandonFocus = true)
@@ -204,6 +349,7 @@ class AdvisorVoiceEngine(
 
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
+        closeStreamChannelInternal()
         activePlaybackJob?.cancel()
         activePlaybackJob = null
         stopCurrentPlaybackInternal(abandonFocus = true)
@@ -215,24 +361,28 @@ class AdvisorVoiceEngine(
         }
     }
 
-    private suspend fun speakTextSuspend(sanitizedText: String) {
+    private suspend fun speakTextSuspend(
+        sanitizedText: String,
+        fastLiveMode: Boolean = false
+    ) {
         val cacheKey = computeTextCacheKey(sanitizedText)
 
-        // Priority 2A: Local SHA-256 cache hit (works offline!)
+        // Priority 2A: Local SHA-256 cache hit (works offline & instant!)
         val cachedFile = findCachedAudioFile(cacheDir, cacheKey)
         if (cachedFile != null && cachedFile.length() > 64L) {
             runCatching { cachedFile.setLastModified(System.currentTimeMillis()) }
             if (playFileSuspend(cachedFile)) {
                 return
             } else {
-                // Corrupt cached file — remove and regenerate or fallback
                 runCatching { cachedFile.delete() }
             }
         }
 
         // Priority 2B: Live Gemini TTS ("Puck") + save to 15 MB LRU cache
+        // Use a tighter timeout in fastLiveMode so live voice chat never feels sluggish.
         if (isOnline() && isFirebaseInitialized()) {
-            val synthesizedFile = synthesizePuckAudioToCache(sanitizedText, cacheKey)
+            val timeoutMs = if (fastLiveMode) 4_800L else GEMINI_TTS_TIMEOUT_MS
+            val synthesizedFile = synthesizePuckAudioToCache(sanitizedText, cacheKey, timeoutMs)
             if (synthesizedFile != null && !isReleased.get()) {
                 if (playFileSuspend(synthesizedFile)) {
                     return
@@ -248,11 +398,12 @@ class AdvisorVoiceEngine(
 
     private suspend fun synthesizePuckAudioToCache(
         sanitizedText: String,
-        cacheKey: String
+        cacheKey: String,
+        timeoutMs: Long = GEMINI_TTS_TIMEOUT_MS
     ): File? = withContext(Dispatchers.IO) {
         try {
             val prompt = buildPuckTtsPrompt(sanitizedText)
-            val response = withTimeout(GEMINI_TTS_TIMEOUT_MS) {
+            val response = withTimeout(timeoutMs) {
                 puckTtsModel.generateContent(prompt)
             }
             val audioParts = response.candidates
@@ -377,12 +528,12 @@ class AdvisorVoiceEngine(
                 mp.setDataSource(file.absolutePath)
                 mp.setOnCompletionListener { player ->
                     releaseMediaPlayerIfActive(player)
-                    finishFocus()
+                    if (!keepFocusDuringStreamSession) finishFocus()
                     completion.complete(true)
                 }
                 mp.setOnErrorListener { player, _, _ ->
                     releaseMediaPlayerIfActive(player)
-                    finishFocus()
+                    if (!keepFocusDuringStreamSession) finishFocus()
                     completion.complete(false)
                     true
                 }
@@ -444,16 +595,19 @@ class AdvisorVoiceEngine(
                                 }
 
                                 override fun onDone(utteranceId: String?) {
-                                    finishFocus()
+                                    utteranceId?.let { pendingTtsUtterances.remove(it)?.complete(Unit) }
+                                    if (!keepFocusDuringStreamSession) finishFocus()
                                 }
 
                                 @Deprecated("Deprecated in Java")
                                 override fun onError(utteranceId: String?) {
-                                    finishFocus()
+                                    utteranceId?.let { pendingTtsUtterances.remove(it)?.complete(Unit) }
+                                    if (!keepFocusDuringStreamSession) finishFocus()
                                 }
 
                                 override fun onError(utteranceId: String?, errorCode: Int) {
-                                    finishFocus()
+                                    utteranceId?.let { pendingTtsUtterances.remove(it)?.complete(Unit) }
+                                    if (!keepFocusDuringStreamSession) finishFocus()
                                 }
                             })
                             isTtsReady = true
@@ -479,6 +633,10 @@ class AdvisorVoiceEngine(
         onSpeechDuckActive(true)
         _isSpeaking.value = true
 
+        val utteranceId = "advisor_puck_fallback_${System.nanoTime()}"
+        val doneDeferred = CompletableDeferred<Unit>()
+        pendingTtsUtterances[utteranceId] = doneDeferred
+
         val spoke = synchronized(ttsLock) {
             val engine = tts
             if (engine != null && !isReleased.get()) {
@@ -487,7 +645,7 @@ class AdvisorVoiceEngine(
                         sanitizedText,
                         TextToSpeech.QUEUE_FLUSH,
                         null,
-                        "advisor_puck_fallback_${System.currentTimeMillis()}"
+                        utteranceId
                     ) == TextToSpeech.SUCCESS
                 }.getOrDefault(false)
             } else {
@@ -495,10 +653,20 @@ class AdvisorVoiceEngine(
             }
         }
         if (spoke) {
-            val estimatedMs = (sanitizedText.length * 78L).coerceIn(4_500L, 30_000L)
-            scheduleSafetyRelease(estimatedMs)
+            val estimatedMs = (sanitizedText.length * 85L).coerceIn(4_500L, 28_000L)
+            if (!keepFocusDuringStreamSession) {
+                scheduleSafetyRelease(estimatedMs)
+            }
+            try {
+                withTimeout(estimatedMs) { doneDeferred.await() }
+            } catch (e: CancellationException) {
+                pendingTtsUtterances.remove(utteranceId)
+                synchronized(ttsLock) { runCatching { tts?.stop() } }
+                if (e !is TimeoutCancellationException) throw e
+            }
         } else {
-            finishFocus()
+            pendingTtsUtterances.remove(utteranceId)
+            if (!keepFocusDuringStreamSession) finishFocus()
         }
     }
 
@@ -510,6 +678,8 @@ class AdvisorVoiceEngine(
             }
             activeMediaPlayer = null
         }
+        pendingTtsUtterances.values.forEach { it.complete(Unit) }
+        pendingTtsUtterances.clear()
         synchronized(ttsLock) {
             runCatching { tts?.stop() }
         }
