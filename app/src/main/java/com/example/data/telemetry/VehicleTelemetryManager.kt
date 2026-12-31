@@ -311,7 +311,7 @@ class SystemIlluminationObserver(
     @Volatile
     private var isRegistered: Boolean = false
     @Volatile
-    private var lastReportedNight: Boolean = readCurrentSystemNightMode()
+    private var lastReportedNight: Boolean = readConfigNightModeFast()
 
     private val componentCallbacks = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
@@ -325,11 +325,12 @@ class SystemIlluminationObserver(
         override fun onLowMemory() = Unit
     }
 
+    fun readConfigNightModeFast(): Boolean = runCatching {
+        (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }.getOrDefault(false)
+
     fun readCurrentSystemNightMode(): Boolean {
-        val configNight = runCatching {
-            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        }.getOrDefault(false)
-        if (configNight) return true
+        if (readConfigNightModeFast()) return true
         return runCatching {
             val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
             uiModeManager?.nightMode == UiModeManager.MODE_NIGHT_YES
@@ -531,11 +532,19 @@ class VehicleTelemetryManager(
     )
 
     init {
-        val initialNight = systemIlluminationObserver.readCurrentSystemNightMode()
-        systemHeadlightsOn = initialNight
-        initialSystemHeadlightsSample = initialNight
-        systemIlluminationObserver.start()
+        val fastNight = systemIlluminationObserver.readConfigNightModeFast()
+        systemHeadlightsOn = fastNight
+        initialSystemHeadlightsSample = fastNight
         recomputeLightingAndTurnSignals()
+        scope.launch(Dispatchers.Default) {
+            systemIlluminationObserver.start()
+            val fullNight = systemIlluminationObserver.readCurrentSystemNightMode()
+            if (fullNight != systemHeadlightsOn) {
+                systemHeadlightsOn = fullNight
+                initialSystemHeadlightsSample = fullNight
+                recomputeLightingAndTurnSignals()
+            }
+        }
     }
 
     // 3D level-ground gravity reference + latest display-aligned gravity sample for 2-second averaging

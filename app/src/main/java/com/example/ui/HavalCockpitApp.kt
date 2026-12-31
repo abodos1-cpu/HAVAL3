@@ -265,10 +265,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
+        withFrameNanos { }
         isChromeReady = true
         withFrameNanos { }
-        // Yield cleanly so initial WindowManager SurfaceSyncGroup finishes before bitmap decodes
-        kotlinx.coroutines.delay(160L)
+        // Yield cleanly so staged HUD chrome commits before background bitmap decodes & 3D car mount
+        kotlinx.coroutines.delay(140L)
         withContext(Dispatchers.IO) {
             context.imageLoader
         }
@@ -882,19 +883,20 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             ) {
                                 when (currentDestination) {
                                     CockpitDestination.COCKPIT -> {
-                                        val homeStageState = if (isSolarNightActive) {
-                                            remember(state, effectiveHudBackgroundAlpha, effectiveTabBackgroundAlpha) {
-                                                state.copy(
-                                                    settings = state.settings.copy(
-                                                        hudBackgroundAlpha = effectiveHudBackgroundAlpha,
-                                                        tabBackgroundAlpha = effectiveTabBackgroundAlpha
+                                        if (isChromeReady) {
+                                            val homeStageState = if (isSolarNightActive) {
+                                                remember(state, effectiveHudBackgroundAlpha, effectiveTabBackgroundAlpha) {
+                                                    state.copy(
+                                                        settings = state.settings.copy(
+                                                            hudBackgroundAlpha = effectiveHudBackgroundAlpha,
+                                                            tabBackgroundAlpha = effectiveTabBackgroundAlpha
+                                                        )
                                                     )
-                                                )
+                                                }
+                                            } else {
+                                                state
                                             }
-                                        } else {
-                                            state
-                                        }
-                                        HomeCockpitStage(
+                                            HomeCockpitStage(
                                             state = homeStageState,
                                             isWide = isWideScreen,
                                             carSplitRatio = state.settings.carSplitRatio,
@@ -983,9 +985,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             isPostFirstFrame = isPostFirstFrame,
                                             speedKmhProvider = speedKmhProvider,
                                             rpmProvider = rpmProvider,
-                                            compassBearingProvider = compassBearingProvider,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
+                                                compassBearingProvider = compassBearingProvider,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
                                     }
 
                                     CockpitDestination.APPS -> {
@@ -1502,7 +1505,8 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                             else -> voiceRecognizerState
                         }
                         com.example.ui.components.DraggableFloatingVoiceCopilotOverlay(
-                            visible = !isInteractiveTourOpen &&
+                            visible = isChromeReady &&
+                                !isInteractiveTourOpen &&
                                 !isTapExplainModeOpen &&
                                 !isEditLayoutMode &&
                                 !isOffRoadModeOpen &&

@@ -392,15 +392,18 @@ fun HomeCockpitStage(
                     val canvasH = if (measuredCanvasH.value > 0f) measuredCanvasH else estimatedMiddleH
                     val useWideFreeDefaults = isWide && canvasW >= 560.dp
 
-                    var isSecondaryMiddleReady by remember(isPostFirstFrame) { mutableStateOf(false) }
+                    var middleMountStage by remember(isPostFirstFrame) { androidx.compose.runtime.mutableIntStateOf(0) }
                     androidx.compose.runtime.LaunchedEffect(isPostFirstFrame) {
                         if (isPostFirstFrame) {
                             androidx.compose.runtime.withFrameNanos { }
-                            kotlinx.coroutines.delay(180L)
+                            kotlinx.coroutines.delay(120L)
                             androidx.compose.runtime.withFrameNanos { }
-                            isSecondaryMiddleReady = true
+                            middleMountStage = 1
+                            kotlinx.coroutines.delay(120L)
+                            androidx.compose.runtime.withFrameNanos { }
+                            middleMountStage = 2
                         } else {
-                            isSecondaryMiddleReady = false
+                            middleMountStage = 0
                         }
                     }
 
@@ -408,7 +411,12 @@ fun HomeCockpitStage(
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 orderedVisibleMiddleKeys.forEachIndexed { idx, key ->
-                                    if (!isSecondaryMiddleReady && key != "vehicle_hero" && key != "speedometer") {
+                                    val requiredStage = when (key) {
+                                        "vehicle_hero", "speedometer" -> 0
+                                        "weather_widget", "prayer_qibla" -> 1
+                                        else -> 2
+                                    }
+                                    if (middleMountStage < requiredStage) {
                                         return@forEachIndexed
                                     }
                                     val baseSize = resolveBaseSizeForMiddleWidget(

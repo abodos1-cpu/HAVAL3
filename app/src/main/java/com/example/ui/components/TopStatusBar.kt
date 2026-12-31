@@ -1438,8 +1438,15 @@ fun AnimatedWeatherGlyph(
         )
     } else null
     val boltPath = remember { Path() }
+    val needsOffscreenClear = weatherCode == 0 && !isDay
 
-    Canvas(modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)) {
+    Canvas(
+        modifier = if (needsOffscreenClear) {
+            modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+        } else {
+            modifier
+        }
+    ) {
         val w = size.width
         val h = size.height
         val cx = w / 2f

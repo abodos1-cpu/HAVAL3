@@ -309,16 +309,20 @@ fun FloatingVoiceCopilotButton(
 ) {
     val accent = LocalCockpitAccent.current
     val isListening = voiceState is VoiceRecognizerUiState.Listening
-    val infiniteTransition = rememberInfiniteTransition(label = "voice_mic_pulse")
-    val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isListening) 1.14f else 1.03f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isListening) 650 else 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "voice_mic_scale"
-    )
+    val pulseScale = if (isListening) {
+        val infiniteTransition = rememberInfiniteTransition(label = "voice_mic_pulse")
+        infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.14f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "voice_mic_scale"
+        ).value
+    } else {
+        1f
+    }
     val ringColor = if (isListening) StatusCritical else accent.primary
 
     Box(
@@ -380,6 +384,7 @@ fun DraggableFloatingVoiceCopilotOverlay(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (!visible) return
     val parentIsRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val currentOnCommit by rememberUpdatedState(onCommitPosition)
 

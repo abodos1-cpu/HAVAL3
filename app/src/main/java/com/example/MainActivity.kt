@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.core.view.ViewCompat
@@ -34,13 +35,18 @@ import androidx.lifecycle.lifecycleScope
 import com.example.data.ai.configureAppCheck
 import com.example.ui.CockpitViewModel
 import com.example.ui.HavalCockpitApp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private val cockpitViewModel: CockpitViewModel by viewModels()
     private var hasCompletedInitialResume: Boolean = false
+    private val hasInitialWindowFocusState = mutableStateOf(false)
     private var brightnessStepJob: Job? = null
     private var lastAppliedWindowBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
     private val resumeFullscreenRunnable = Runnable {
@@ -67,12 +73,19 @@ class MainActivity : ComponentActivity() {
         // the cockpit HUD is inflating.
         applyImmersiveFullscreen(force = true)
 
-        // Complete the initial WindowManager SurfaceSyncGroup (#0) in <30ms with a pure obsidian
-        // frame before instantiating CockpitViewModel, loading TTF fonts, or composing the full HUD.
+        // Keep an ultra-fast (<2ms) obsidian frame mounted until WindowManager finishes both initial
+        // attach (#0/#1) and post-focus immersive insets sync (#4/#5), while warming Coil on IO.
         setContent {
             var isAppMounted by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
+                withFrameNanos { }
+                withContext(Dispatchers.IO) {
+                    Coil.imageLoader(applicationContext)
+                }
+                withTimeoutOrNull(260L) {
+                    snapshotFlow { hasInitialWindowFocusState.value }.first { it }
+                }
                 withFrameNanos { }
                 withFrameNanos { }
                 isAppMounted = true
@@ -87,6 +100,13 @@ class MainActivity : ComponentActivity() {
                         .background(androidx.compose.ui.graphics.Color(0xFF06090F))
                 )
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !hasInitialWindowFocusState.value) {
+            hasInitialWindowFocusState.value = true
         }
     }
 

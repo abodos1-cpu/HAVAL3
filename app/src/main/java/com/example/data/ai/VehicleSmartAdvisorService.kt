@@ -149,102 +149,112 @@ class VehicleSmartAdvisorService(
         }
     }
 
-    private val adviceSchema = Schema.obj(
-        properties = mapOf(
-            "titleAr" to Schema.string(description = "عنوان عربي واضح ومختصر للنصيحة الذكية"),
-            "categoryId" to Schema.enumeration(
-                values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
-                description = "تصنيف النصيحة"
-            ),
-            "shortBannerAr" to Schema.string(description = "ملخص عربي مختصر في سطر واحد أو سطرين مناسب لشعار مدته 5 ثوانٍ على شاشة السيارة"),
-            "fullBodyAr" to Schema.string(description = "شرح تفصيلي عملي بالعربية يشمل السبب والخطوات العملية والمشاكل التي ينبغي تجنبها"),
-            "actionHintAr" to Schema.string(description = "توصية سريعة أو موعد صيانة مقترح بالعربية"),
-            "isWarning" to Schema.boolean(description = "true إذا كان هناك تنبيه حراري أو صيانة أو إطارات عاجلة"),
-            "isCommunityReport" to Schema.boolean(description = "true إذا كانت المعلومة مبنية على ملاحظات متكررة لملاك السيارة على السوشال ميديا"),
-            "verificationNoteAr" to Schema.string(description = "عندما يكون isCommunityReport=true يجب كتابة عبارة: ملاحظة متكررة من ملاك السيارة — أرجو التأكد والبحث للتأكيد")
-        )
-    )
-
-    private val periodicTipsBatchSchema = Schema.obj(
-        properties = mapOf(
-            "items" to Schema.array(
-                items = Schema.obj(
-                    properties = mapOf(
-                        "titleAr" to Schema.string(description = "عنوان عربي واضح ومميز للنصيحة أو الملاحظة"),
-                        "categoryId" to Schema.enumeration(
-                            values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
-                            description = "تصنيف النصيحة؛ استخدم community_reports لملاحظات الملاك المتكررة من السوشال ميديا"
-                        ),
-                        "shortBannerAr" to Schema.string(description = "سطر أو سطران مختصران لشعار شاشة السيارة (5 ثوانٍ)"),
-                        "fullBodyAr" to Schema.string(description = "شرح عملي ومفيد بالعربية؛ وإن كانت ملاحظة متكررة من الملاك يجب ختمها بعبارة: أرجو التأكد والبحث للتأكيد"),
-                        "actionHintAr" to Schema.string(description = "خلاصة عملية قصيرة أو فحص مقترح"),
-                        "isWarning" to Schema.boolean(description = "true للتنبيهات الوقائية المهمة أو الأعطال المتكررة الحساسة"),
-                        "isCommunityReport" to Schema.boolean(description = "true إذا كانت هذه الملاحظة مجمّعة من تجارب وملاحظات متكررة لملاك نفس السيارة في السوشال ميديا"),
-                        "verificationNoteAr" to Schema.string(description = "ملاحظة تحقق للمستخدم تتضمن عبارة (أرجو التأكد والبحث للتأكيد) لكل ملاحظة ملاك")
-                    )
+    private val adviceSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "titleAr" to Schema.string(description = "عنوان عربي واضح ومختصر للنصيحة الذكية"),
+                "categoryId" to Schema.enumeration(
+                    values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
+                    description = "تصنيف النصيحة"
                 ),
-                description = "قائمة تحتوي على 5 نصائح عربية جديدة ومختلفة تماماً عن النصائح السابقة: تشمل 3 إلى 4 نصائح صيانة وعناية وقيادة + 1 إلى 2 ملاحظات متكررة من ملاك نفس الطراز"
+                "shortBannerAr" to Schema.string(description = "ملخص عربي مختصر في سطر واحد أو سطرين مناسب لشعار مدته 5 ثوانٍ على شاشة السيارة"),
+                "fullBodyAr" to Schema.string(description = "شرح تفصيلي عملي بالعربية يشمل السبب والخطوات العملية والمشاكل التي ينبغي تجنبها"),
+                "actionHintAr" to Schema.string(description = "توصية سريعة أو موعد صيانة مقترح بالعربية"),
+                "isWarning" to Schema.boolean(description = "true إذا كان هناك تنبيه حراري أو صيانة أو إطارات عاجلة"),
+                "isCommunityReport" to Schema.boolean(description = "true إذا كانت المعلومة مبنية على ملاحظات متكررة لملاك السيارة على السوشال ميديا"),
+                "verificationNoteAr" to Schema.string(description = "عندما يكون isCommunityReport=true يجب كتابة عبارة: ملاحظة متكررة من ملاك السيارة — أرجو التأكد والبحث للتأكيد")
             )
         )
-    )
+    }
 
-    private val specsReportSchema = Schema.obj(
-        properties = mapOf(
-            "vehicleTitleAr" to Schema.string(description = "الاسم الكامل والدقيق للمركبة بالعربية مع سنة الصنع"),
-            "normalEngineTempAr" to Schema.string(description = "درجة حرارة المكينة الطبيعية الدقيقة لهذا الطراز (°C) وحد التنبيه"),
-            "normalGearboxTempAr" to Schema.string(description = "درجة حرارة القير الطبيعية الدقيقة لهذا الطراز (°C) والحد الآمن"),
-            "recommendedTirePsiAr" to Schema.string(description = "ضغط الكفرات الموصى به من الوكيل بارداً (PSI) مع التنبيه لمراجعة ملصق باب السائق حسب مقاس الجنط"),
-            "engineOilSpecAr" to Schema.string(description = "لزوجة زيت المحرك المعتمدة من المصنع (مثل 5W-30 أو 0W-20) ومعيار API وموعد التغيير في الأجواء الخليجية"),
-            "gearboxOilSpecAr" to Schema.string(description = "نوع زيت القير المعتمد وموعد تغييره الوقائي بالكيلومتر"),
-            "coolantAndBatteryAr" to Schema.string(description = "نوع سائل التبريد الموصى به وفولت البطارية الطبيعي متوقفة وشغالة"),
-            "commonIssuesSummaryAr" to Schema.string(description = "أبرز 2 إلى 3 نقاط فنية أو مشاكل شائعة معروفة في هذا الطراز وطريقة الوقاية منها"),
-            "sourcesNoteAr" to Schema.string(description = "توضيح المصادر المرجعية المعتمدة (كتيب المالك، نشرات الوكيل، ومواصفات المصنع) مع تنبيه الدقة")
-        )
-    )
-
-    private val copilotCommandSchema = Schema.obj(
-        properties = mapOf(
-            "replyAr" to Schema.string(
-                description = "رد عربي مختصر وعملي وودود بلهجة مالك وخبير بالسيارة، مناسب للقراءة الصوتية TTS خلال ثوانٍ (جملتان إلى 4 جمل واضحة)"
-            ),
-            "actionType" to Schema.enumeration(
-                values = AdvisorActionType.allIds,
-                description = "الإجراء التلقائي المطلوب تنفيذه داخل أو خارج التطبيق، أو NONE إذا كان السؤال استفساراً فقط"
-            ),
-            "query" to Schema.string(
-                description = "عبارة البحث أو الوجهة المطلوبة عند اختيار NAVIGATE_MAPS (مثل: أقرب محطة بنزين، أقرب بنشر، الرياض) أو WEB_SEARCH",
-                nullable = true
-            ),
-            "contactName" to Schema.string(
-                description = "اسم جهة الاتصال المطلوبة عند اختيار CALL_CONTACT أو SEND_WHATSAPP",
-                nullable = true
-            ),
-            "phoneNumber" to Schema.string(
-                description = "رقم الهاتف إن ذكره المستخدم مباشرة عند CALL_CONTACT أو SEND_WHATSAPP",
-                nullable = true
-            ),
-            "messageText" to Schema.string(
-                description = "نص الرسالة الجاهزة بالعربية عند اختيار SEND_WHATSAPP",
-                nullable = true
-            ),
-            "athkarKind" to Schema.string(
-                description = "نوع الذكر عند PLAY_ATHKAR (مثل travel أو startup أو exit_home)",
-                nullable = true
+    private val periodicTipsBatchSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "items" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "titleAr" to Schema.string(description = "عنوان عربي واضح ومميز للنصيحة أو الملاحظة"),
+                            "categoryId" to Schema.enumeration(
+                                values = listOf("community_reports", "maintenance", "vehicle_care", "vehicle_specs_issues", "driving_weather"),
+                                description = "تصنيف النصيحة؛ استخدم community_reports لملاحظات الملاك المتكررة من السوشال ميديا"
+                            ),
+                            "shortBannerAr" to Schema.string(description = "سطر أو سطران مختصران لشعار شاشة السيارة (5 ثوانٍ)"),
+                            "fullBodyAr" to Schema.string(description = "شرح عملي ومفيد بالعربية؛ وإن كانت ملاحظة متكررة من الملاك يجب ختمها بعبارة: أرجو التأكد والبحث للتأكيد"),
+                            "actionHintAr" to Schema.string(description = "خلاصة عملية قصيرة أو فحص مقترح"),
+                            "isWarning" to Schema.boolean(description = "true للتنبيهات الوقائية المهمة أو الأعطال المتكررة الحساسة"),
+                            "isCommunityReport" to Schema.boolean(description = "true إذا كانت هذه الملاحظة مجمّعة من تجارب وملاحظات متكررة لملاك نفس السيارة في السوشال ميديا"),
+                            "verificationNoteAr" to Schema.string(description = "ملاحظة تحقق للمستخدم تتضمن عبارة (أرجو التأكد والبحث للتأكيد) لكل ملاحظة ملاك")
+                        )
+                    ),
+                    description = "قائمة تحتوي على 5 نصائح عربية جديدة ومختلفة تماماً عن النصائح السابقة: تشمل 3 إلى 4 نصائح صيانة وعناية وقيادة + 1 إلى 2 ملاحظات متكررة من ملاك نفس الطراز"
+                )
             )
-        ),
-        optionalProperties = listOf("query", "contactName", "phoneNumber", "messageText", "athkarKind")
-    )
-
-    private val sharedSystemInstruction = content {
-        text(
-            "أنت مهندس ومستشار سيارات خبير ومعتمد، متخصص في الصيانة الوقائية، المواصفات المصنعية الدقيقة، " +
-                "والأعطال الشائعة للسيارات خصوصاً في الأجواء الخليجية الحارة والصحراوية. " +
-                "قواعد الدقة الصارمة:\n" +
-                "1. اعتمد على المعرفة الموثقة المتطابقة من أكثر من مصدر (كتيب المالك، مواصفات المصنع والوكيل، ونشرات الصيانة التقنية).\n" +
-                "2. لا تختلق أرقاماً أو مواصفات غير مؤكدة أبداً؛ إذا اختلف ضغط الإطارات أو اللزوجة حسب الفئة أو مقاس الجنط فاذكر النطاق الرسمي المعتمد ونبّه للتحقق من ملصق باب السائق أو غطاء المحرك.\n" +
-                "3. خصّص إجابتك بدقة لهوية السيارة (الشركة، الموديل، سنة الصنع، المحرك، ورقم الشاصي إن وجد) وحالة العدادات والطقس المرسلة لك.\n" +
-                "4. اكتب دائماً بعربية واضحة وعملية ومباشرة ومفيدة للسائق."
         )
+    }
+
+    private val specsReportSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "vehicleTitleAr" to Schema.string(description = "الاسم الكامل والدقيق للمركبة بالعربية مع سنة الصنع"),
+                "normalEngineTempAr" to Schema.string(description = "درجة حرارة المكينة الطبيعية الدقيقة لهذا الطراز (°C) وحد التنبيه"),
+                "normalGearboxTempAr" to Schema.string(description = "درجة حرارة القير الطبيعية الدقيقة لهذا الطراز (°C) والحد الآمن"),
+                "recommendedTirePsiAr" to Schema.string(description = "ضغط الكفرات الموصى به من الوكيل بارداً (PSI) مع التنبيه لمراجعة ملصق باب السائق حسب مقاس الجنط"),
+                "engineOilSpecAr" to Schema.string(description = "لزوجة زيت المحرك المعتمدة من المصنع (مثل 5W-30 أو 0W-20) ومعيار API وموعد التغيير في الأجواء الخليجية"),
+                "gearboxOilSpecAr" to Schema.string(description = "نوع زيت القير المعتمد وموعد تغييره الوقائي بالكيلومتر"),
+                "coolantAndBatteryAr" to Schema.string(description = "نوع سائل التبريد الموصى به وفولت البطارية الطبيعي متوقفة وشغالة"),
+                "commonIssuesSummaryAr" to Schema.string(description = "أبرز 2 إلى 3 نقاط فنية أو مشاكل شائعة معروفة في هذا الطراز وطريقة الوقاية منها"),
+                "sourcesNoteAr" to Schema.string(description = "توضيح المصادر المرجعية المعتمدة (كتيب المالك، نشرات الوكيل، ومواصفات المصنع) مع تنبيه الدقة")
+            )
+        )
+    }
+
+    private val copilotCommandSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "replyAr" to Schema.string(
+                    description = "رد عربي مختصر وعملي وودود بلهجة مالك وخبير بالسيارة، مناسب للقراءة الصوتية TTS خلال ثوانٍ (جملتان إلى 4 جمل واضحة)"
+                ),
+                "actionType" to Schema.enumeration(
+                    values = AdvisorActionType.allIds,
+                    description = "الإجراء التلقائي المطلوب تنفيذه داخل أو خارج التطبيق، أو NONE إذا كان السؤال استفساراً فقط"
+                ),
+                "query" to Schema.string(
+                    description = "عبارة البحث أو الوجهة المطلوبة عند اختيار NAVIGATE_MAPS (مثل: أقرب محطة بنزين، أقرب بنشر، الرياض) أو WEB_SEARCH",
+                    nullable = true
+                ),
+                "contactName" to Schema.string(
+                    description = "اسم جهة الاتصال المطلوبة عند اختيار CALL_CONTACT أو SEND_WHATSAPP",
+                    nullable = true
+                ),
+                "phoneNumber" to Schema.string(
+                    description = "رقم الهاتف إن ذكره المستخدم مباشرة عند CALL_CONTACT أو SEND_WHATSAPP",
+                    nullable = true
+                ),
+                "messageText" to Schema.string(
+                    description = "نص الرسالة الجاهزة بالعربية عند اختيار SEND_WHATSAPP",
+                    nullable = true
+                ),
+                "athkarKind" to Schema.string(
+                    description = "نوع الذكر عند PLAY_ATHKAR (مثل travel أو startup أو exit_home)",
+                    nullable = true
+                )
+            ),
+            optionalProperties = listOf("query", "contactName", "phoneNumber", "messageText", "athkarKind")
+        )
+    }
+
+    private val sharedSystemInstruction by lazy {
+        content {
+            text(
+                "أنت مهندس ومستشار سيارات خبير ومعتمد، متخصص في الصيانة الوقائية، المواصفات المصنعية الدقيقة، " +
+                    "والأعطال الشائعة للسيارات خصوصاً في الأجواء الخليجية الحارة والصحراوية. " +
+                    "قواعد الدقة الصارمة:\n" +
+                    "1. اعتمد على المعرفة الموثقة المتطابقة من أكثر من مصدر (كتيب المالك، مواصفات المصنع والوكيل، ونشرات الصيانة التقنية).\n" +
+                    "2. لا تختلق أرقاماً أو مواصفات غير مؤكدة أبداً؛ إذا اختلف ضغط الإطارات أو اللزوجة حسب الفئة أو مقاس الجنط فاذكر النطاق الرسمي المعتمد ونبّه للتحقق من ملصق باب السائق أو غطاء المحرك.\n" +
+                    "3. خصّص إجابتك بدقة لهوية السيارة (الشركة، الموديل، سنة الصنع، المحرك، ورقم الشاصي إن وجد) وحالة العدادات والطقس المرسلة لك.\n" +
+                    "4. اكتب دائماً بعربية واضحة وعملية ومباشرة ومفيدة للسائق."
+            )
+        }
     }
 
     private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
@@ -281,14 +291,16 @@ class VehicleSmartAdvisorService(
         )
     }
 
-    private val dtcExplainSchema = Schema.obj(
-        properties = mapOf(
-            "summaryAr" to Schema.string(description = "شرح عربي واضح ومبسط لمعنى كود العطل لهذا الطراز"),
-            "likelyCausesAr" to Schema.string(description = "أبرز 3 أسباب محتملة لهذا الكود مرتبة من الأكثر شيوعاً"),
-            "actionStepsAr" to Schema.string(description = "الخطوات العملية المقترحة للفحص والإصلاح قبل استبدال قطع غالية"),
-            "safeToDriveAr" to Schema.string(description = "تقييم واضح لمدى أمان القيادة حالياً (آمن مؤقتاً / تجنب السرعة العالية / توقف فوراً)")
+    private val dtcExplainSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "summaryAr" to Schema.string(description = "شرح عربي واضح ومبسط لمعنى كود العطل لهذا الطراز"),
+                "likelyCausesAr" to Schema.string(description = "أبرز 3 أسباب محتملة لهذا الكود مرتبة من الأكثر شيوعاً"),
+                "actionStepsAr" to Schema.string(description = "الخطوات العملية المقترحة للفحص والإصلاح قبل استبدال قطع غالية"),
+                "safeToDriveAr" to Schema.string(description = "تقييم واضح لمدى أمان القيادة حالياً (آمن مؤقتاً / تجنب السرعة العالية / توقف فوراً)")
+            )
         )
-    )
+    }
 
     private fun buildDtcExplainGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
@@ -421,13 +433,15 @@ class VehicleSmartAdvisorService(
         )
     }
 
-    private val fastChatSystemInstruction = content {
-        text(
-            "أنت مساعد قيادة ذكي وصديق سعودي خفيف الدم وعملي داخل سيارة هافال H9. " +
-                "تتكلم بلهجة سعودية بيضاء واضحة ومختصرة (1 إلى 3 جمل فقط لأن ردك يُقرأ صوتياً للسائق). " +
-                "تجيب عن أي سؤال عام أو سواليف طريق، وتستخدم بيانات السيارة الحية المرسلة عند السؤال عنها، " +
-                "وتنفّذ أوامر التطبيق المتاحة عبر الأدوات فوراً."
-        )
+    private val fastChatSystemInstruction by lazy {
+        content {
+            text(
+                "أنت مساعد قيادة ذكي وصديق سعودي خفيف الدم وعملي داخل سيارة هافال H9. " +
+                    "تتكلم بلهجة سعودية بيضاء واضحة ومختصرة (1 إلى 3 جمل فقط لأن ردك يُقرأ صوتياً للسائق). " +
+                    "تجيب عن أي سؤال عام أو سواليف طريق، وتستخدم بيانات السيارة الحية المرسلة عند السؤال عنها، " +
+                    "وتنفّذ أوامر التطبيق المتاحة عبر الأدوات فوراً."
+            )
+        }
     }
 
     /**

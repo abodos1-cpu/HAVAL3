@@ -473,7 +473,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         telemetryManager.state.value.isDemoSimulationActive
 
     private val weatherFlow = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
-    private val clockFlow = MutableStateFlow(buildClockDateState())
+    private val clockFlow = MutableStateFlow(ClockDateState())
     private val locationPermissionFlow = MutableStateFlow(false)
     private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
@@ -995,12 +995,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         startClockTicker()
         appUpdateController.startObservingInstallStatus()
         viewModelScope.launch(Dispatchers.Default) {
-            delay(200L)
+            delay(220L)
             observeSpeedAndStreetAlerts()
             observeVehicleSafetyAlerts()
             observeMaintenanceReminders()
             observeObd2Connection()
             observeBackgroundTripTracker()
+            offRoadController.startObserving()
+            observeInclinometer3DCalibration()
+            observeRoadHazardRadar()
+            observeWakeWordPreference()
+            runStartupAthkarAndSmartCoachSequence()
+            startTravelRestMonitor()
+            observePeriodicTipsCacheAndAutoRefresh()
+            startProactiveCarOwnerMonitoring()
         }
         viewModelScope.launch(Dispatchers.IO) {
             val initialSettings = prefsRepo.settingsFlow.first()
@@ -1036,14 +1044,6 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             delay(2_800L)
             checkForAppUpdates(silentIfError = true)
         }
-        runStartupAthkarAndSmartCoachSequence()
-        startTravelRestMonitor()
-        observePeriodicTipsCacheAndAutoRefresh()
-        offRoadController.startObserving()
-        observeInclinometer3DCalibration()
-        observeRoadHazardRadar()
-        startProactiveCarOwnerMonitoring()
-        observeWakeWordPreference()
     }
 
     private fun observeWakeWordPreference() {
@@ -1543,6 +1543,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     private fun startClockTicker() {
         viewModelScope.launch(Dispatchers.Default) {
+            clockFlow.value = buildClockDateState()
             while (isActive) {
                 delay(1000L)
                 val next = buildClockDateState()
