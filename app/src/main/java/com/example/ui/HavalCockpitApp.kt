@@ -45,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import android.content.res.Configuration
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -125,12 +127,18 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val obdDtcClearState by viewModel.obdDtcClearState.collectAsStateWithLifecycle()
     val obdDtcAiExplainState by viewModel.obdDtcAiExplainState.collectAsStateWithLifecycle()
     val gearboxDiagnosticState by viewModel.gearboxDiagnosticState.collectAsStateWithLifecycle()
+    val bcmDiagnosticState by viewModel.bcmDiagnosticState.collectAsStateWithLifecycle()
     val backupRestoreState by viewModel.backupRestoreState.collectAsStateWithLifecycle()
     val roadHazards by viewModel.roadHazards.collectAsStateWithLifecycle()
     val activeRoadHazardAlert by viewModel.activeRoadHazardAlert.collectAsStateWithLifecycle()
     val pendingQuickHazardCapture by viewModel.pendingQuickHazardCapture.collectAsStateWithLifecycle()
     val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isSystemNightUiMode = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    LaunchedEffect(isSystemNightUiMode) {
+        viewModel.updateSystemUiNightMode(isSystemNightUiMode)
+    }
     var currentDestination by rememberSaveable { mutableStateOf(CockpitDestination.COCKPIT) }
     var customizationSection by rememberSaveable { mutableStateOf(CustomizationSection.DEFAULT) }
     var showScreenDimensionsDialog by remember { mutableStateOf(false) }
@@ -1064,6 +1072,11 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSpeedCalibrationPercentChange = viewModel::setSpeedCalibrationPercent,
                                             onSpeedCalibrationOffsetChange = viewModel::setSpeedCalibrationOffsetKmh,
                                             onResetSpeedCalibration = viewModel::resetSpeedCalibration,
+                                            bcmDiagnosticState = bcmDiagnosticState,
+                                            onDiagnoseBcmLights = viewModel::diagnoseBcmLightingAndSignals,
+                                            onSelectLightSourceMode = viewModel::setLightSourceMode,
+                                            onToggleObdTurnSignalSync = viewModel::setObdTurnSignalSyncEnabled,
+                                            onToggleCanbusListener = viewModel::setCanbusListenerEnabled,
                                             onOpenDtcScanner = { showObdDtcDialog = true },
                                             onOpenOffRoadMode = { isOffRoadModeOpen = true },
                                             speedKmhProvider = speedKmhProvider,
@@ -1079,6 +1092,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             solarDisplayState = solarDisplayState,
                                             viewModel = viewModel,
                                             gearboxDiagnosticState = gearboxDiagnosticState,
+                                            bcmDiagnosticState = bcmDiagnosticState,
                                             rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
                                             calibratedSpeedKmhProvider = speedKmhProvider,
                                             screenMetrics = metricsInfo,
@@ -1627,6 +1641,7 @@ private fun CockpitCustomizationTabHost(
     solarDisplayState: SolarDisplayState,
     viewModel: CockpitViewModel,
     gearboxDiagnosticState: com.example.data.telemetry.GearboxDiagnosticUiState,
+    bcmDiagnosticState: com.example.data.telemetry.BcmDiagnosticUiState,
     rawObdSpeedKmhProvider: () -> Int?,
     calibratedSpeedKmhProvider: () -> Int,
     screenMetrics: ScreenMetricsInfo,
@@ -1732,6 +1747,14 @@ private fun CockpitCustomizationTabHost(
         onSpeedCalibrationPercentChange = viewModel::setSpeedCalibrationPercent,
         onSpeedCalibrationOffsetChange = viewModel::setSpeedCalibrationOffsetKmh,
         onResetSpeedCalibration = viewModel::resetSpeedCalibration,
+        effectiveHeadlightsOn = state.telemetry.effectiveHeadlightsOn,
+        activeHeadlightsSourceAr = state.telemetry.activeHeadlightsSourceAr,
+        activeTurnSignalSourceAr = state.telemetry.activeTurnSignalSourceAr,
+        bcmDiagnosticState = bcmDiagnosticState,
+        onDiagnoseBcmLights = viewModel::diagnoseBcmLightingAndSignals,
+        onSelectLightSourceMode = viewModel::setLightSourceMode,
+        onToggleObdTurnSignalSync = viewModel::setObdTurnSignalSyncEnabled,
+        onToggleCanbusListener = viewModel::setCanbusListenerEnabled,
         appUpdateState = state.appUpdate.checkState,
         apkInstallState = state.appUpdate.installState,
         onCheckAndInstallOneTap = {

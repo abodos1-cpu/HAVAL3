@@ -140,6 +140,45 @@ sealed interface GearboxDiagnosticUiState {
     data class Error(val messageAr: String) : GearboxDiagnosticUiState
 }
 
+val HAVAL_BCM_CAN_TARGETS: List<TcuCanTarget> = listOf(
+    TcuCanTarget(header = "740", rxFilter = "748", labelAr = "وحدة الهيكل BCM الأساسية (740→748)"),
+    TcuCanTarget(header = "726", rxFilter = "72E", labelAr = "وحدة الهيكل BCM البديلة (726→72E)")
+)
+
+val BCM_LIGHTING_CANDIDATE_PIDS: List<String> = listOf(
+    "22B001",
+    "22B002",
+    "224010",
+    "223001",
+    "222010",
+    "220101"
+)
+
+data class BcmLightingState(
+    val headlightsOn: Boolean? = null,
+    val turnSignal: TurnSignalState? = null
+)
+
+data class BcmDiagnosticProbeEntry(
+    val header: String,
+    val rxFilter: String,
+    val pid: String,
+    val rawHex: String,
+    val parsedHeadlightsOn: Boolean? = null,
+    val parsedTurnSignal: TurnSignalState? = null
+)
+
+sealed interface BcmDiagnosticUiState {
+    data object Idle : BcmDiagnosticUiState
+    data object Scanning : BcmDiagnosticUiState
+    data class Completed(
+        val entries: List<BcmDiagnosticProbeEntry>,
+        val summaryAr: String
+    ) : BcmDiagnosticUiState
+
+    data class Error(val messageAr: String) : BcmDiagnosticUiState
+}
+
 data class ObdLiveSnapshot(
     val status: ObdConnectionStatus = ObdConnectionStatus.DISCONNECTED,
     val activeAdapterType: ObdAdapterType = ObdAdapterType.AUTO_SMART,
@@ -153,6 +192,8 @@ data class ObdLiveSnapshot(
     val batteryVolts: Float? = null,
     val fuelPercent: Int? = null,
     val tpmsReading: TpmsQuadReading? = null,
+    val obdHeadlightsOn: Boolean? = null,
+    val obdTurnSignal: TurnSignalState? = null,
     val lastDataMillis: Long = 0L,
     val lastErrorAr: String? = null
 ) {
@@ -160,6 +201,7 @@ data class ObdLiveSnapshot(
     val hasFreshEngineTemp: Boolean get() = isConnected && engineTempC != null
     val hasFreshGearboxTemp: Boolean get() = isConnected && gearboxTempC != null
     val hasFreshTpms: Boolean get() = isConnected && tpmsReading != null
+    val hasFreshBcmLights: Boolean get() = isConnected && (obdHeadlightsOn != null || obdTurnSignal != null)
 }
 
 // =====================================================================
@@ -250,8 +292,8 @@ fun parseElmHexBytes(rawResponse: String): List<Int> {
     val hexTokens = mutableListOf<Int>()
     for (line in cleaned.lines()) {
         var compact = line.replace(" ", "").trim()
-        // Ignore non-hex status lines or 3-char CAN header prefix when ATH1 is active (e.g., 7E804410564)
-        if (compact.length >= 9 && (compact.startsWith("7E") || compact.startsWith("75") || compact.startsWith("72"))) {
+        // Ignore non-hex status lines or 3-char CAN header prefix when ATH1 is active (e.g., 7E804410564, 7480462B00112)
+        if (compact.length >= 9 && (compact.startsWith("7E") || compact.startsWith("75") || compact.startsWith("74") || compact.startsWith("72"))) {
             compact = compact.drop(3)
             // Drop ISO-TP single-frame length byte if matched (e.g. 04 41 ...)
             if (compact.length >= 6 && compact.startsWith("0")) {
@@ -412,6 +454,44 @@ internal fun smoothObdSpeedSample(previousSpeedKmh: Int?, rawSpeedKmh: Int): Int
         kotlin.math.abs(delta) >= 2 -> cleanRaw
         else -> cleanRaw
     }
+}
+
+/**
+ * Parses experimental GWM / HAVAL BCM UDS lighting & turn-signal frames (62 XX YY D0 [D1 ...]).
+ * Rejects negative responses (7F ..) and NO DATA.
+ * Bit mapping (baseline GWM BCM):
+ * - D0 bit 0/1 (0x03): Parking / Low-beam headlights active
+ * - D0 bit 4 (0x10): Left turn indicator, bit 5 (0x20): Right turn indicator, bit 6 (0x40): Hazard
+ * - Optional D1 bit 0/1 fallback if D0 turn bits are 0 and D1 carries indicator flags.
+ */
+fun parseBcmLightingFromRaw(raw: String): BcmLightingState? {
+    val cleaned = sanitizeObdRawHexResponse(raw)
+    if (cleaned.isEmpty()) return null
+    val bytes = parseElmHexBytes(cleaned)
+    if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
+    val udsIdx = findUdsDidIndex(bytes) ?: return null
+    if (bytes.size < udsIdx + 4) return null
+
+    val d0 = bytes[udsIdx + 3]
+    val d1 = bytes.getOrNull(udsIdx + 4)
+    val headlightsOn = (d0 and 0x03) != 0
+    val leftD0 = (d0 and 0x10) != 0
+    val rightD0 = (d0 and 0x20) != 0
+    val hazardD0 = (d0 and 0x40) != 0
+
+    val turnSignal = when {
+        hazardD0 || (leftD0 && rightD0) -> TurnSignalState.HAZARD
+        leftD0 -> TurnSignalState.LEFT
+        rightD0 -> TurnSignalState.RIGHT
+        d1 != null && (d1 and 0x03) == 0x03 -> TurnSignalState.HAZARD
+        d1 != null && (d1 and 0x01) != 0 -> TurnSignalState.LEFT
+        d1 != null && (d1 and 0x02) != 0 -> TurnSignalState.RIGHT
+        else -> TurnSignalState.NONE
+    }
+    return BcmLightingState(
+        headlightsOn = headlightsOn,
+        turnSignal = turnSignal
+    )
 }
 
 /**
@@ -806,6 +886,12 @@ class Obd2Manager(
     private var cachedTcuConfig: CachedTcuConfig? = null
     @Volatile
     private var cachedTcuConsecutiveMisses: Int = 0
+    @Volatile
+    private var bcmTurnSignalSyncEnabled: Boolean = false
+    @Volatile
+    private var cachedBcmConfig: CachedTcuConfig? = null
+    @Volatile
+    private var cachedBcmConsecutiveMisses: Int = 0
 
     fun setCachedTcuConfig(header: String, rxFilter: String, pid: String) {
         val cleanH = header.trim().uppercase(Locale.US)
@@ -817,6 +903,14 @@ class Obd2Manager(
         } else {
             cachedTcuConfig = null
             cachedTcuConsecutiveMisses = 0
+        }
+    }
+
+    fun setBcmTurnSignalSyncEnabled(enabled: Boolean) {
+        bcmTurnSignalSyncEnabled = enabled
+        if (!enabled) {
+            cachedBcmConsecutiveMisses = 0
+            _snapshot.update { it.copy(obdHeadlightsOn = null, obdTurnSignal = null) }
         }
     }
 
@@ -1157,8 +1251,10 @@ class Obd2Manager(
 
             var consecutiveFailures = 0
             var lastSlowPollElapsedMs = 0L
+            var lastBcmPollElapsedMs = 0L
             var lastSpeedSample: Int? = null
             val slowPollIntervalMs = 4_000L
+            val bcmFastCachedIntervalMs = 1_100L
 
             while (isActive && _snapshot.value.isConnected) {
                 val loopStartMs = android.os.SystemClock.elapsedRealtime()
@@ -1182,6 +1278,18 @@ class Obd2Manager(
                     parseEngineRpm(parseElmHexBytes(raw))?.let { rpm ->
                         gotAnyFrame = true
                         _snapshot.update { it.copy(rpm = rpm, lastDataMillis = System.currentTimeMillis()) }
+                    }
+                }
+
+                // === OPTIONAL THROTTLED BCM TRACK (~1.1s when cached, never blocks 010D fast track) ===
+                val afterFastElapsedMs = android.os.SystemClock.elapsedRealtime()
+                if (bcmTurnSignalSyncEnabled &&
+                    cachedBcmConfig?.isValid == true &&
+                    (afterFastElapsedMs - lastBcmPollElapsedMs) >= bcmFastCachedIntervalMs
+                ) {
+                    lastBcmPollElapsedMs = afterFastElapsedMs
+                    transportMutex.withLock {
+                        pollBcmLightingCachedOnce(openedTransport)
                     }
                 }
 
@@ -1243,7 +1351,9 @@ class Obd2Manager(
                     rpm = null,
                     engineTempC = null,
                     gearboxTempC = null,
-                    tpmsReading = null
+                    tpmsReading = null,
+                    obdHeadlightsOn = null,
+                    obdTurnSignal = null
                 )
             }
         }
@@ -1352,8 +1462,65 @@ class Obd2Manager(
             if (foundTpms != null) {
                 _snapshot.update { it.copy(tpmsReading = foundTpms) }
             }
+
+            // 3. Optional experimental BCM headlights & turn-signal discovery (only when enabled)
+            if (bcmTurnSignalSyncEnabled && cachedBcmConfig == null) {
+                bcmOuter@ for (target in HAVAL_BCM_CAN_TARGETS) {
+                    transport.sendCommand("ATSH ${target.header}", 450L)
+                    transport.sendCommand("ATCRA ${target.rxFilter}", 450L)
+                    for (pid in BCM_LIGHTING_CANDIDATE_PIDS) {
+                        val raw = transport.sendCommand(pid, 550L) ?: continue
+                        val parsed = parseBcmLightingFromRaw(raw)
+                        if (parsed != null) {
+                            cachedBcmConfig = CachedTcuConfig(
+                                header = target.header,
+                                rxFilter = target.rxFilter,
+                                pid = pid
+                            )
+                            cachedBcmConsecutiveMisses = 0
+                            _snapshot.update {
+                                it.copy(
+                                    obdHeadlightsOn = parsed.headlightsOn,
+                                    obdTurnSignal = parsed.turnSignal,
+                                    lastDataMillis = System.currentTimeMillis()
+                                )
+                            }
+                            break@bcmOuter
+                        }
+                    }
+                }
+            }
         } finally {
             // Always restore RX filter and standard broadcast ECU header before fast-track OBD polling
+            resetCanFilterAndHeaderSafely(transport)
+        }
+    }
+
+    private suspend fun pollBcmLightingCachedOnce(transport: ObdTransport) {
+        val cfg = cachedBcmConfig?.takeIf { it.isValid } ?: return
+        try {
+            transport.sendCommand("ATSH ${cfg.header}", 400L)
+            transport.sendCommand("ATCRA ${cfg.rxFilter}", 400L)
+            val raw = transport.sendCommand(cfg.pid, 500L).orEmpty()
+            val parsed = parseBcmLightingFromRaw(raw)
+            if (parsed != null) {
+                cachedBcmConsecutiveMisses = 0
+                _snapshot.update {
+                    it.copy(
+                        obdHeadlightsOn = parsed.headlightsOn,
+                        obdTurnSignal = parsed.turnSignal,
+                        lastDataMillis = System.currentTimeMillis()
+                    )
+                }
+            } else {
+                cachedBcmConsecutiveMisses++
+                if (cachedBcmConsecutiveMisses >= 4) {
+                    cachedBcmConfig = null
+                    cachedBcmConsecutiveMisses = 0
+                    _snapshot.update { it.copy(obdHeadlightsOn = null, obdTurnSignal = null) }
+                }
+            }
+        } finally {
             resetCanFilterAndHeaderSafely(transport)
         }
     }
@@ -1449,6 +1616,86 @@ class Obd2Manager(
     }
 
     /**
+     * On-demand BCM lighting & turn-signal diagnostic scanner for GWM/Haval (740->748, 726->72E).
+     * Captures Raw Hex replies so bit positions for headlights and turn indicators can be matched accurately.
+     */
+    suspend fun diagnoseBcmLightingAndSignals(): BcmDiagnosticUiState = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected) {
+            return@withContext BcmDiagnosticUiState.Error(
+                "قطعة OBD2 غير متصلة حالياً — قم بالاتصال بكمبيوتر السيارة أولاً ثم اضغط فحص أنوار وإشارات BCM."
+            )
+        }
+
+        val capturedEntries = mutableListOf<BcmDiagnosticProbeEntry>()
+        try {
+            transportMutex.withLock {
+                try {
+                    for (target in HAVAL_BCM_CAN_TARGETS) {
+                        transport.sendCommand("ATSH ${target.header}", 550L)
+                        transport.sendCommand("ATCRA ${target.rxFilter}", 550L)
+                        for (pid in BCM_LIGHTING_CANDIDATE_PIDS) {
+                            val raw = transport.sendCommand(pid, 750L).orEmpty()
+                            val cleanRaw = sanitizeObdRawHexResponse(raw)
+                            if (cleanRaw.isBlank()) continue
+                            val parsed = parseBcmLightingFromRaw(raw)
+                            if (parsed != null && cachedBcmConfig == null) {
+                                cachedBcmConfig = CachedTcuConfig(
+                                    header = target.header,
+                                    rxFilter = target.rxFilter,
+                                    pid = pid
+                                )
+                                cachedBcmConsecutiveMisses = 0
+                                if (bcmTurnSignalSyncEnabled) {
+                                    _snapshot.update {
+                                        it.copy(
+                                            obdHeadlightsOn = parsed.headlightsOn,
+                                            obdTurnSignal = parsed.turnSignal,
+                                            lastDataMillis = System.currentTimeMillis()
+                                        )
+                                    }
+                                }
+                            }
+                            capturedEntries += BcmDiagnosticProbeEntry(
+                                header = target.header,
+                                rxFilter = target.rxFilter,
+                                pid = pid,
+                                rawHex = cleanRaw.take(120),
+                                parsedHeadlightsOn = parsed?.headlightsOn,
+                                parsedTurnSignal = parsed?.turnSignal
+                            )
+                        }
+                    }
+                } finally {
+                    resetCanFilterAndHeaderSafely(transport)
+                }
+            }
+
+            if (capturedEntries.isEmpty()) {
+                BcmDiagnosticUiState.Completed(
+                    entries = emptyList(),
+                    summaryAr = "لم ترد وحدة الهيكل BCM (740→748 أو 726→72E) على الأكواد الحالية — شغّل الأنوار أو الإشارة أثناء الفحص وتأكد من دعم القطعة لـ CAN UDS."
+                )
+            } else {
+                val positiveCount = capturedEntries.count { it.parsedHeadlightsOn != null || it.parsedTurnSignal != null }
+                val summary = if (positiveCount > 0) {
+                    "تم التقاط ${capturedEntries.size} ردود من وحدة BCM ($positiveCount رد قابل للقراءة) — يظهر الرد الخام Raw Hex أدناه لمطابقة البتّات بدقة."
+                } else {
+                    "تم التقاط ${capturedEntries.size} ردود خام من BCM — يمكنك مقارنة Raw Hex مع تشغيل/إطفاء الأنوار والإشارات لمطابقة البتّات."
+                }
+                BcmDiagnosticUiState.Completed(
+                    entries = capturedEntries.take(8),
+                    summaryAr = summary
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            BcmDiagnosticUiState.Error("تعذر إكمال فحص وحدة الهيكل BCM — تأكد من استقرار اتصال قطعة OBD2.")
+        }
+    }
+
+    /**
      * Reads stored (Mode 03) and pending (Mode 07) OBD-II Diagnostic Trouble Codes over the active transport.
      */
     suspend fun scanDiagnosticTroubleCodes(): Result<Pair<List<ObdDtcEntry>, List<ObdDtcEntry>>> =
@@ -1532,6 +1779,8 @@ class Obd2Manager(
                 engineTempC = null,
                 gearboxTempC = null,
                 tpmsReading = null,
+                obdHeadlightsOn = null,
+                obdTurnSignal = null,
                 lastErrorAr = if (userInitiated) null else it.lastErrorAr
             )
         }

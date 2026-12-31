@@ -2076,7 +2076,7 @@ private fun VehicleHeroPanel(
         isBraking = state.telemetry.isBraking,
         brakeIntensity = state.telemetry.brakeIntensity,
         turnSignal = state.telemetry.turnSignal,
-        headlightsOn = state.prayerTimes.isNightTimeNow,
+        headlightsOn = state.telemetry.effectiveHeadlightsOn,
         effectsEnabled = state.settings.carReactiveDrivingEffectsEnabled
     )
 

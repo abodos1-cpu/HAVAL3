@@ -293,6 +293,9 @@ object CockpitBackupManager {
         put("cachedTcuPid", s.cachedTcuPid)
         put("speedCalibrationPercent", s.speedCalibrationPercent.toDouble())
         put("speedCalibrationOffsetKmh", s.speedCalibrationOffsetKmh)
+        put("lightSourceMode", com.example.data.preferences.HeadlightSourceMode.normalizeId(s.lightSourceMode))
+        put("obdTurnSignalSyncEnabled", s.obdTurnSignalSyncEnabled)
+        put("canbusListenerEnabled", s.canbusListenerEnabled)
         put("vehicleVin", s.vehicleVin)
         put("vinDecodedMake", s.vinDecodedMake)
         put("vinDecodedModel", s.vinDecodedModel)
@@ -428,6 +431,11 @@ object CockpitBackupManager {
             cachedTcuPid = o.optString("cachedTcuPid", "").trim().uppercase().take(12),
             speedCalibrationPercent = safeFloat("speedCalibrationPercent", 0f).coerceIn(-10f, 10f),
             speedCalibrationOffsetKmh = o.optInt("speedCalibrationOffsetKmh", 0).coerceIn(-8, 8),
+            lightSourceMode = com.example.data.preferences.HeadlightSourceMode.normalizeId(
+                o.optString("lightSourceMode", defaults.lightSourceMode)
+            ),
+            obdTurnSignalSyncEnabled = o.optBoolean("obdTurnSignalSyncEnabled", defaults.obdTurnSignalSyncEnabled),
+            canbusListenerEnabled = o.optBoolean("canbusListenerEnabled", defaults.canbusListenerEnabled),
             vehicleVin = o.optString("vehicleVin", "").trim().take(17),
             vinDecodedMake = o.optString("vinDecodedMake", "").trim().take(48),
             vinDecodedModel = o.optString("vinDecodedModel", "").trim().take(48),

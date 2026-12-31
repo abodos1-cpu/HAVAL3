@@ -1,7 +1,10 @@
 package com.example.data.telemetry
 
 import android.annotation.SuppressLint
+import android.app.UiModeManager
+import android.content.ComponentCallbacks
 import android.content.Context
+import android.content.res.Configuration
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -16,6 +19,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.view.Display
 import android.view.Surface
+import com.example.data.preferences.HeadlightSourceMode
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -159,6 +163,14 @@ data class VehicleTelemetryState(
     val brakeIntensity: Float = 0f,
     val turnSignal: TurnSignalState = TurnSignalState.NONE,
     val isHazardFlasherActive: Boolean = false,
+    val systemHeadlightsOn: Boolean = false,
+    val canbusHeadlightsOn: Boolean? = null,
+    val obdHeadlightsOn: Boolean? = null,
+    val effectiveHeadlightsOn: Boolean = false,
+    val activeHeadlightsSourceAr: String = "وقت الغروب",
+    val canbusTurnSignal: TurnSignalState = TurnSignalState.NONE,
+    val obdTurnSignal: TurnSignalState? = null,
+    val activeTurnSignalSourceAr: String = "GPS",
     val frontLeftTire: TireInfo = TireInfo("FL", "أمامي يسار", 35, 33),
     val frontRightTire: TireInfo = TireInfo("FR", "أمامي يمين", 35, 34),
     val rearLeftTire: TireInfo = TireInfo("RL", "خلفي يسار", 34, 32),
@@ -175,6 +187,174 @@ data class VehicleTelemetryState(
     val hasLiveGearboxTemp: Boolean = false,
     val hasLiveTpms: Boolean = false
 )
+
+data class ResolvedHeadlightsResult(
+    val headlightsOn: Boolean,
+    val activeSourceAr: String
+)
+
+data class ResolvedTurnSignalResult(
+    val turnSignal: TurnSignalState,
+    val activeSourceAr: String
+)
+
+fun resolveEffectiveHeadlights(
+    lightSourceMode: String,
+    systemHeadlightsOn: Boolean,
+    hasObservedSystemIllTransition: Boolean,
+    canbusHeadlightsOn: Boolean?,
+    obdHeadlightsOn: Boolean?,
+    isObdConnected: Boolean,
+    gpsSunsetNightNow: Boolean,
+    canbusSourceLabelAr: String = "كانبس الشاشة"
+): ResolvedHeadlightsResult {
+    return when (HeadlightSourceMode.fromId(lightSourceMode)) {
+        HeadlightSourceMode.GPS_SUNSET -> ResolvedHeadlightsResult(
+            headlightsOn = gpsSunsetNightNow,
+            activeSourceAr = "وقت الغروب"
+        )
+
+        HeadlightSourceMode.SYSTEM_ILL -> if (canbusHeadlightsOn != null) {
+            ResolvedHeadlightsResult(
+                headlightsOn = canbusHeadlightsOn,
+                activeSourceAr = canbusSourceLabelAr
+            )
+        } else {
+            ResolvedHeadlightsResult(
+                headlightsOn = systemHeadlightsOn,
+                activeSourceAr = "شاشة السيارة"
+            )
+        }
+
+        HeadlightSourceMode.OBD2 -> if (isObdConnected && obdHeadlightsOn != null) {
+            ResolvedHeadlightsResult(
+                headlightsOn = obdHeadlightsOn,
+                activeSourceAr = "OBD2"
+            )
+        } else {
+            ResolvedHeadlightsResult(
+                headlightsOn = gpsSunsetNightNow,
+                activeSourceAr = "وقت الغروب (احتياطي)"
+            )
+        }
+
+        HeadlightSourceMode.AUTO -> when {
+            canbusHeadlightsOn != null -> ResolvedHeadlightsResult(
+                headlightsOn = canbusHeadlightsOn,
+                activeSourceAr = canbusSourceLabelAr
+            )
+            systemHeadlightsOn || hasObservedSystemIllTransition -> ResolvedHeadlightsResult(
+                headlightsOn = systemHeadlightsOn,
+                activeSourceAr = "شاشة السيارة"
+            )
+            isObdConnected && obdHeadlightsOn != null -> ResolvedHeadlightsResult(
+                headlightsOn = obdHeadlightsOn,
+                activeSourceAr = "OBD2"
+            )
+            else -> ResolvedHeadlightsResult(
+                headlightsOn = gpsSunsetNightNow,
+                activeSourceAr = "وقت الغروب"
+            )
+        }
+    }
+}
+
+fun resolveEffectiveTurnSignal(
+    isManualHazardOn: Boolean,
+    canbusListenerEnabled: Boolean,
+    canbusTurnSignal: TurnSignalState,
+    hasReceivedCanbusSignal: Boolean,
+    canbusSourceLabelAr: String,
+    obdTurnSignalSyncEnabled: Boolean,
+    isObdConnected: Boolean,
+    obdTurnSignal: TurnSignalState?,
+    gpsTurnSignal: TurnSignalState
+): ResolvedTurnSignalResult {
+    return when {
+        isManualHazardOn -> ResolvedTurnSignalResult(
+            turnSignal = TurnSignalState.HAZARD,
+            activeSourceAr = "فلشر يدوي"
+        )
+        canbusListenerEnabled && canbusTurnSignal != TurnSignalState.NONE -> ResolvedTurnSignalResult(
+            turnSignal = canbusTurnSignal,
+            activeSourceAr = canbusSourceLabelAr
+        )
+        obdTurnSignalSyncEnabled && isObdConnected && obdTurnSignal != null && obdTurnSignal != TurnSignalState.NONE -> ResolvedTurnSignalResult(
+            turnSignal = obdTurnSignal,
+            activeSourceAr = "OBD2"
+        )
+        gpsTurnSignal != TurnSignalState.NONE -> ResolvedTurnSignalResult(
+            turnSignal = gpsTurnSignal,
+            activeSourceAr = "GPS"
+        )
+        else -> {
+            val standbySource = when {
+                canbusListenerEnabled && hasReceivedCanbusSignal -> canbusSourceLabelAr
+                obdTurnSignalSyncEnabled && isObdConnected && obdTurnSignal != null -> "OBD2"
+                else -> "GPS"
+            }
+            ResolvedTurnSignalResult(
+                turnSignal = TurnSignalState.NONE,
+                activeSourceAr = standbySource
+            )
+        }
+    }
+}
+
+/**
+ * Lightweight observer for head-unit / Android AI Box night-mode illumination (ILL wire -> UI_MODE_NIGHT).
+ */
+class SystemIlluminationObserver(
+    private val context: Context,
+    private val onNightModeChanged: (Boolean) -> Unit
+) {
+    @Volatile
+    private var isRegistered: Boolean = false
+    @Volatile
+    private var lastReportedNight: Boolean = readCurrentSystemNightMode()
+
+    private val componentCallbacks = object : ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: Configuration) {
+            val isNight = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+            if (isNight != lastReportedNight) {
+                lastReportedNight = isNight
+                onNightModeChanged(isNight)
+            }
+        }
+
+        override fun onLowMemory() = Unit
+    }
+
+    fun readCurrentSystemNightMode(): Boolean {
+        val configNight = runCatching {
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }.getOrDefault(false)
+        if (configNight) return true
+        return runCatching {
+            val uiModeManager = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+            uiModeManager?.nightMode == UiModeManager.MODE_NIGHT_YES
+        }.getOrDefault(false)
+    }
+
+    @Synchronized
+    fun start() {
+        if (isRegistered) return
+        lastReportedNight = readCurrentSystemNightMode()
+        runCatching {
+            context.applicationContext.registerComponentCallbacks(componentCallbacks)
+            isRegistered = true
+        }
+    }
+
+    @Synchronized
+    fun stop() {
+        if (!isRegistered) return
+        runCatching {
+            context.applicationContext.unregisterComponentCallbacks(componentCallbacks)
+        }
+        isRegistered = false
+    }
+}
 
 fun compassDirectionAr(degrees: Float): String {
     val normalized = ((degrees % 360f) + 360f) % 360f
@@ -309,6 +489,54 @@ class VehicleTelemetryManager(
     private var heldTurnSignal: TurnSignalState = TurnSignalState.NONE
     @Volatile
     private var isManualHazardOn = false
+
+    // Multi-source headlights & turn signals (AI Box ILL / Canbus / OBD2 BCM / GPS Sunset)
+    @Volatile
+    private var lightSourceMode: String = HeadlightSourceMode.AUTO.id
+    @Volatile
+    private var obdTurnSignalSyncEnabled: Boolean = false
+    @Volatile
+    private var canbusListenerEnabled: Boolean = true
+    @Volatile
+    private var systemHeadlightsOn: Boolean = false
+    @Volatile
+    private var initialSystemHeadlightsSample: Boolean? = null
+    @Volatile
+    private var hasObservedSystemIllTransition: Boolean = false
+    @Volatile
+    private var gpsSunsetNightNow: Boolean = false
+    @Volatile
+    private var canbusHeadlightsOn: Boolean? = null
+    @Volatile
+    private var canbusTurnSignal: TurnSignalState = TurnSignalState.NONE
+    @Volatile
+    private var hasReceivedCanbusSignal: Boolean = false
+    @Volatile
+    private var canbusSourceLabelAr: String = "كانبس الشاشة"
+    @Volatile
+    private var latestObdHeadlightsOn: Boolean? = null
+    @Volatile
+    private var latestObdTurnSignal: TurnSignalState? = null
+
+    private val systemIlluminationObserver = SystemIlluminationObserver(
+        context = context,
+        onNightModeChanged = { isNight -> updateSystemUiNightMode(isNight) }
+    )
+
+    private val canbusSignalReceiver = CanbusSignalReceiver(
+        context = context,
+        scope = scope,
+        onSignalReceived = { update -> applyCanbusSignal(update) },
+        onTurnSignalTimeout = { clearCanbusTurnSignal() }
+    )
+
+    init {
+        val initialNight = systemIlluminationObserver.readCurrentSystemNightMode()
+        systemHeadlightsOn = initialNight
+        initialSystemHeadlightsSample = initialNight
+        systemIlluminationObserver.start()
+        recomputeLightingAndTurnSignals()
+    }
 
     // 3D level-ground gravity reference + latest display-aligned gravity sample for 2-second averaging
     @Volatile
@@ -555,10 +783,93 @@ class VehicleTelemetryManager(
 
     fun setHazardFlasher(enabled: Boolean) {
         isManualHazardOn = enabled
+        recomputeLightingAndTurnSignals()
+    }
+
+    fun setLightingAndSignalConfig(
+        lightSourceMode: String,
+        obdTurnSignalSyncEnabled: Boolean,
+        canbusListenerEnabled: Boolean
+    ) {
+        this.lightSourceMode = HeadlightSourceMode.normalizeId(lightSourceMode)
+        this.obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled
+        this.canbusListenerEnabled = canbusListenerEnabled
+        canbusSignalReceiver.setEnabled(canbusListenerEnabled)
+        if (!canbusListenerEnabled) {
+            canbusTurnSignal = TurnSignalState.NONE
+            canbusHeadlightsOn = null
+        }
+        recomputeLightingAndTurnSignals()
+    }
+
+    fun updateSystemUiNightMode(isNightMode: Boolean) {
+        val baseline = initialSystemHeadlightsSample
+        if (baseline == null) {
+            initialSystemHeadlightsSample = isNightMode
+        } else if (isNightMode != baseline) {
+            hasObservedSystemIllTransition = true
+        }
+        if (systemHeadlightsOn == isNightMode && _state.value.systemHeadlightsOn == isNightMode) {
+            return
+        }
+        systemHeadlightsOn = isNightMode
+        recomputeLightingAndTurnSignals()
+    }
+
+    fun updateGpsSunsetNightState(isNightNow: Boolean) {
+        if (gpsSunsetNightNow == isNightNow) return
+        gpsSunsetNightNow = isNightNow
+        recomputeLightingAndTurnSignals()
+    }
+
+    private fun applyCanbusSignal(update: CanbusSignalUpdate) {
+        hasReceivedCanbusSignal = true
+        canbusSourceLabelAr = update.sourceLabelAr
+        update.headlightsOn?.let { canbusHeadlightsOn = it }
+        update.turnSignal?.let { canbusTurnSignal = it }
+        recomputeLightingAndTurnSignals()
+    }
+
+    private fun clearCanbusTurnSignal() {
+        if (canbusTurnSignal == TurnSignalState.NONE) return
+        canbusTurnSignal = TurnSignalState.NONE
+        recomputeLightingAndTurnSignals()
+    }
+
+    private fun recomputeLightingAndTurnSignals() {
         _state.update { current ->
+            val resolvedLights = resolveEffectiveHeadlights(
+                lightSourceMode = lightSourceMode,
+                systemHeadlightsOn = systemHeadlightsOn,
+                hasObservedSystemIllTransition = hasObservedSystemIllTransition,
+                canbusHeadlightsOn = if (canbusListenerEnabled) canbusHeadlightsOn else null,
+                obdHeadlightsOn = latestObdHeadlightsOn,
+                isObdConnected = current.isObdConnected,
+                gpsSunsetNightNow = gpsSunsetNightNow,
+                canbusSourceLabelAr = canbusSourceLabelAr
+            )
+            val resolvedTurn = resolveEffectiveTurnSignal(
+                isManualHazardOn = isManualHazardOn,
+                canbusListenerEnabled = canbusListenerEnabled,
+                canbusTurnSignal = canbusTurnSignal,
+                hasReceivedCanbusSignal = hasReceivedCanbusSignal,
+                canbusSourceLabelAr = canbusSourceLabelAr,
+                obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
+                isObdConnected = current.isObdConnected,
+                obdTurnSignal = latestObdTurnSignal,
+                gpsTurnSignal = heldTurnSignal
+            )
             current.copy(
-                isHazardFlasherActive = enabled,
-                turnSignal = if (enabled) TurnSignalState.HAZARD else heldTurnSignal
+                systemHeadlightsOn = systemHeadlightsOn,
+                canbusHeadlightsOn = if (canbusListenerEnabled) canbusHeadlightsOn else null,
+                obdHeadlightsOn = latestObdHeadlightsOn,
+                effectiveHeadlightsOn = resolvedLights.headlightsOn,
+                activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
+                canbusTurnSignal = if (canbusListenerEnabled) canbusTurnSignal else TurnSignalState.NONE,
+                obdTurnSignal = latestObdTurnSignal,
+                turnSignal = if (current.isDemoSimulationActive && !isManualHazardOn) current.turnSignal else resolvedTurn.turnSignal,
+                activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
+                isHazardFlasherActive = isManualHazardOn
             )
         }
     }
@@ -1034,6 +1345,17 @@ class VehicleTelemetryManager(
             } else {
                 val computedRpm = if (stabilizedSpeedKmh <= 2) 750 else (1100 + stabilizedSpeedKmh * 28).coerceAtMost(5800)
                 val resolvedGpsPitch = if (allowGpsSlope) gpsFallbackPitchDeg else null
+                val resolvedTurn = resolveEffectiveTurnSignal(
+                    isManualHazardOn = isManualHazardOn,
+                    canbusListenerEnabled = canbusListenerEnabled,
+                    canbusTurnSignal = canbusTurnSignal,
+                    hasReceivedCanbusSignal = hasReceivedCanbusSignal,
+                    canbusSourceLabelAr = canbusSourceLabelAr,
+                    obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
+                    isObdConnected = current.isObdConnected,
+                    obdTurnSignal = latestObdTurnSignal,
+                    gpsTurnSignal = heldTurnSignal
+                )
                 current.copy(
                     speedKmh = if (current.isObdConnected) current.speedKmh else stabilizedSpeedKmh,
                     rpm = if (current.isObdConnected) current.rpm else computedRpm,
@@ -1049,7 +1371,8 @@ class VehicleTelemetryManager(
                     hasGpsLock = true,
                     isBraking = effectiveBraking,
                     brakeIntensity = effectiveBrakeIntensity,
-                    turnSignal = if (isManualHazardOn) TurnSignalState.HAZARD else heldTurnSignal,
+                    turnSignal = resolvedTurn.turnSignal,
+                    activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
                     isHazardFlasherActive = isManualHazardOn
                 )
             }
@@ -1094,14 +1417,45 @@ class VehicleTelemetryManager(
         }
         if (!snapshot.isConnected) {
             lastRawObdSpeedKmh = null
-        } else if (snapshot.speedKmh != null) {
-            lastRawObdSpeedKmh = snapshot.speedKmh
+            latestObdHeadlightsOn = null
+            latestObdTurnSignal = null
+        } else {
+            if (snapshot.speedKmh != null) {
+                lastRawObdSpeedKmh = snapshot.speedKmh
+            }
+            latestObdHeadlightsOn = snapshot.obdHeadlightsOn
+            latestObdTurnSignal = snapshot.obdTurnSignal
         }
         _state.update { current ->
+            val resolvedLights = resolveEffectiveHeadlights(
+                lightSourceMode = lightSourceMode,
+                systemHeadlightsOn = systemHeadlightsOn,
+                hasObservedSystemIllTransition = hasObservedSystemIllTransition,
+                canbusHeadlightsOn = if (canbusListenerEnabled) canbusHeadlightsOn else null,
+                obdHeadlightsOn = latestObdHeadlightsOn,
+                isObdConnected = snapshot.isConnected,
+                gpsSunsetNightNow = gpsSunsetNightNow,
+                canbusSourceLabelAr = canbusSourceLabelAr
+            )
+            val resolvedTurn = resolveEffectiveTurnSignal(
+                isManualHazardOn = isManualHazardOn,
+                canbusListenerEnabled = canbusListenerEnabled,
+                canbusTurnSignal = canbusTurnSignal,
+                hasReceivedCanbusSignal = hasReceivedCanbusSignal,
+                canbusSourceLabelAr = canbusSourceLabelAr,
+                obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
+                isObdConnected = snapshot.isConnected,
+                obdTurnSignal = latestObdTurnSignal,
+                gpsTurnSignal = heldTurnSignal
+            )
             if (current.isDemoSimulationActive) {
                 return@update current.copy(
                     isObdConnected = snapshot.isConnected,
                     rawObdSpeedKmh = if (snapshot.isConnected) snapshot.speedKmh ?: lastRawObdSpeedKmh else null,
+                    obdHeadlightsOn = latestObdHeadlightsOn,
+                    obdTurnSignal = latestObdTurnSignal,
+                    effectiveHeadlightsOn = resolvedLights.headlightsOn,
+                    activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
                     obdStatusLabelAr = if (snapshot.isConnected) {
                         "OBD مباشر • ${snapshot.connectedDeviceName ?: "متصل"}"
                     } else {
@@ -1113,6 +1467,12 @@ class VehicleTelemetryManager(
                 current.copy(
                     isObdConnected = false,
                     rawObdSpeedKmh = null,
+                    obdHeadlightsOn = null,
+                    obdTurnSignal = null,
+                    effectiveHeadlightsOn = resolvedLights.headlightsOn,
+                    activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
+                    turnSignal = resolvedTurn.turnSignal,
+                    activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
                     obdStatusLabelAr = snapshot.lastErrorAr ?: snapshot.status.labelAr,
                     hasLiveEngineTemp = false,
                     hasLiveGearboxTemp = false,
@@ -1134,6 +1494,12 @@ class VehicleTelemetryManager(
                     hasLiveEngineTemp = snapshot.hasFreshEngineTemp,
                     hasLiveGearboxTemp = snapshot.hasFreshGearboxTemp,
                     hasLiveTpms = snapshot.hasFreshTpms,
+                    obdHeadlightsOn = latestObdHeadlightsOn,
+                    obdTurnSignal = latestObdTurnSignal,
+                    effectiveHeadlightsOn = resolvedLights.headlightsOn,
+                    activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
+                    turnSignal = resolvedTurn.turnSignal,
+                    activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
                     speedKmh = calibratedSpeed ?: current.speedKmh,
                     rawObdSpeedKmh = effectiveRawSpeed,
                     rpm = snapshot.rpm ?: current.rpm,
@@ -1533,6 +1899,8 @@ class VehicleTelemetryManager(
         demoJob?.cancel()
         roadLookupJob?.cancel()
         streetAlertHideJob?.cancel()
+        systemIlluminationObserver.stop()
+        canbusSignalReceiver.release()
         try {
             sensorManager?.unregisterListener(compassSensorListener)
         } catch (_: Exception) {

@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.preferences.SpeedometerSize
 import com.example.data.preferences.SpeedometerStyle
+import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.ui.CockpitUiState
@@ -46,6 +47,11 @@ fun VehicleTelemetryScreen(
     onSpeedCalibrationPercentChange: (Float) -> Unit = {},
     onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
     onResetSpeedCalibration: () -> Unit = {},
+    bcmDiagnosticState: BcmDiagnosticUiState = BcmDiagnosticUiState.Idle,
+    onDiagnoseBcmLights: () -> Unit = {},
+    onSelectLightSourceMode: (String) -> Unit = {},
+    onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
+    onToggleCanbusListener: (Boolean) -> Unit = {},
     onOpenDtcScanner: () -> Unit = {},
     onOpenOffRoadMode: () -> Unit = {},
     speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
@@ -81,7 +87,7 @@ fun VehicleTelemetryScreen(
                     isBraking = state.telemetry.isBraking,
                     brakeIntensity = state.telemetry.brakeIntensity,
                     turnSignal = state.telemetry.turnSignal,
-                    headlightsOn = state.prayerTimes.isNightTimeNow,
+                    headlightsOn = state.telemetry.effectiveHeadlightsOn,
                     effectsEnabled = state.settings.carReactiveDrivingEffectsEnabled
                 ),
                 speedKmhProvider = speedKmhProvider,
@@ -115,7 +121,15 @@ fun VehicleTelemetryScreen(
                 calibratedSpeedKmhProvider = speedKmhProvider,
                 onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
                 onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
-                onResetSpeedCalibration = onResetSpeedCalibration
+                onResetSpeedCalibration = onResetSpeedCalibration,
+                effectiveHeadlightsOn = state.telemetry.effectiveHeadlightsOn,
+                activeHeadlightsSourceAr = state.telemetry.activeHeadlightsSourceAr,
+                activeTurnSignalSourceAr = state.telemetry.activeTurnSignalSourceAr,
+                bcmDiagnosticState = bcmDiagnosticState,
+                onDiagnoseBcmLights = onDiagnoseBcmLights,
+                onSelectLightSourceMode = onSelectLightSourceMode,
+                onToggleObdTurnSignalSync = onToggleObdTurnSignalSync,
+                onToggleCanbusListener = onToggleCanbusListener
             )
         }
 

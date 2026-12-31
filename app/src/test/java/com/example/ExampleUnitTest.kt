@@ -22,6 +22,7 @@ import com.example.data.phone.formatWhatsAppPhoneDigits
 import com.example.data.phone.isObdOrAccessoryBluetoothName
 import com.example.data.prayer.PrayerId
 import com.example.data.prayer.PrayerTimesCalculator
+import com.example.data.telemetry.TurnSignalState
 import com.example.data.preferences.CockpitFontFamilyPreset
 import com.example.data.preferences.CockpitSettings
 import com.example.data.preferences.CockpitTextColorPreset
@@ -4031,6 +4032,200 @@ class ExampleUnitTest {
         assertEquals("-2 كم/س", com.example.ui.components.formatCalibrationOffsetLabel(-2))
         assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("معايرة عداد السرعة"))
         assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("حرارة القير"))
+    }
+
+    @Test
+    fun multiSourceHeadlightsCanbusAndTurnSignalPriorityWork() {
+        // 1. Headlight source modes: AUTO, SYSTEM_ILL, OBD2, GPS_SUNSET
+        // AUTO prioritizes System ILL when car switches night mode ON even during daytime
+        val autoIllOn = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "AUTO",
+            systemHeadlightsOn = true,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = false,
+            isObdConnected = true,
+            gpsSunsetNightNow = false
+        )
+        assertTrue(autoIllOn.headlightsOn)
+        assertEquals("شاشة السيارة", autoIllOn.activeSourceAr)
+
+        // AUTO falls back to OBD2 if system ILL hasn't toggled and is OFF
+        val autoObdFallback = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "AUTO",
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = true,
+            isObdConnected = true,
+            gpsSunsetNightNow = false
+        )
+        assertTrue(autoObdFallback.headlightsOn)
+        assertEquals("OBD2", autoObdFallback.activeSourceAr)
+
+        // AUTO falls back to GPS Sunset when neither ILL nor OBD2 lighting is active
+        val autoSunsetFallback = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "AUTO",
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = true
+        )
+        assertTrue(autoSunsetFallback.headlightsOn)
+        assertEquals("وقت الغروب", autoSunsetFallback.activeSourceAr)
+
+        // SYSTEM_ILL strictly tracks system ILL state
+        val illOff = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "SYSTEM_ILL",
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = true,
+            isObdConnected = true,
+            gpsSunsetNightNow = true
+        )
+        assertFalse(illOff.headlightsOn)
+        assertEquals("شاشة السيارة", illOff.activeSourceAr)
+
+        // OBD2 mode uses OBD2 when connected & non-null, falls back to GPS Sunset when disconnected
+        val obdConnected = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "OBD2",
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = true,
+            isObdConnected = true,
+            gpsSunsetNightNow = false
+        )
+        assertTrue(obdConnected.headlightsOn)
+        assertEquals("OBD2", obdConnected.activeSourceAr)
+
+        val obdDisconnected = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "OBD2",
+            systemHeadlightsOn = true,
+            hasObservedSystemIllTransition = true,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = true
+        )
+        assertTrue(obdDisconnected.headlightsOn)
+        assertTrue(obdDisconnected.activeSourceAr.contains("الغروب"))
+
+        // GPS_SUNSET ignores ILL and OBD2
+        val gpsOnly = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = "GPS_SUNSET",
+            systemHeadlightsOn = true,
+            hasObservedSystemIllTransition = true,
+            canbusHeadlightsOn = true,
+            obdHeadlightsOn = true,
+            isObdConnected = true,
+            gpsSunsetNightNow = false
+        )
+        assertFalse(gpsOnly.headlightsOn)
+        assertEquals("وقت الغروب", gpsOnly.activeSourceAr)
+
+        // 2. 4-tier Turn Signal Priority: Manual Hazard > Canbus > OBD2 BCM > GPS
+        val p1Manual = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = true,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.LEFT,
+            hasReceivedCanbusSignal = true,
+            canbusSourceLabelAr = "كانبس FYT/Syu",
+            obdTurnSignalSyncEnabled = true,
+            isObdConnected = true,
+            obdTurnSignal = TurnSignalState.RIGHT,
+            gpsTurnSignal = TurnSignalState.RIGHT
+        )
+        assertEquals(TurnSignalState.HAZARD, p1Manual.turnSignal)
+
+        val p2Canbus = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = false,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.LEFT,
+            hasReceivedCanbusSignal = true,
+            canbusSourceLabelAr = "كانبس FYT/Syu",
+            obdTurnSignalSyncEnabled = true,
+            isObdConnected = true,
+            obdTurnSignal = TurnSignalState.RIGHT,
+            gpsTurnSignal = TurnSignalState.RIGHT
+        )
+        assertEquals(TurnSignalState.LEFT, p2Canbus.turnSignal)
+        assertEquals("كانبس FYT/Syu", p2Canbus.activeSourceAr)
+
+        val p3Obd = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = false,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.NONE,
+            hasReceivedCanbusSignal = false,
+            canbusSourceLabelAr = "كانبس الشاشة",
+            obdTurnSignalSyncEnabled = true,
+            isObdConnected = true,
+            obdTurnSignal = TurnSignalState.RIGHT,
+            gpsTurnSignal = TurnSignalState.LEFT
+        )
+        assertEquals(TurnSignalState.RIGHT, p3Obd.turnSignal)
+        assertEquals("OBD2", p3Obd.activeSourceAr)
+
+        val p4GpsFallback = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = false,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.NONE,
+            hasReceivedCanbusSignal = false,
+            canbusSourceLabelAr = "كانبس الشاشة",
+            obdTurnSignalSyncEnabled = false,
+            isObdConnected = true,
+            obdTurnSignal = TurnSignalState.RIGHT,
+            gpsTurnSignal = TurnSignalState.LEFT
+        )
+        assertEquals(TurnSignalState.LEFT, p4GpsFallback.turnSignal)
+        assertEquals("GPS", p4GpsFallback.activeSourceAr)
+
+        // 3. Canbus Intent Parser (FYT/Syu, TS10/Topway, MTC)
+        val fytMsg = com.example.data.telemetry.CanbusIntentParser.parsePayload(
+            action = "com.syu.ms.canbus.report",
+            extras = mapOf("ill" to 1, "turn_left" to true)
+        )
+        assertNotNull(fytMsg)
+        assertEquals(true, fytMsg!!.headlightsOn)
+        assertEquals(TurnSignalState.LEFT, fytMsg.turnSignal)
+        assertEquals("كانبس FYT/Syu", fytMsg.sourceLabelAr)
+
+        val ts10Hazard = com.example.data.telemetry.CanbusIntentParser.parsePayload(
+            action = "com.ts.MainUI.action.CANBUS_DATA",
+            extras = mapOf("turn_left" to 1, "turn_right" to 1, "night_mode" to "off")
+        )
+        assertNotNull(ts10Hazard)
+        assertEquals(false, ts10Hazard!!.headlightsOn)
+        assertEquals(TurnSignalState.HAZARD, ts10Hazard.turnSignal)
+        assertEquals("كانبس TS10/Topway", ts10Hazard.sourceLabelAr)
+
+        val mtcRight = com.example.data.telemetry.CanbusIntentParser.parsePayload(
+            action = "com.microntek.canbusdisplay",
+            extras = mapOf("turn_signal" to "right")
+        )
+        assertNotNull(mtcRight)
+        assertEquals(TurnSignalState.RIGHT, mtcRight!!.turnSignal)
+        assertEquals("كانبس MTC", mtcRight.sourceLabelAr)
+
+        // 4. OBD2 BCM targets (740->748, 726->72E) & UDS frame parser
+        assertEquals(
+            listOf("740" to "748", "726" to "72E"),
+            com.example.data.telemetry.HAVAL_BCM_CAN_TARGETS.map { it.header to it.rxFilter }
+        )
+        val bcmLightsAndLeft = com.example.data.telemetry.parseBcmLightingFromRaw("748 04 62 B0 01 12 >")
+        assertNotNull(bcmLightsAndLeft)
+        assertEquals(true, bcmLightsAndLeft!!.headlightsOn)
+        assertEquals(TurnSignalState.LEFT, bcmLightsAndLeft.turnSignal)
+
+        assertNull(com.example.data.telemetry.parseBcmLightingFromRaw("748 03 7F 22 31 >"))
+        assertNull(com.example.data.telemetry.parseBcmLightingFromRaw("NO DATA"))
+
+        // 5. Settings search discovers new lighting & Canbus controls
+        assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("مصدر الانوار"))
+        assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("كانبس"))
     }
 }
 

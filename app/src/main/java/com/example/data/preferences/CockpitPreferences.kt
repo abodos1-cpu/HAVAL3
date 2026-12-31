@@ -178,6 +178,24 @@ enum class WeatherIconStyle(val id: String, val titleAr: String, val subtitleAr:
     }
 }
 
+enum class HeadlightSourceMode(
+    val id: String,
+    val titleAr: String,
+    val subtitleAr: String
+) {
+    AUTO("AUTO", "تلقائي ذكي", "شاشة الوكالة أولاً، ثم OBD2 إن اتصل، ثم وقت الغروب"),
+    SYSTEM_ILL("SYSTEM_ILL", "شاشة السيارة ILL", "ربط مباشر مع الوضع الليلي القادم من شاشة الوكالة / سلك ILL"),
+    OBD2("OBD2", "OBD2", "قراءة الأنوار من كمبيوتر السيارة مع رجوع تلقائي للغروب"),
+    GPS_SUNSET("GPS_SUNSET", "وقت الغروب", "الوضع الكلاسيكي المعتمد على وقت الشروق والغروب فقط");
+
+    companion object {
+        fun fromId(raw: String?): HeadlightSourceMode =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+
+        fun normalizeId(raw: String?): String = fromId(raw).id
+    }
+}
+
 enum class WeatherScreenEffectStyle(val id: String, val titleAr: String, val subtitleAr: String) {
     DYNAMIC_AUTO("dynamic_auto", "تلقائي حسب الجو", "يتحول تلقائياً للمطر أو الغيوم أو الغبار أو الصحو"),
     NEON_RAIN_GLASS("neon_rain_glass", "مطر وقطرات زجاجية", "خيوط مطر متساقطة ولمعان قطرات على الزجاج"),
@@ -640,7 +658,11 @@ data class CockpitSettings(
     val cachedTcuRxFilter: String = "",
     val cachedTcuPid: String = "",
     val speedCalibrationPercent: Float = 0f,
-    val speedCalibrationOffsetKmh: Int = 0
+    val speedCalibrationOffsetKmh: Int = 0,
+    // Multi-source Headlights & Turn Signals (AI Box ILL / Canbus / OBD2 BCM / GPS Sunset)
+    val lightSourceMode: String = HeadlightSourceMode.AUTO.id,
+    val obdTurnSignalSyncEnabled: Boolean = false,
+    val canbusListenerEnabled: Boolean = true
 )
 
 class CockpitPreferencesRepository(private val context: Context) {
@@ -863,6 +885,9 @@ class CockpitPreferencesRepository(private val context: Context) {
         val CACHED_TCU_PID = stringPreferencesKey("cached_tcu_pid")
         val SPEED_CALIBRATION_PERCENT = floatPreferencesKey("speed_calibration_percent")
         val SPEED_CALIBRATION_OFFSET_KMH = intPreferencesKey("speed_calibration_offset_kmh")
+        val LIGHT_SOURCE_MODE = stringPreferencesKey("light_source_mode")
+        val OBD_TURN_SIGNAL_SYNC_ENABLED = booleanPreferencesKey("obd_turn_signal_sync_enabled")
+        val CANBUS_LISTENER_ENABLED = booleanPreferencesKey("canbus_listener_enabled")
     }
 
     val settingsFlow: Flow<CockpitSettings> = context.cockpitDataStore.data.map { prefs ->
@@ -1207,7 +1232,10 @@ class CockpitPreferencesRepository(private val context: Context) {
             cachedTcuRxFilter = prefs[Keys.CACHED_TCU_RX_FILTER].orEmpty().trim().uppercase().take(8),
             cachedTcuPid = prefs[Keys.CACHED_TCU_PID].orEmpty().trim().uppercase().take(12),
             speedCalibrationPercent = finiteFloat(prefs[Keys.SPEED_CALIBRATION_PERCENT] ?: 0f, 0f).coerceIn(-10f, 10f),
-            speedCalibrationOffsetKmh = (prefs[Keys.SPEED_CALIBRATION_OFFSET_KMH] ?: 0).coerceIn(-8, 8)
+            speedCalibrationOffsetKmh = (prefs[Keys.SPEED_CALIBRATION_OFFSET_KMH] ?: 0).coerceIn(-8, 8),
+            lightSourceMode = HeadlightSourceMode.normalizeId(prefs[Keys.LIGHT_SOURCE_MODE]),
+            obdTurnSignalSyncEnabled = prefs[Keys.OBD_TURN_SIGNAL_SYNC_ENABLED] ?: false,
+            canbusListenerEnabled = prefs[Keys.CANBUS_LISTENER_ENABLED] ?: true
         )
     }
 
@@ -2086,6 +2114,18 @@ class CockpitPreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setLightSourceMode(mode: String) {
+        updatePrefs { it[Keys.LIGHT_SOURCE_MODE] = HeadlightSourceMode.normalizeId(mode) }
+    }
+
+    suspend fun setObdTurnSignalSyncEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.OBD_TURN_SIGNAL_SYNC_ENABLED] = enabled }
+    }
+
+    suspend fun setCanbusListenerEnabled(enabled: Boolean) {
+        updatePrefs { it[Keys.CANBUS_LISTENER_ENABLED] = enabled }
+    }
+
     suspend fun resetScreenDimensionsToAuto() {
         updatePrefs {
             it[Keys.SCREEN_DIMENSION_MODE] = ScreenDimensionMode.AUTO.id
@@ -2653,6 +2693,9 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.CACHED_TCU_PID] = restored.cachedTcuPid.trim().uppercase().take(12)
             prefs[Keys.SPEED_CALIBRATION_PERCENT] = finiteFloat(restored.speedCalibrationPercent, 0f).coerceIn(-10f, 10f)
             prefs[Keys.SPEED_CALIBRATION_OFFSET_KMH] = restored.speedCalibrationOffsetKmh.coerceIn(-8, 8)
+            prefs[Keys.LIGHT_SOURCE_MODE] = HeadlightSourceMode.normalizeId(restored.lightSourceMode)
+            prefs[Keys.OBD_TURN_SIGNAL_SYNC_ENABLED] = restored.obdTurnSignalSyncEnabled
+            prefs[Keys.CANBUS_LISTENER_ENABLED] = restored.canbusListenerEnabled
         }
     }
 

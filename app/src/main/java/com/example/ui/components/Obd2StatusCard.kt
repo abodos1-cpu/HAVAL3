@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.preferences.CockpitSettings
+import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdConnectionStatus
@@ -96,6 +97,14 @@ fun Obd2ConnectionCard(
     onSpeedCalibrationPercentChange: (Float) -> Unit = {},
     onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
     onResetSpeedCalibration: () -> Unit = {},
+    effectiveHeadlightsOn: Boolean = false,
+    activeHeadlightsSourceAr: String = "وقت الغروب",
+    activeTurnSignalSourceAr: String = "GPS",
+    bcmDiagnosticState: BcmDiagnosticUiState = BcmDiagnosticUiState.Idle,
+    onDiagnoseBcmLights: () -> Unit = {},
+    onSelectLightSourceMode: (String) -> Unit = {},
+    onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
+    onToggleCanbusListener: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -330,6 +339,19 @@ fun Obd2ConnectionCard(
                 onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
                 onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
                 onResetSpeedCalibration = onResetSpeedCalibration
+            )
+
+            ObdLightingAndTurnSignalSection(
+                settings = settings,
+                obdSnapshot = obdSnapshot,
+                effectiveHeadlightsOn = effectiveHeadlightsOn,
+                activeHeadlightsSourceAr = activeHeadlightsSourceAr,
+                activeTurnSignalSourceAr = activeTurnSignalSourceAr,
+                bcmDiagnosticState = bcmDiagnosticState,
+                onSelectLightSourceMode = onSelectLightSourceMode,
+                onToggleObdTurnSignalSync = onToggleObdTurnSignalSync,
+                onToggleCanbusListener = onToggleCanbusListener,
+                onDiagnoseBcmLights = onDiagnoseBcmLights
             )
         }
     }

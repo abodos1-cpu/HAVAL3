@@ -119,6 +119,7 @@ import com.example.data.preferences.WeatherScreenEffectStyle
 import com.example.data.preferences.resolveHudGlassColor
 import com.example.data.advisor.VehicleDocumentType
 import com.example.data.backup.BackupRestoreUiState
+import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
@@ -247,6 +248,14 @@ fun CustomizationScreen(
     onSpeedCalibrationPercentChange: (Float) -> Unit = {},
     onSpeedCalibrationOffsetChange: (Int) -> Unit = {},
     onResetSpeedCalibration: () -> Unit = {},
+    effectiveHeadlightsOn: Boolean = false,
+    activeHeadlightsSourceAr: String = "وقت الغروب",
+    activeTurnSignalSourceAr: String = "GPS",
+    bcmDiagnosticState: BcmDiagnosticUiState = BcmDiagnosticUiState.Idle,
+    onDiagnoseBcmLights: () -> Unit = {},
+    onSelectLightSourceMode: (String) -> Unit = {},
+    onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
+    onToggleCanbusListener: (Boolean) -> Unit = {},
     appUpdateState: UpdateCheckState = UpdateCheckState.Idle,
     apkInstallState: ApkInstallUiState = ApkInstallUiState.Idle,
     onCheckAndInstallOneTap: () -> Unit = {},
@@ -1077,7 +1086,15 @@ fun CustomizationScreen(
                 calibratedSpeedKmhProvider = calibratedSpeedKmhProvider,
                 onSpeedCalibrationPercentChange = onSpeedCalibrationPercentChange,
                 onSpeedCalibrationOffsetChange = onSpeedCalibrationOffsetChange,
-                onResetSpeedCalibration = onResetSpeedCalibration
+                onResetSpeedCalibration = onResetSpeedCalibration,
+                effectiveHeadlightsOn = effectiveHeadlightsOn,
+                activeHeadlightsSourceAr = activeHeadlightsSourceAr,
+                activeTurnSignalSourceAr = activeTurnSignalSourceAr,
+                bcmDiagnosticState = bcmDiagnosticState,
+                onDiagnoseBcmLights = onDiagnoseBcmLights,
+                onSelectLightSourceMode = onSelectLightSourceMode,
+                onToggleObdTurnSignalSync = onToggleObdTurnSignalSync,
+                onToggleCanbusListener = onToggleCanbusListener
             )
         }
         } // end OBD2_CONNECTION

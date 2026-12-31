@@ -75,6 +75,7 @@ import com.example.data.preferences.TopIconsAlignment
 import com.example.data.preferences.WeatherEffectPreviewMode
 import com.example.data.preferences.WeatherIconStyle
 import com.example.data.preferences.WeatherScreenEffectStyle
+import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.BluetoothTiltDeviceItem
 import com.example.data.telemetry.BluetoothTiltSensorManager
 import com.example.data.telemetry.BluetoothTiltSensorState
@@ -571,6 +572,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val gearboxDiagnosticStateFlow = MutableStateFlow<GearboxDiagnosticUiState>(GearboxDiagnosticUiState.Idle)
     val gearboxDiagnosticState: StateFlow<GearboxDiagnosticUiState> = gearboxDiagnosticStateFlow.asStateFlow()
     private var gearboxDiagnosticJob: Job? = null
+    private val bcmDiagnosticStateFlow = MutableStateFlow<BcmDiagnosticUiState>(BcmDiagnosticUiState.Idle)
+    val bcmDiagnosticState: StateFlow<BcmDiagnosticUiState> = bcmDiagnosticStateFlow.asStateFlow()
+    private var bcmDiagnosticJob: Job? = null
     private val backupRestoreStateFlow = MutableStateFlow<BackupRestoreUiState>(BackupRestoreUiState.Idle)
     val backupRestoreState: StateFlow<BackupRestoreUiState> = backupRestoreStateFlow.asStateFlow()
     private val periodicTipsStateFlow = MutableStateFlow<PeriodicTipsUiState>(PeriodicTipsUiState.Idle)
@@ -1121,6 +1125,27 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         percent = percent,
                         offsetKmh = offsetKmh
                     )
+                }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { s -> Triple(s.lightSourceMode, s.obdTurnSignalSyncEnabled, s.canbusListenerEnabled) }
+                .distinctUntilChanged()
+                .collect { (mode, obdSync, canbusEnabled) ->
+                    obd2Manager.setBcmTurnSignalSyncEnabled(obdSync)
+                    telemetryManager.setLightingAndSignalConfig(
+                        lightSourceMode = mode,
+                        obdTurnSignalSyncEnabled = obdSync,
+                        canbusListenerEnabled = canbusEnabled
+                    )
+                }
+        }
+        viewModelScope.launch(Dispatchers.Default) {
+            solarDisplayState
+                .map { it.isNight }
+                .distinctUntilChanged()
+                .collect { isNight ->
+                    telemetryManager.updateGpsSunsetNightState(isNight)
                 }
         }
     }
@@ -2116,6 +2141,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     fun disconnectObd() {
         gearboxDiagnosticJob?.cancel()
         gearboxDiagnosticStateFlow.value = GearboxDiagnosticUiState.Idle
+        bcmDiagnosticJob?.cancel()
+        bcmDiagnosticStateFlow.value = BcmDiagnosticUiState.Idle
         obd2Manager.disconnect(userInitiated = true)
     }
 
@@ -2126,6 +2153,50 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             val result = obd2Manager.diagnoseGearboxTempSensor()
             gearboxDiagnosticStateFlow.value = result
         }
+    }
+
+    fun diagnoseBcmLightingAndSignals() {
+        bcmDiagnosticJob?.cancel()
+        bcmDiagnosticStateFlow.value = BcmDiagnosticUiState.Scanning
+        bcmDiagnosticJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = obd2Manager.diagnoseBcmLightingAndSignals()
+            bcmDiagnosticStateFlow.value = result
+        }
+    }
+
+    fun setLightSourceMode(mode: String) {
+        val current = uiState.value.settings
+        telemetryManager.setLightingAndSignalConfig(
+            lightSourceMode = mode,
+            obdTurnSignalSyncEnabled = current.obdTurnSignalSyncEnabled,
+            canbusListenerEnabled = current.canbusListenerEnabled
+        )
+        viewModelScope.launch { prefsRepo.setLightSourceMode(mode) }
+    }
+
+    fun setObdTurnSignalSyncEnabled(enabled: Boolean) {
+        val current = uiState.value.settings
+        obd2Manager.setBcmTurnSignalSyncEnabled(enabled)
+        telemetryManager.setLightingAndSignalConfig(
+            lightSourceMode = current.lightSourceMode,
+            obdTurnSignalSyncEnabled = enabled,
+            canbusListenerEnabled = current.canbusListenerEnabled
+        )
+        viewModelScope.launch { prefsRepo.setObdTurnSignalSyncEnabled(enabled) }
+    }
+
+    fun setCanbusListenerEnabled(enabled: Boolean) {
+        val current = uiState.value.settings
+        telemetryManager.setLightingAndSignalConfig(
+            lightSourceMode = current.lightSourceMode,
+            obdTurnSignalSyncEnabled = current.obdTurnSignalSyncEnabled,
+            canbusListenerEnabled = enabled
+        )
+        viewModelScope.launch { prefsRepo.setCanbusListenerEnabled(enabled) }
+    }
+
+    fun updateSystemUiNightMode(isNightMode: Boolean) {
+        telemetryManager.updateSystemUiNightMode(isNightMode)
     }
 
     fun setSpeedCalibrationPercent(percent: Float) {
