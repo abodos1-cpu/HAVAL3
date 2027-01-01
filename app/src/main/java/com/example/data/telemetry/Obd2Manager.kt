@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -512,6 +513,33 @@ fun parseEngineCoolantTempC(bytes: List<Int>): Int? {
     return temp.takeIf { it in -40..140 }
 }
 
+/**
+ * Strictly parses OBD-II Engine RPM (`010C`) from raw ELM327 text (safe with `ATH1` CAN headers),
+ * locating `"410C"` (preferring ECM `7E8`), reading bytes `A` and `B`, and computing `((A * 256) + B) / 4`.
+ */
+fun parseEngineRpmFromRaw(rawResponse: String): Int? {
+    if (rawResponse.isBlank()) return null
+    val cleaned = stripElmStatusTokens(rawResponse)
+    var fallbackRpm: Int? = null
+    for (line in cleaned.lines()) {
+        val compact = line.filter { it in '0'..'9' || it in 'A'..'F' }
+        if (compact.length < 8) continue
+        val idx = compact.indexOf("410C")
+        if (idx < 0 || idx + 8 > compact.length) continue
+        val a = compact.substring(idx + 4, idx + 6).toIntOrNull(16) ?: continue
+        val b = compact.substring(idx + 6, idx + 8).toIntOrNull(16) ?: continue
+        val rpm = ((a * 256) + b) / 4
+        if (rpm !in 0..9000) continue
+        if (compact.startsWith("7E8")) {
+            return rpm
+        }
+        if (fallbackRpm == null) {
+            fallbackRpm = rpm
+        }
+    }
+    return fallbackRpm
+}
+
 fun parseEngineRpm(bytes: List<Int>): Int? {
     val idx = findPidPairIndex(bytes, 0x41, 0x0C) ?: return null
     val a = bytes.getOrNull(idx + 2) ?: return null
@@ -584,10 +612,54 @@ fun parseThrottlePositionPercent(bytes: List<Int>): Int? {
     return ((a * 100) / 255).coerceIn(0, 100)
 }
 
+/**
+ * Strictly parses OBD-II Fuel Level (`012F`) from raw ELM327 text (safe with `ATH1` CAN headers),
+ * locating `"412F"` (preferring ECM `7E8`), reading byte `A`, and computing `A * 100 / 255`.
+ */
+fun parseFuelLevelPercentFromRaw(rawResponse: String): Int? {
+    if (rawResponse.isBlank()) return null
+    val cleaned = stripElmStatusTokens(rawResponse)
+    var fallbackFuel: Int? = null
+    for (line in cleaned.lines()) {
+        val compact = line.filter { it in '0'..'9' || it in 'A'..'F' }
+        if (compact.length < 6) continue
+        val idx = compact.indexOf("412F")
+        if (idx < 0 || idx + 6 > compact.length) continue
+        val a = compact.substring(idx + 4, idx + 6).toIntOrNull(16) ?: continue
+        val pct = ((a * 100) / 255).coerceIn(0, 100)
+        if (compact.startsWith("7E8")) {
+            return pct
+        }
+        if (fallbackFuel == null) {
+            fallbackFuel = pct
+        }
+    }
+    return fallbackFuel
+}
+
 fun parseFuelLevelPercent(bytes: List<Int>): Int? {
     val idx = findPidPairIndex(bytes, 0x41, 0x2F) ?: return null
     val a = bytes.getOrNull(idx + 2) ?: return null
     return ((a * 100) / 255).coerceIn(0, 100)
+}
+
+/**
+ * Verifies whether an ELM327 `0100` handshake response contains a valid Mode 01 PID 00 reply (`4100`).
+ */
+fun isPositive0100Handshake(rawResponse: String?): Boolean {
+    if (rawResponse.isNullOrBlank()) return false
+    val compact = rawResponse.uppercase(Locale.US).filter { it in '0'..'9' || it in 'A'..'F' }
+    return compact.contains("4100")
+}
+
+/**
+ * Returns clean exponential reconnect backoff for real OBD-II transport drops:
+ * 1st retry -> 3s, 2nd retry -> 6s, 3rd+ retry -> 10s (never rapid connect/disconnect spam).
+ */
+fun computeObdReconnectBackoffMs(attemptNumber: Int): Long = when {
+    attemptNumber <= 1 -> 3_000L
+    attemptNumber == 2 -> 6_000L
+    else -> 10_000L
 }
 
 fun parseControlModuleVoltage(bytes: List<Int>): Float? {
@@ -994,60 +1066,96 @@ fun buildTpms76cPhase2ExtendedProbes(): List<String> = buildList {
 
 private interface ObdTransport {
     suspend fun open(): Boolean
+    fun isConnected(): Boolean
     suspend fun flushInput()
+    @Throws(IOException::class)
     suspend fun sendCommand(command: String, timeoutMs: Long = 1600L): String?
     fun close()
 }
 
 private class ClassicBluetoothObdTransport(
-    private val device: BluetoothDevice
+    private val device: BluetoothDevice,
+    private val bluetoothAdapter: BluetoothAdapter?
 ) : ObdTransport {
     private val sppUuid = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    @Volatile
     private var socket: BluetoothSocket? = null
+    @Volatile
     private var input: InputStream? = null
+    @Volatile
     private var output: OutputStream? = null
 
     @SuppressLint("MissingPermission")
     override suspend fun open(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val s = try {
-                device.createRfcommSocketToServiceRecord(sppUuid).also { it.connect() }
-            } catch (_: Exception) {
-                device.createInsecureRfcommSocketToServiceRecord(sppUuid).also { it.connect() }
+        // Cancel Bluetooth discovery and pause briefly so RFCOMM SPP connects cleanly on first try
+        runCatching { bluetoothAdapter?.cancelDiscovery() }
+        delay(200L)
+
+        // Exact connection order for Android AI Boxes & KONNWEI KW906:
+        // 1. Insecure RFCOMM SPP (most reliable on Android AI Boxes & KONNWEI)
+        // 2. Standard secure RFCOMM SPP
+        // 3. Reflection fallback createRfcommSocket(1) for stubborn head units
+        val creators: List<() -> BluetoothSocket?> = listOf(
+            { device.createInsecureRfcommSocketToServiceRecord(sppUuid) },
+            { device.createRfcommSocketToServiceRecord(sppUuid) },
+            {
+                val method = device.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType)
+                method.invoke(device, 1) as? BluetoothSocket
             }
-            socket = s
-            input = s.inputStream
-            output = s.outputStream
-            true
-        } catch (_: Exception) {
-            close()
-            false
+        )
+
+        for (createSocket in creators) {
+            var candidate: BluetoothSocket? = null
+            try {
+                candidate = createSocket()
+                if (candidate != null) {
+                    candidate.connect()
+                    socket = candidate
+                    input = candidate.inputStream
+                    output = candidate.outputStream
+                    return@withContext true
+                }
+            } catch (e: CancellationException) {
+                runCatching { candidate?.close() }
+                close()
+                throw e
+            } catch (_: Exception) {
+                runCatching { candidate?.close() }
+            }
         }
+        close()
+        false
+    }
+
+    override fun isConnected(): Boolean {
+        val s = socket ?: return false
+        return s.isConnected && input != null && output != null
     }
 
     override suspend fun flushInput() = withContext(Dispatchers.IO) {
-        val inp = input ?: return@withContext
-        try {
-            val drainBuf = ByteArray(256)
-            while (inp.available() > 0) {
-                val n = inp.read(drainBuf, 0, inp.available().coerceAtMost(drainBuf.size))
-                if (n <= 0) break
-            }
-        } catch (_: Exception) {
+        val inp = input ?: throw IOException("Bluetooth SPP input stream closed")
+        val drainBuf = ByteArray(256)
+        while (inp.available() > 0) {
+            val n = inp.read(drainBuf, 0, inp.available().coerceAtMost(drainBuf.size))
+            if (n < 0) throw IOException("Bluetooth SPP stream EOF during flush")
+            if (n == 0) break
         }
     }
 
+    @Throws(IOException::class)
     override suspend fun sendCommand(command: String, timeoutMs: Long): String? = withContext(Dispatchers.IO) {
-        val out = output ?: return@withContext null
-        val inp = input ?: return@withContext null
-        try {
-            while (inp.available() > 0) inp.read()
-            out.write("$command\r".toByteArray(Charsets.US_ASCII))
-            out.flush()
-            readUntilPrompt(inp, timeoutMs)
-        } catch (_: Exception) {
-            null
+        val s = socket
+        val out = output
+        val inp = input
+        if (s == null || !s.isConnected || out == null || inp == null) {
+            throw IOException("Bluetooth SPP socket disconnected")
         }
+        while (inp.available() > 0) {
+            if (inp.read() < 0) throw IOException("Bluetooth SPP stream EOF")
+        }
+        out.write("$command\r".toByteArray(Charsets.US_ASCII))
+        out.flush()
+        readUntilPrompt(inp, timeoutMs)
     }
 
     override fun close() {
@@ -1064,8 +1172,11 @@ private class WifiTcpObdTransport(
     private val host: String,
     private val port: Int
 ) : ObdTransport {
+    @Volatile
     private var socket: Socket? = null
+    @Volatile
     private var input: InputStream? = null
+    @Volatile
     private var output: OutputStream? = null
 
     override suspend fun open(): Boolean = withContext(Dispatchers.IO) {
@@ -1097,29 +1208,35 @@ private class WifiTcpObdTransport(
         false
     }
 
+    override fun isConnected(): Boolean {
+        val s = socket ?: return false
+        return s.isConnected && !s.isClosed && input != null && output != null
+    }
+
     override suspend fun flushInput() = withContext(Dispatchers.IO) {
-        val inp = input ?: return@withContext
-        try {
-            val drainBuf = ByteArray(256)
-            while (inp.available() > 0) {
-                val n = inp.read(drainBuf, 0, inp.available().coerceAtMost(drainBuf.size))
-                if (n <= 0) break
-            }
-        } catch (_: Exception) {
+        val inp = input ?: throw IOException("Wi-Fi TCP input stream closed")
+        val drainBuf = ByteArray(256)
+        while (inp.available() > 0) {
+            val n = inp.read(drainBuf, 0, inp.available().coerceAtMost(drainBuf.size))
+            if (n < 0) throw IOException("Wi-Fi TCP stream EOF during flush")
+            if (n == 0) break
         }
     }
 
+    @Throws(IOException::class)
     override suspend fun sendCommand(command: String, timeoutMs: Long): String? = withContext(Dispatchers.IO) {
-        val out = output ?: return@withContext null
-        val inp = input ?: return@withContext null
-        try {
-            while (inp.available() > 0) inp.read()
-            out.write("$command\r".toByteArray(Charsets.US_ASCII))
-            out.flush()
-            readUntilPrompt(inp, timeoutMs)
-        } catch (_: Exception) {
-            null
+        val s = socket
+        val out = output
+        val inp = input
+        if (s == null || !s.isConnected || s.isClosed || out == null || inp == null) {
+            throw IOException("Wi-Fi TCP socket disconnected")
         }
+        while (inp.available() > 0) {
+            if (inp.read() < 0) throw IOException("Wi-Fi TCP stream EOF")
+        }
+        out.write("$command\r".toByteArray(Charsets.US_ASCII))
+        out.flush()
+        readUntilPrompt(inp, timeoutMs)
     }
 
     override fun close() {
@@ -1148,6 +1265,8 @@ private class BleGattObdTransport(
     @Volatile
     private var writeChar: BluetoothGattCharacteristic? = null
     @Volatile
+    private var gattConnected: Boolean = false
+    @Volatile
     private var readyDeferred: CompletableDeferred<Boolean>? = null
     @Volatile
     private var commandDeferred: CompletableDeferred<String>? = null
@@ -1160,8 +1279,10 @@ private class BleGattObdTransport(
         val cb = object : BluetoothGattCallback() {
             override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    gattConnected = true
                     g.discoverServices()
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    gattConnected = false
                     readyDeferred?.complete(false)
                     commandDeferred?.complete("")
                 }
@@ -1239,6 +1360,8 @@ private class BleGattObdTransport(
         ok
     }
 
+    override fun isConnected(): Boolean = gattConnected && gatt != null && writeChar != null
+
     private fun handleIncomingChunk(chunk: String) {
         synchronized(responseBuffer) {
             if (responseBuffer.length + chunk.length > 4096) {
@@ -1257,10 +1380,12 @@ private class BleGattObdTransport(
         synchronized(responseBuffer) { responseBuffer.clear() }
     }
 
+    @Throws(IOException::class)
     @SuppressLint("MissingPermission")
     override suspend fun sendCommand(command: String, timeoutMs: Long): String? = withContext(Dispatchers.IO) {
-        val g = gatt ?: return@withContext null
-        val ch = writeChar ?: return@withContext null
+        if (!isConnected()) throw IOException("BLE GATT disconnected")
+        val g = gatt ?: throw IOException("BLE GATT null")
+        val ch = writeChar ?: throw IOException("BLE write characteristic null")
         synchronized(responseBuffer) { responseBuffer.clear() }
         val deferred = CompletableDeferred<String>()
         commandDeferred = deferred
@@ -1278,12 +1403,16 @@ private class BleGattObdTransport(
             @Suppress("DEPRECATION")
             g.writeCharacteristic(ch)
         }
-        if (!ok) return@withContext null
+        if (!ok) {
+            if (!gattConnected) throw IOException("BLE GATT lost during write")
+            return@withContext null
+        }
         withTimeoutOrNull(timeoutMs) { deferred.await() }
     }
 
     @SuppressLint("MissingPermission")
     override fun close() {
+        gattConnected = false
         val pendingReady = readyDeferred
         readyDeferred = null
         pendingReady?.complete(false)
@@ -1301,6 +1430,7 @@ private class BleGattObdTransport(
     }
 }
 
+@Throws(IOException::class)
 private fun readUntilPrompt(input: InputStream, timeoutMs: Long): String {
     val sb = StringBuilder()
     val start = System.currentTimeMillis()
@@ -1311,12 +1441,15 @@ private fun readUntilPrompt(input: InputStream, timeoutMs: Long): String {
             val remainingCap = MAX_OBD_RESPONSE_BYTES - sb.length
             if (remainingCap <= 0) break
             val count = input.read(buf, 0, avail.coerceAtMost(buf.size).coerceAtMost(remainingCap))
+            if (count < 0) {
+                throw IOException("OBD stream reached EOF")
+            }
             if (count > 0) {
                 sb.append(String(buf, 0, count, Charsets.US_ASCII))
                 if (sb.contains(">") || sb.length >= MAX_OBD_RESPONSE_BYTES) break
             }
         } else {
-            Thread.sleep(25)
+            Thread.sleep(20)
         }
     }
     return sb.toString()
@@ -1343,7 +1476,7 @@ class Obd2Manager(
     private var bleScanJob: Job? = null
     @Volatile
     private var activeTransport: ObdTransport? = null
-    private val obdIoMutex = Mutex()
+    private val transportMutex = Mutex()
     private val coolantTempFilter = EngineCoolantTempFilter()
 
     private var preferredAddress: String = ""
@@ -1351,6 +1484,13 @@ class Obd2Manager(
     private var autoConnectEnabled: Boolean = true
     private var wifiHost: String = "192.168.0.10"
     private var wifiPort: Int = 35000
+
+    @Volatile
+    private var reconnectAttemptCount: Int = 0
+    @Volatile
+    private var nextReconnectAllowedElapsedMs: Long = 0L
+    @Volatile
+    private var userDisconnected: Boolean = false
 
     @Volatile
     private var cachedTcuConfig: CachedTcuConfig? = null
@@ -1428,7 +1568,13 @@ class Obd2Manager(
                         @Suppress("DEPRECATION")
                         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
                     }
-                    if (autoConnectEnabled && !_snapshot.value.isConnected && device != null) {
+                    if (autoConnectEnabled &&
+                        !userDisconnected &&
+                        !_snapshot.value.isConnected &&
+                        _snapshot.value.status != ObdConnectionStatus.CONNECTING &&
+                        android.os.SystemClock.elapsedRealtime() >= nextReconnectAllowedElapsedMs &&
+                        device != null
+                    ) {
                         @SuppressLint("MissingPermission")
                         val devName = safeDeviceName(device)
                         if (device.address == preferredAddress || isLikelyObdDeviceName(devName)) {
@@ -1438,8 +1584,8 @@ class Obd2Manager(
                 }
                 BluetoothAdapter.ACTION_STATE_CHANGED -> {
                     val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
-                    if (btState == BluetoothAdapter.STATE_ON && autoConnectEnabled) {
-                        tryAutoConnectIfIdle()
+                    if (btState == BluetoothAdapter.STATE_ON && autoConnectEnabled && !userDisconnected) {
+                        tryAutoConnectIfIdle(silentIfNone = true)
                     } else if (btState == BluetoothAdapter.STATE_OFF) {
                         disconnect(userInitiated = false)
                     }
@@ -1494,13 +1640,16 @@ class Obd2Manager(
         if (autoMonitorJob == null) {
             autoMonitorJob = scope.launch(Dispatchers.IO) {
                 while (isActive) {
+                    val nowElapsed = android.os.SystemClock.elapsedRealtime()
                     if (autoConnectEnabled &&
+                        !userDisconnected &&
                         _snapshot.value.status != ObdConnectionStatus.CONNECTED &&
-                        _snapshot.value.status != ObdConnectionStatus.CONNECTING
+                        _snapshot.value.status != ObdConnectionStatus.CONNECTING &&
+                        nowElapsed >= nextReconnectAllowedElapsedMs
                     ) {
                         tryAutoConnectIfIdle(silentIfNone = true)
                     }
-                    delay(12_000L)
+                    delay(2_000L)
                 }
             }
         }
@@ -1518,7 +1667,12 @@ class Obd2Manager(
         preferredAddress = savedAddress
         wifiHost = host.trim().takeIf(::isValidObdWifiHost) ?: "192.168.0.10"
         wifiPort = port.coerceIn(1, 65535)
-        if (autoConnectEnabled && !_snapshot.value.isConnected) {
+        if (autoConnectEnabled &&
+            !userDisconnected &&
+            !_snapshot.value.isConnected &&
+            _snapshot.value.status != ObdConnectionStatus.CONNECTING &&
+            android.os.SystemClock.elapsedRealtime() >= nextReconnectAllowedElapsedMs
+        ) {
             tryAutoConnectIfIdle(silentIfNone = true)
         }
     }
@@ -1593,6 +1747,11 @@ class Obd2Manager(
 
     @SuppressLint("MissingPermission")
     fun tryAutoConnectIfIdle(silentIfNone: Boolean = false) {
+        if (!silentIfNone) {
+            userDisconnected = false
+            reconnectAttemptCount = 0
+            nextReconnectAllowedElapsedMs = 0L
+        }
         if (_snapshot.value.isConnected || _snapshot.value.status == ObdConnectionStatus.CONNECTING) return
 
         if (preferredType == ObdAdapterType.WIFI_TCP) {
@@ -1635,6 +1794,9 @@ class Obd2Manager(
 
     @SuppressLint("MissingPermission")
     fun connectByAddress(address: String, requestedType: ObdAdapterType = preferredType) {
+        userDisconnected = false
+        reconnectAttemptCount = 0
+        nextReconnectAllowedElapsedMs = 0L
         if (address.contains(".")) {
             connectWifi(address, wifiPort)
             return
@@ -1650,6 +1812,9 @@ class Obd2Manager(
     }
 
     fun connectWifi(host: String = wifiHost, port: Int = wifiPort) {
+        userDisconnected = false
+        reconnectAttemptCount = 0
+        nextReconnectAllowedElapsedMs = 0L
         val cleanHost = host.trim()
         if (!isValidObdWifiHost(cleanHost)) {
             _snapshot.update {
@@ -1683,8 +1848,9 @@ class Obd2Manager(
         val primary: ObdTransport = if (resolvedType == ObdAdapterType.BLE_GATT) {
             BleGattObdTransport(context, device)
         } else {
-            ClassicBluetoothObdTransport(device)
+            ClassicBluetoothObdTransport(device, bluetoothAdapter)
         }
+        // Only fall back to BLE GATT if Classic SPP fails all 3 RFCOMM attempts
         val fallbackBle: ObdTransport? = if (resolvedType != ObdAdapterType.BLE_GATT) {
             BleGattObdTransport(context, device)
         } else null
@@ -1697,6 +1863,18 @@ class Obd2Manager(
             adapterType = resolvedType
         )
     }
+
+    private fun scheduleReconnectBackoff() {
+        reconnectAttemptCount = (reconnectAttemptCount + 1).coerceAtMost(10)
+        val backoffMs = computeObdReconnectBackoffMs(reconnectAttemptCount)
+        nextReconnectAllowedElapsedMs = android.os.SystemClock.elapsedRealtime() + backoffMs
+    }
+
+    private data class ElmInitResult(
+        val success: Boolean,
+        val chipIdentifier: String? = null,
+        val errorAr: String? = null
+    )
 
     private fun startSession(
         transport: ObdTransport,
@@ -1717,6 +1895,7 @@ class Obd2Manager(
                 )
             }
 
+            // Try Classic SPP (all 3 RFCOMM strategies) first; only attempt BLE fallback if all 3 fail
             var openedTransport: ObdTransport? = if (transport.open()) transport else null
             var effectiveType = adapterType
             if (openedTransport == null && fallbackBleTransport != null && fallbackBleTransport.open()) {
@@ -1725,13 +1904,14 @@ class Obd2Manager(
             }
 
             if (openedTransport == null) {
+                scheduleReconnectBackoff()
                 _snapshot.update {
                     it.copy(
                         status = ObdConnectionStatus.ERROR,
                         lastErrorAr = "تعذر الاتصال بـ $deviceName — تأكد من تركيب القطعة وتشغيل السويتش"
                     )
                 }
-                delay(3500L)
+                delay(2500L)
                 _snapshot.update {
                     if (it.status == ObdConnectionStatus.ERROR) {
                         it.copy(status = ObdConnectionStatus.DISCONNECTED)
@@ -1742,15 +1922,57 @@ class Obd2Manager(
 
             activeTransport = openedTransport
             coolantTempFilter.reset()
-            val chipInfo = obdIoMutex.withLock {
-                initializeElmAdapter(openedTransport)
+
+            // Verified ELM327 init & protocol lock (ATSP6 -> 0100, fallback ATSP0 -> 0100)
+            // Only mark CONNECTED once ATZ/ATE0 succeeds AND 0100 returns 4100.
+            val initResult = try {
+                transportMutex.withLock {
+                    initializeElmAdapter(openedTransport)
+                }
+            } catch (e: CancellationException) {
+                openedTransport.close()
+                activeTransport = null
+                throw e
+            } catch (_: IOException) {
+                ElmInitResult(
+                    success = false,
+                    errorAr = "انقطع اتصال البلوتوث أثناء تهيئة قطعة OBD — سيتم إعادة المحاولة تلقائياً"
+                )
+            } catch (_: Exception) {
+                ElmInitResult(
+                    success = false,
+                    errorAr = "تعذر تهيئة قطعة OBD — تأكد من تشغيل السويتش (ON)"
+                )
             }
 
+            if (!initResult.success) {
+                openedTransport.close()
+                activeTransport = null
+                scheduleReconnectBackoff()
+                _snapshot.update {
+                    it.copy(
+                        status = ObdConnectionStatus.ERROR,
+                        chipIdentifier = initResult.chipIdentifier,
+                        lastErrorAr = initResult.errorAr ?: "لم يرد كمبيوتر السيارة على التهيئة 0100"
+                    )
+                }
+                delay(2500L)
+                _snapshot.update {
+                    if (it.status == ObdConnectionStatus.ERROR) {
+                        it.copy(status = ObdConnectionStatus.DISCONNECTED)
+                    } else it
+                }
+                return@launch
+            }
+
+            // Verified handshake succeeded: reset backoff and mark CONNECTED
+            reconnectAttemptCount = 0
+            nextReconnectAllowedElapsedMs = 0L
             _snapshot.update {
                 it.copy(
                     status = ObdConnectionStatus.CONNECTED,
                     activeAdapterType = effectiveType,
-                    chipIdentifier = chipInfo,
+                    chipIdentifier = initResult.chipIdentifier,
                     lastSpeedMillis = 0L,
                     lastThrottleMillis = 0L,
                     throttlePercent = null,
@@ -1758,318 +1980,331 @@ class Obd2Manager(
                 )
             }
 
-            var consecutiveFailures = 0
-            var hasCleanObdFrame = false
-            var lastThrottlePollElapsedMs = 0L
-            var lastSlowPollElapsedMs = 0L
-            var lastGearboxPollElapsedMs = 0L
-            var lastTpmsPollElapsedMs = 0L
-            var lastBcmPollElapsedMs = 0L
+            var tickCount = 0L
+            var consecutiveNoPidPolls = 0
             var lastSpeedSample: Int? = null
-            val throttlePollIntervalMs = 500L
-            val slowPollIntervalMs = 4_000L
-            val gearboxPollIntervalMs = 5_000L
-            val tpmsPollIntervalMs = 8_000L
-            val bcmFastCachedIntervalMs = 1_100L
+            var socketDropped = false
 
-            // One-time incremental 76C TPMS discovery state (runs only when no cached DID exists,
-            // in small chunks inside obdIoMutex so 010D speed & 0105 coolant never freeze or lag)
-            val tpmsPhase1Probes = buildTpms76cPhase1Probes()
-            val tpmsPhase2Probes = buildTpms76cPhase2ExtendedProbes()
-            var tpmsDiscoveryDone = cachedTpms76cDid != null && cachedTpms76cScale != null
-            var tpmsTesterPresentConfirmed = false
-            var tpmsUsingPhase2 = false
-            var tpmsProbeIndex = 0
-            val tpmsPositiveHits = mutableListOf<String>()
-
-            while (isActive && _snapshot.value.isConnected) {
-                val loopStartMs = android.os.SystemClock.elapsedRealtime()
-                var gotAnyFrame = false
-
-                // === FAST TRACK (~250ms): Vehicle Speed (010D) + Engine RPM (010C) ===
-                obdIoMutex.withLock {
-                    openedTransport.flushInput()
-                    openedTransport.sendCommand("010D", timeoutMs = 550L)
-                }?.let { raw ->
-                    parseVehicleSpeedKmhFromRaw(raw)?.let { spd ->
-                        gotAnyFrame = true
-                        hasCleanObdFrame = true
-                        val smoothedSpeed = smoothObdSpeedSample(lastSpeedSample, spd)
-                        lastSpeedSample = smoothedSpeed
-                        val nowMs = System.currentTimeMillis()
-                        _snapshot.update {
-                            it.copy(
-                                speedKmh = smoothedSpeed,
-                                lastSpeedMillis = nowMs,
-                                lastDataMillis = nowMs
-                            )
-                        }
-                    }
-                }
-
-                obdIoMutex.withLock {
-                    openedTransport.sendCommand("010C", timeoutMs = 550L)
-                }?.let { raw ->
-                    parseEngineRpm(parseElmHexBytes(raw))?.let { rpm ->
-                        gotAnyFrame = true
-                        hasCleanObdFrame = true
-                        _snapshot.update { it.copy(rpm = rpm, lastDataMillis = System.currentTimeMillis()) }
-                    }
-                }
-
-                // === THROTTLE TRACK (~500ms): Throttle Position (0111, ECM 7E8) for Auto Brake Lamps ===
-                val throttleNowMs = android.os.SystemClock.elapsedRealtime()
-                if (lastThrottlePollElapsedMs == 0L || (throttleNowMs - lastThrottlePollElapsedMs) >= throttlePollIntervalMs) {
-                    lastThrottlePollElapsedMs = throttleNowMs
-                    obdIoMutex.withLock {
-                        openedTransport.sendCommand("0111", timeoutMs = 550L)
-                    }?.let { raw ->
-                        parseThrottlePositionPercentFromRaw(raw)?.let { throttlePct ->
-                            gotAnyFrame = true
-                            hasCleanObdFrame = true
-                            val nowMs = System.currentTimeMillis()
-                            _snapshot.update {
-                                it.copy(
-                                    throttlePercent = throttlePct,
-                                    lastThrottleMillis = nowMs,
-                                    lastDataMillis = nowMs
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // === OPTIONAL THROTTLED BCM TRACK (~1.1s when cached, never blocks 010D fast track) ===
-                val afterFastElapsedMs = android.os.SystemClock.elapsedRealtime()
-                if (bcmTurnSignalSyncEnabled &&
-                    cachedBcmConfig?.isValid == true &&
-                    (afterFastElapsedMs - lastBcmPollElapsedMs) >= bcmFastCachedIntervalMs
-                ) {
-                    lastBcmPollElapsedMs = afterFastElapsedMs
-                    obdIoMutex.withLock {
-                        pollBcmLightingCachedOnce(openedTransport)
-                    }
-                }
-
-                // === SLOW TRACK (every 4 seconds): Coolant Temp (0105), Battery (ATRV), Fuel (012F), Optional BCM ===
-                val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
-                if (lastSlowPollElapsedMs == 0L || (nowElapsedMs - lastSlowPollElapsedMs) >= slowPollIntervalMs) {
-                    lastSlowPollElapsedMs = nowElapsedMs
-
-                    obdIoMutex.withLock {
-                        openedTransport.sendCommand("0105", timeoutMs = 750L)
-                    }?.let { raw ->
-                        parseEngineCoolantTempCFromRaw(raw)?.let { rawTemp ->
-                            gotAnyFrame = true
-                            hasCleanObdFrame = true
-                            coolantTempFilter.accept(rawTemp)?.let { filteredTemp ->
-                                _snapshot.update {
-                                    it.copy(engineTempC = filteredTemp, lastDataMillis = System.currentTimeMillis())
-                                }
-                            }
-                        }
-                    }
-
-                    obdIoMutex.withLock {
-                        openedTransport.sendCommand("ATRV", timeoutMs = 650L)
-                    }?.let { raw ->
-                        parseAtRvVoltage(raw)?.let { volts ->
-                            _snapshot.update { it.copy(batteryVolts = volts) }
-                        }
-                    }
-
-                    obdIoMutex.withLock {
-                        openedTransport.sendCommand("012F", timeoutMs = 750L)
-                    }?.let { raw ->
-                        parseFuelLevelPercent(parseElmHexBytes(raw))?.let { fuel ->
-                            _snapshot.update { it.copy(fuelPercent = fuel) }
-                        }
-                    }
-
-                    if (bcmTurnSignalSyncEnabled && cachedBcmConfig == null) {
-                        obdIoMutex.withLock {
-                            discoverBcmLightingOnce(openedTransport)
-                        }
-                    }
-                }
-
-                // === GEARBOX ATF TRACK (every 5 seconds): Verified Haval H9 7E1 -> 220109 ===
-                val gearboxNowMs = android.os.SystemClock.elapsedRealtime()
-                if (lastGearboxPollElapsedMs == 0L || (gearboxNowMs - lastGearboxPollElapsedMs) >= gearboxPollIntervalMs) {
-                    lastGearboxPollElapsedMs = gearboxNowMs
-                    obdIoMutex.withLock {
-                        pollGearboxTempOnce(openedTransport)
-                    }?.let { gearTemp ->
-                        gotAnyFrame = true
-                        hasCleanObdFrame = true
-                        _snapshot.update {
-                            it.copy(gearboxTempC = gearTemp, lastDataMillis = System.currentTimeMillis())
-                        }
-                    }
-                }
-
-                // === TPMS TRACK (76C -> 7AC): Live 8s Poll When Bound, Or One-Time Auto-Discovery ===
-                val tpmsNowMs = android.os.SystemClock.elapsedRealtime()
-                val boundTpmsDid = cachedTpms76cDid
-                val boundTpmsScale = cachedTpms76cScale
-                if (boundTpmsDid != null && boundTpmsScale != null) {
-                    if (lastTpmsPollElapsedMs == 0L || (tpmsNowMs - lastTpmsPollElapsedMs) >= tpmsPollIntervalMs) {
-                        lastTpmsPollElapsedMs = tpmsNowMs
-                        obdIoMutex.withLock {
-                            pollBoundTpms76cOnce(openedTransport, boundTpmsDid, boundTpmsScale)
-                        }?.let { reading ->
-                            gotAnyFrame = true
-                            _snapshot.update {
-                                it.copy(tpmsReading = reading, lastDataMillis = System.currentTimeMillis())
-                            }
-                        }
-                    }
-                } else if (hasCleanObdFrame && !tpmsDiscoveryDone) {
-                    obdIoMutex.withLock {
-                        try {
-                            configureTpms76cSession(openedTransport)
-                            if (!tpmsTesterPresentConfirmed) {
-                                val tpRaw = openedTransport.sendCommand("3E00", 650L).orEmpty()
-                                if (isPositiveTpms76cTesterPresent(tpRaw)) {
-                                    tpmsTesterPresentConfirmed = true
-                                } else {
-                                    val cleanTp = sanitizeObdRawHexResponse(tpRaw).ifBlank { "NO DATA" }
-                                    tpmsPositiveHits.add("76C 3E00 -> $cleanTp")
-                                    _snapshot.update {
-                                        it.copy(tpmsDiscoveryLog = tpmsPositiveHits.joinToString("\n"))
-                                    }
-                                    tpmsDiscoveryDone = true
-                                }
-                            } else {
-                                if (tpmsUsingPhase2) {
-                                    openedTransport.sendCommand("1003", 500L)
-                                }
-                                val activeProbes = if (tpmsUsingPhase2) tpmsPhase2Probes else tpmsPhase1Probes
-                                val batchEnd = (tpmsProbeIndex + 4).coerceAtMost(activeProbes.size)
-                                while (tpmsProbeIndex < batchEnd) {
-                                    val cmd = activeProbes[tpmsProbeIndex]
-                                    tpmsProbeIndex++
-                                    val raw = openedTransport.sendCommand(cmd, 380L).orEmpty()
-                                    val payload = extractTpms76cPositivePayload(raw, cmd) ?: continue
-                                    val cleanRaw = sanitizeObdRawHexResponse(raw).take(140)
-                                    tpmsPositiveHits.add("$cmd -> $cleanRaw")
-                                    val detected = autoDetectTpms76cReading(payload)
-                                    if (detected != null) {
-                                        val (scaleMode, reading) = detected
-                                        saveCachedTpms76cBinding(cmd, scaleMode)
-                                        val logText = buildString {
-                                            append("BOUND: $cmd (${scaleMode.id}) -> ")
-                                            append("${reading.flPsi}/${reading.frPsi}/${reading.rlPsi}/${reading.rrPsi} PSI\n")
-                                            append(tpmsPositiveHits.joinToString("\n"))
-                                        }
-                                        _snapshot.update {
-                                            it.copy(
-                                                tpmsReading = reading,
-                                                tpmsDiscoveryLog = logText,
-                                                lastDataMillis = System.currentTimeMillis()
-                                            )
-                                        }
-                                        tpmsDiscoveryDone = true
-                                        lastTpmsPollElapsedMs = android.os.SystemClock.elapsedRealtime()
-                                        break
-                                    } else {
-                                        _snapshot.update {
-                                            it.copy(tpmsDiscoveryLog = tpmsPositiveHits.joinToString("\n"))
-                                        }
-                                    }
-                                }
-
-                                if (!tpmsDiscoveryDone && tpmsProbeIndex >= activeProbes.size) {
-                                    if (!tpmsUsingPhase2 && tpmsPositiveHits.isEmpty()) {
-                                        // Phase 1 yielded 0 positive hits: try 1003 once and re-probe Phase 2
-                                        tpmsUsingPhase2 = true
-                                        tpmsProbeIndex = 0
-                                    } else {
-                                        tpmsDiscoveryDone = true
-                                        if (tpmsPositiveHits.isNotEmpty()) {
-                                            _snapshot.update {
-                                                it.copy(tpmsDiscoveryLog = tpmsPositiveHits.joinToString("\n"))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } finally {
-                            restoreStandardObdAfterTpms76c(openedTransport)
-                        }
-                    }
-                }
-
-                if (gotAnyFrame) {
-                    consecutiveFailures = 0
-                } else {
-                    consecutiveFailures++
-                    if (consecutiveFailures >= 18) {
+            // Light, strictly sequential polling loop inside transportMutex with 30ms spacing.
+            // Automatic 76C TPMS discovery is permanently disabled here so KONNWEI KW906 never overflows.
+            try {
+                while (isActive && _snapshot.value.isConnected) {
+                    if (!openedTransport.isConnected()) {
+                        socketDropped = true
                         break
                     }
+
+                    tickCount++
+                    val loopStartMs = android.os.SystemClock.elapsedRealtime()
+                    var gotStandardPid = false
+
+                    transportMutex.withLock {
+                        // === FAST TICK (~300ms): Speed (010D) -> 30ms -> RPM (010C) -> 30ms -> Coolant (0105) ===
+                        openedTransport.flushInput()
+                        openedTransport.sendCommand("010D", timeoutMs = 550L)?.let { raw ->
+                            parseVehicleSpeedKmhFromRaw(raw)?.let { spd ->
+                                gotStandardPid = true
+                                val smoothedSpeed = smoothObdSpeedSample(lastSpeedSample, spd)
+                                lastSpeedSample = smoothedSpeed
+                                val nowMs = System.currentTimeMillis()
+                                _snapshot.update {
+                                    it.copy(
+                                        speedKmh = smoothedSpeed,
+                                        lastSpeedMillis = nowMs,
+                                        lastDataMillis = nowMs
+                                    )
+                                }
+                            }
+                        }
+
+                        delay(30L)
+                        openedTransport.sendCommand("010C", timeoutMs = 550L)?.let { raw ->
+                            parseEngineRpmFromRaw(raw)?.let { rpm ->
+                                gotStandardPid = true
+                                _snapshot.update {
+                                    it.copy(rpm = rpm, lastDataMillis = System.currentTimeMillis())
+                                }
+                            }
+                        }
+
+                        delay(30L)
+                        openedTransport.sendCommand("0105", timeoutMs = 650L)?.let { raw ->
+                            parseEngineCoolantTempCFromRaw(raw)?.let { rawTemp ->
+                                gotStandardPid = true
+                                coolantTempFilter.accept(rawTemp)?.let { filteredTemp ->
+                                    _snapshot.update {
+                                        it.copy(
+                                            engineTempC = filteredTemp,
+                                            lastDataMillis = System.currentTimeMillis()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // === EVERY 2ND TICK (~600ms): Throttle Position (0111) for Auto Brake Lamps ===
+                        if (tickCount == 1L || tickCount % 2L == 0L) {
+                            delay(30L)
+                            openedTransport.sendCommand("0111", timeoutMs = 550L)?.let { raw ->
+                                parseThrottlePositionPercentFromRaw(raw)?.let { throttlePct ->
+                                    gotStandardPid = true
+                                    val nowMs = System.currentTimeMillis()
+                                    _snapshot.update {
+                                        it.copy(
+                                            throttlePercent = throttlePct,
+                                            lastThrottleMillis = nowMs,
+                                            lastDataMillis = nowMs
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // === EVERY 15TH TICK (~5s, plus tick 1 for immediate read): Gearbox Temp (7E1 -> 220109) ===
+                        if (tickCount == 1L || tickCount % 15L == 0L) {
+                            delay(30L)
+                            pollGearboxTempOnce(openedTransport)?.let { gearTemp ->
+                                _snapshot.update {
+                                    it.copy(
+                                        gearboxTempC = gearTemp,
+                                        lastDataMillis = System.currentTimeMillis()
+                                    )
+                                }
+                            }
+                        }
+
+                        // === EVERY 20TH TICK (~6s, plus tick 1 for immediate read): Battery (ATRV) & Fuel (012F) ===
+                        if (tickCount == 1L || tickCount % 20L == 0L) {
+                            delay(30L)
+                            openedTransport.sendCommand("ATRV", timeoutMs = 600L)?.let { raw ->
+                                parseAtRvVoltage(raw)?.let { volts ->
+                                    _snapshot.update { it.copy(batteryVolts = volts) }
+                                }
+                            }
+                            delay(30L)
+                            openedTransport.sendCommand("012F", timeoutMs = 650L)?.let { raw ->
+                                parseFuelLevelPercentFromRaw(raw)?.let { fuel ->
+                                    _snapshot.update { it.copy(fuelPercent = fuel) }
+                                }
+                            }
+                        }
+
+                        // === OPTIONAL CACHED BCM ONLY (never runs unsolicited scan in polling loop) ===
+                        if (bcmTurnSignalSyncEnabled &&
+                            cachedBcmConfig?.isValid == true &&
+                            tickCount % 6L == 0L
+                        ) {
+                            delay(30L)
+                            pollBcmLightingCachedOnce(openedTransport)
+                        }
+                    }
+
+                    // NEVER drop a live socket on temporary NO DATA / timeout!
+                    // If 5 consecutive polls return no standard PID while socket is still open,
+                    // perform lightweight in-session CAN recovery (ATSH 7DF -> 100ms -> 0100).
+                    if (gotStandardPid) {
+                        consecutiveNoPidPolls = 0
+                    } else if (openedTransport.isConnected()) {
+                        consecutiveNoPidPolls++
+                        if (consecutiveNoPidPolls >= 5) {
+                            consecutiveNoPidPolls = 0
+                            transportMutex.withLock {
+                                openedTransport.sendCommand("ATSH 7DF", 500L)
+                                delay(100L)
+                                openedTransport.sendCommand("0100", 4500L)
+                            }
+                        }
+                    } else {
+                        socketDropped = true
+                        break
+                    }
+
+                    val loopElapsedMs = android.os.SystemClock.elapsedRealtime() - loopStartMs
+                    val remainingDelayMs = (300L - loopElapsedMs).coerceIn(30L, 300L)
+                    delay(remainingDelayMs)
                 }
-
-                val loopElapsedMs = android.os.SystemClock.elapsedRealtime() - loopStartMs
-                val remainingDelayMs = (250L - loopElapsedMs).coerceIn(35L, 250L)
-                delay(remainingDelayMs)
-            }
-
-            openedTransport.close()
-            activeTransport = null
-            coolantTempFilter.reset()
-            _snapshot.update {
-                it.copy(
-                    status = ObdConnectionStatus.DISCONNECTED,
-                    speedKmh = null,
-                    lastSpeedMillis = 0L,
-                    rpm = null,
-                    throttlePercent = null,
-                    lastThrottleMillis = 0L,
-                    engineTempC = null,
-                    gearboxTempC = null,
-                    tpmsReading = null,
-                    obdHeadlightsOn = null,
-                    obdTurnSignal = null
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                socketDropped = true
+            } finally {
+                openedTransport.close()
+                if (activeTransport === openedTransport) {
+                    activeTransport = null
+                }
+                coolantTempFilter.reset()
+                if (socketDropped && !userDisconnected) {
+                    scheduleReconnectBackoff()
+                }
+                _snapshot.update {
+                    it.copy(
+                        status = ObdConnectionStatus.DISCONNECTED,
+                        speedKmh = null,
+                        lastSpeedMillis = 0L,
+                        rpm = null,
+                        throttlePercent = null,
+                        lastThrottleMillis = 0L,
+                        engineTempC = null,
+                        gearboxTempC = null,
+                        tpmsReading = null,
+                        obdHeadlightsOn = null,
+                        obdTurnSignal = null
+                    )
+                }
             }
         }
     }
 
-    private suspend fun initializeElmAdapter(transport: ObdTransport): String? {
-        transport.sendCommand("ATZ", 2200L)
-        val ati = transport.sendCommand("ATI", 1000L)?.trim()?.lines()?.firstOrNull()
-        transport.sendCommand("ATE0")
-        transport.sendCommand("ATL0")
-        transport.sendCommand("ATS0")
-        transport.sendCommand("ATH0")
-        transport.sendCommand("ATSP0")
-        return ati
+    /**
+     * Fast, verified ELM327 initialization and Haval H9 CAN protocol lock:
+     * 1. `ATZ` (2500ms) -> 600ms reboot pause -> `ATE0`
+     * 2. `ATL0`, `ATS0`, `ATH1`, `ATAL`, `ATST 64` (80ms spacing between commands)
+     * 3. Lock ISO 15765-4 CAN 11-bit 500k (`ATSP6`) -> `0100` (4500ms)
+     * 4. If `0100` does not contain `"4100"`, fall back to `ATSP0` -> `0100` (6000ms)
+     */
+    private suspend fun initializeElmAdapter(transport: ObdTransport): ElmInitResult {
+        val atzRaw = transport.sendCommand("ATZ", 2500L)
+        delay(600L)
+        val ate0Raw = transport.sendCommand("ATE0", 1200L)
+
+        if (atzRaw.isNullOrBlank() && ate0Raw.isNullOrBlank()) {
+            return ElmInitResult(
+                success = false,
+                errorAr = "لم تستجب قطعة OBD لأمر التهيئة ATZ/ATE0 — تأكد من تثبيت القطعة"
+            )
+        }
+
+        val chipId = atzRaw
+            ?.replace(">", "")
+            ?.lines()
+            ?.map { it.trim() }
+            ?.firstOrNull { line ->
+                line.isNotBlank() &&
+                    !line.equals("ATZ", ignoreCase = true) &&
+                    !line.equals("OK", ignoreCase = true)
+            }
+
+        val initCommands = listOf("ATL0", "ATS0", "ATH1", "ATAL", "ATST 64")
+        for (cmd in initCommands) {
+            delay(80L)
+            transport.sendCommand(cmd, 900L)
+        }
+
+        // Exact Haval H9 protocol: ISO 15765-4 CAN (11-bit ID, 500 kbaud)
+        delay(80L)
+        transport.sendCommand("ATSP6", 1000L)
+        delay(80L)
+        var p0100Raw = transport.sendCommand("0100", 4500L)
+
+        if (!isPositive0100Handshake(p0100Raw)) {
+            delay(80L)
+            transport.sendCommand("ATSP0", 1000L)
+            delay(80L)
+            p0100Raw = transport.sendCommand("0100", 6000L)
+            if (!isPositive0100Handshake(p0100Raw) &&
+                p0100Raw?.uppercase(Locale.US)?.contains("SEARCHING") == true
+            ) {
+                delay(250L)
+                p0100Raw = transport.sendCommand("0100", 6000L)
+            }
+        }
+
+        if (!isPositive0100Handshake(p0100Raw)) {
+            return ElmInitResult(
+                success = false,
+                chipIdentifier = chipId,
+                errorAr = "تم الاتصال بالقطعة لكن كمبيوتر السيارة لم يرد على 0100 — تأكد من تشغيل السويتش (ON)"
+            )
+        }
+
+        return ElmInitResult(
+            success = true,
+            chipIdentifier = chipId
+        )
     }
 
     private suspend fun configureTpms76cSession(transport: ObdTransport) {
         transport.sendCommand("ATSH $HAVAL_H9_TPMS_TX_HEADER", 450L)
+        delay(30L)
         transport.sendCommand("ATFCSH $HAVAL_H9_TPMS_TX_HEADER", 450L)
+        delay(30L)
         transport.sendCommand("ATFCSD 300000", 450L)
+        delay(30L)
         transport.sendCommand("ATFCSM 1", 450L)
     }
 
     private suspend fun restoreStandardObdAfterTpms76c(transport: ObdTransport) {
+        delay(30L)
         runCatching { transport.sendCommand("ATFCSM 0", 450L) }
+        delay(30L)
         runCatching { transport.sendCommand("ATSH 7DF", 500L) }
     }
 
-    private suspend fun pollBoundTpms76cOnce(
-        transport: ObdTransport,
-        didCommand: String,
-        scaleMode: Tpms76cScaleMode
-    ): TpmsQuadReading? {
-        return try {
-            configureTpms76cSession(transport)
-            val raw = transport.sendCommand(didCommand, 850L).orEmpty()
-            val payload = extractTpms76cPositivePayload(raw, didCommand) ?: return null
-            decodeTpms76cWithScale(payload, scaleMode)
-        } finally {
-            restoreStandardObdAfterTpms76c(transport)
+    /**
+     * Explicit manual-only `76C` TPMS discovery scan for OBD Diagnostics.
+     * NEVER invoked automatically on connect or inside the main polling loop.
+     */
+    suspend fun diagnoseTpms76cManual(): String = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected || !transport.isConnected()) {
+            return@withContext "قطعة OBD2 غير متصلة حالياً — اتصل أولاً ثم شغّل فحص TPMS اليدوي."
+        }
+        val hits = mutableListOf<String>()
+        try {
+            transportMutex.withLock {
+                try {
+                    configureTpms76cSession(transport)
+                    delay(30L)
+                    val tpRaw = transport.sendCommand("3E00", 650L).orEmpty()
+                    if (!isPositiveTpms76cTesterPresent(tpRaw)) {
+                        val cleanTp = sanitizeObdRawHexResponse(tpRaw).ifBlank { "NO DATA" }
+                        val msg = "76C 3E00 -> $cleanTp"
+                        _snapshot.update { it.copy(tpmsDiscoveryLog = msg) }
+                        return@withLock msg
+                    }
+
+                    val probes = buildTpms76cPhase1Probes()
+                    for (cmd in probes) {
+                        delay(30L)
+                        val raw = transport.sendCommand(cmd, 380L).orEmpty()
+                        val payload = extractTpms76cPositivePayload(raw, cmd) ?: continue
+                        val cleanRaw = sanitizeObdRawHexResponse(raw).take(140)
+                        hits.add("$cmd -> $cleanRaw")
+                        val detected = autoDetectTpms76cReading(payload)
+                        if (detected != null) {
+                            val (scaleMode, reading) = detected
+                            saveCachedTpms76cBinding(cmd, scaleMode)
+                            val logText = buildString {
+                                append("BOUND: $cmd (${scaleMode.id}) -> ")
+                                append("${reading.flPsi}/${reading.frPsi}/${reading.rlPsi}/${reading.rrPsi} PSI\n")
+                                append(hits.joinToString("\n"))
+                            }
+                            _snapshot.update {
+                                it.copy(
+                                    tpmsReading = reading,
+                                    tpmsDiscoveryLog = logText,
+                                    lastDataMillis = System.currentTimeMillis()
+                                )
+                            }
+                            return@withLock logText
+                        }
+                    }
+
+                    val finalLog = if (hits.isNotEmpty()) {
+                        hits.joinToString("\n")
+                    } else {
+                        "لم يتم العثور على قراءة ضغط إطارات مطابقة في وحدة 76C."
+                    }
+                    _snapshot.update { it.copy(tpmsDiscoveryLog = finalLog) }
+                    finalLog
+                } finally {
+                    restoreStandardObdAfterTpms76c(transport)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            "تعذر إكمال فحص TPMS 76C اليدوي — تأكد من استقرار اتصال قطعة OBD2."
         }
     }
 
@@ -2081,56 +2316,34 @@ class Obd2Manager(
         timeoutMs: Long = 750L
     ): Pair<Int?, String> {
         transport.sendCommand("ATSH $header", 500L)
+        delay(30L)
         transport.sendCommand("ATCRA $rxFilter", 500L)
+        delay(30L)
         val raw = transport.sendCommand(pid, timeoutMs).orEmpty()
         val parsed = parseGearboxTempCFromRaw(raw)
         return parsed to raw
     }
 
     private suspend fun resetCanFilterAndHeaderSafely(transport: ObdTransport) {
+        delay(30L)
         runCatching { transport.sendCommand("ATCRA", 500L) }
+        delay(30L)
         runCatching { transport.sendCommand("ATSH 7DF", 500L) }
     }
 
     /**
-     * Polls Gearbox / ATF temperature every 5 seconds inside [obdIoMutex]:
-     * - #1 Primary verified 2022 Haval H9 profile: `ATSH 7E1` (NO `10 03`, NO `ATCRA`) -> `220109`
-     *   decoded strictly via `"620109"` + next byte `- 40` (`-20..160°C`).
-     * - Falls back to cached/secondary TCU targets only if primary `220109` yields no data.
-     * - Always restores `ATSH 7DF` in `finally`.
+     * Verified lightweight Gearbox / ATF temperature poll inside [transportMutex]:
+     * `ATSH 7E1` -> 30ms -> `220109` (NO `10 03`, NO `ATCRA`) -> `finally { 30ms -> ATSH 7DF }`.
+     * Decoded strictly via `"620109"` + next byte `- 40` (`-20..160°C`).
      */
     private suspend fun pollGearboxTempOnce(transport: ObdTransport): Int? {
         return try {
             transport.sendCommand("ATSH $HAVAL_H9_PRIMARY_TCU_HEADER", 500L)
+            delay(30L)
             val primaryRaw = transport.sendCommand(HAVAL_H9_PRIMARY_TCU_PID, 750L).orEmpty()
-            parseHavalH9Gearbox220109(primaryRaw)?.let { return it }
-
-            // Fallback to cached TCU pair if primary H9 220109 did not reply (e.g., different vehicle/TCU)
-            val cached = cachedTcuConfig?.takeIf { it.isValid && it.pid != HAVAL_H9_PRIMARY_TCU_PID }
-            if (cached != null) {
-                try {
-                    val (parsed, _) = queryTcuPairOnce(
-                        transport = transport,
-                        header = cached.header,
-                        rxFilter = cached.rxFilter,
-                        pid = cached.pid
-                    )
-                    if (parsed != null) {
-                        cachedTcuConsecutiveMisses = 0
-                        return parsed
-                    } else {
-                        cachedTcuConsecutiveMisses++
-                        if (cachedTcuConsecutiveMisses >= 3) {
-                            cachedTcuConfig = null
-                            cachedTcuConsecutiveMisses = 0
-                        }
-                    }
-                } finally {
-                    runCatching { transport.sendCommand("ATCRA", 450L) }
-                }
-            }
-            null
+            parseHavalH9Gearbox220109(primaryRaw)
         } finally {
+            delay(30L)
             runCatching { transport.sendCommand("ATSH 7DF", 500L) }
         }
     }
@@ -2215,10 +2428,11 @@ class Obd2Manager(
         var closestScore = -1
 
         try {
-            obdIoMutex.withLock {
+            transportMutex.withLock {
                 try {
                     // #1 Primary verified 2022 Haval H9 profile: ATSH 7E1 -> 220109 (no 10 03, no ATCRA)
                     transport.sendCommand("ATSH $HAVAL_H9_PRIMARY_TCU_HEADER", 550L)
+                    delay(30L)
                     val primaryRaw = transport.sendCommand(HAVAL_H9_PRIMARY_TCU_PID, 900L).orEmpty()
                     val primaryClean = sanitizeObdRawHexResponse(primaryRaw)
                     val primaryParsed = parseHavalH9Gearbox220109(primaryRaw)
@@ -2244,8 +2458,10 @@ class Obd2Manager(
 
                     for (target in HAVAL_TCU_CAN_TARGETS) {
                         transport.sendCommand("ATSH ${target.header}", 550L)
+                        delay(30L)
                         transport.sendCommand("ATCRA ${target.rxFilter}", 550L)
                         for (pid in GEARBOX_TEMP_CANDIDATE_PIDS) {
+                            delay(30L)
                             val raw = transport.sendCommand(pid, 900L).orEmpty()
                             val cleanRaw = sanitizeObdRawHexResponse(raw)
                             val parsed = parseGearboxTempCFromRaw(raw)
@@ -2324,12 +2540,14 @@ class Obd2Manager(
 
         val capturedEntries = mutableListOf<BcmDiagnosticProbeEntry>()
         try {
-            obdIoMutex.withLock {
+            transportMutex.withLock {
                 try {
                     for (target in HAVAL_BCM_CAN_TARGETS) {
                         transport.sendCommand("ATSH ${target.header}", 550L)
+                        delay(30L)
                         transport.sendCommand("ATCRA ${target.rxFilter}", 550L)
                         for (pid in BCM_LIGHTING_CANDIDATE_PIDS) {
+                            delay(30L)
                             val raw = transport.sendCommand(pid, 750L).orEmpty()
                             val cleanRaw = sanitizeObdRawHexResponse(raw)
                             if (cleanRaw.isBlank()) continue
@@ -2402,9 +2620,11 @@ class Obd2Manager(
                 )
             }
             try {
-                val (rawStored, rawPending) = obdIoMutex.withLock {
+                val (rawStored, rawPending) = transportMutex.withLock {
                     transport.sendCommand("ATSH 7DF", 600L)
+                    delay(30L)
                     val mode03 = transport.sendCommand("03", 3200L).orEmpty()
+                    delay(30L)
                     val mode07 = transport.sendCommand("07", 2800L).orEmpty()
                     mode03 to mode07
                 }
@@ -2441,8 +2661,9 @@ class Obd2Manager(
             )
         }
         try {
-            val rawResponse = obdIoMutex.withLock {
+            val rawResponse = transportMutex.withLock {
                 transport.sendCommand("ATSH 7DF", 600L)
+                delay(30L)
                 transport.sendCommand("04", 3500L).orEmpty()
             }
             val clean = rawResponse.uppercase(Locale.US)
@@ -2460,6 +2681,11 @@ class Obd2Manager(
     }
 
     fun disconnect(userInitiated: Boolean = true) {
+        if (userInitiated) {
+            userDisconnected = true
+            reconnectAttemptCount = 0
+            nextReconnectAllowedElapsedMs = 0L
+        }
         connectionJob?.cancel()
         connectionJob = null
         bleScanJob?.cancel()

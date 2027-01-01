@@ -4570,6 +4570,45 @@ class ExampleUnitTest {
                 com.example.data.audio.PuckSpeechPriority.TOUR_OR_TIP.level
         )
     }
+
+    @Test
+    fun obd2StabilityHandshakeAth1ParsersAndBackoffWork() {
+        // 1. Verified 0100 handshake detection (ATSP6 / ATSP0)
+        assertTrue(com.example.data.telemetry.isPositive0100Handshake("7E8 06 41 00 BE 3F A8 13\r>"))
+        assertTrue(com.example.data.telemetry.isPositive0100Handshake("7E8064100BE3FA813>"))
+        assertFalse(com.example.data.telemetry.isPositive0100Handshake("SEARCHING...\rNO DATA\r>"))
+        assertFalse(com.example.data.telemetry.isPositive0100Handshake("UNABLE TO CONNECT\r>"))
+        assertFalse(com.example.data.telemetry.isPositive0100Handshake(null))
+
+        // 2. ATH1-safe RPM (010C) prefers ECM 7E8 over secondary ECU 7E9
+        assertEquals(
+            750,
+            com.example.data.telemetry.parseEngineRpmFromRaw("7E9 04 41 0C 00 00\r7E8 04 41 0C 0B B8\r>")
+        )
+        assertEquals(
+            2000,
+            com.example.data.telemetry.parseEngineRpmFromRaw("7E804410C1F40>")
+        )
+        assertNull(com.example.data.telemetry.parseEngineRpmFromRaw("NO DATA\r>"))
+
+        // 3. ATH1-safe Fuel Level (012F)
+        assertEquals(
+            50,
+            com.example.data.telemetry.parseFuelLevelPercentFromRaw("7E8 03 41 2F 80\r>")
+        )
+        assertNull(com.example.data.telemetry.parseFuelLevelPercentFromRaw("NO DATA"))
+
+        // 4. ATH1-safe Speed (010D), Coolant (0105), and Haval H9 Gearbox (220109)
+        assertEquals(80, com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("7E803410D50>"))
+        assertEquals(90, com.example.data.telemetry.parseEngineCoolantTempCFromRaw("7E803410582>"))
+        assertEquals(72, com.example.data.telemetry.parseHavalH9Gearbox220109("7E90462010970>"))
+
+        // 5. Clean reconnect backoff: 3s, 6s, 10s (no rapid connect/disconnect spam)
+        assertEquals(3_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(1))
+        assertEquals(6_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(2))
+        assertEquals(10_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(3))
+        assertEquals(10_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(7))
+    }
 }
 
 
