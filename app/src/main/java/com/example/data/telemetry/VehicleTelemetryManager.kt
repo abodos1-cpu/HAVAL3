@@ -130,6 +130,350 @@ object DrivingDynamicsDetector {
     }
 }
 
+data class BrakeLightResult(
+    val isBraking: Boolean,
+    val intensity: Float
+)
+
+/**
+ * Automatic rear brake/stop light controller with strict priority:
+ * - Priority 1 (OBD2 live speed + throttle `0111` when `hasFreshObdSpeed == true`):
+ *   - ON immediately when (a) `obdSpeedKmh == 0` while engine is running (`rpm > 300`) and throttle
+ *     is released, OR (b) `obdSpeedKmh` drops by `>= 4 km/h` within ~0.8s while throttle is released (`< 18%`).
+ *   - OFF immediately when throttle increases (`>= 18%`) OR speed accelerates (`+2 km/h`).
+ * - Priority 2 (GPS fallback when `!hasFreshObdSpeed`):
+ *   - ON on GPS deceleration (`>= 5 km/h` drop) OR full stop (`gpsSpeedKmh == 0` after moving),
+ *     with a clean 1.2s debounce, and OFF immediately when speed accelerates (`+2 km/h`).
+ */
+class AutoBrakeLightController {
+    private data class SpeedSample(val timeMs: Long, val speedKmh: Int)
+
+    private val obdWindow = ArrayDeque<SpeedSample>()
+    private val gpsWindow = ArrayDeque<SpeedSample>()
+
+    private var lastThrottlePercent: Int? = null
+    private var obdBrakingActive: Boolean = false
+    private var obdBrakeHoldUntilMs: Long = 0L
+    private var obdMinSpeedWhileBraking: Int = Int.MAX_VALUE
+    private var obdBrakeIntensity: Float = 0f
+
+    private var gpsHasMovedSinceStop: Boolean = false
+    private var gpsBrakeHoldUntilMs: Long = 0L
+    private var gpsBrakingActive: Boolean = false
+    private var gpsMinSpeedWhileBraking: Int = Int.MAX_VALUE
+    private var gpsBrakeIntensity: Float = 0f
+
+    fun reset() {
+        obdWindow.clear()
+        gpsWindow.clear()
+        lastThrottlePercent = null
+        obdBrakingActive = false
+        obdBrakeHoldUntilMs = 0L
+        obdMinSpeedWhileBraking = Int.MAX_VALUE
+        obdBrakeIntensity = 0f
+        gpsHasMovedSinceStop = false
+        gpsBrakeHoldUntilMs = 0L
+        gpsBrakingActive = false
+        gpsMinSpeedWhileBraking = Int.MAX_VALUE
+        gpsBrakeIntensity = 0f
+    }
+
+    fun clearObdState() {
+        obdWindow.clear()
+        lastThrottlePercent = null
+        obdBrakingActive = false
+        obdBrakeHoldUntilMs = 0L
+        obdMinSpeedWhileBraking = Int.MAX_VALUE
+        obdBrakeIntensity = 0f
+    }
+
+    fun onObdSample(
+        obdSpeedKmh: Int,
+        rpm: Int,
+        throttlePercent: Int?,
+        nowMillis: Long
+    ): BrakeLightResult {
+        val speed = obdSpeedKmh.coerceAtLeast(0)
+        val prevThrottle = lastThrottlePercent
+        if (throttlePercent != null) {
+            lastThrottlePercent = throttlePercent
+        }
+        val effectiveThrottle = throttlePercent ?: prevThrottle
+        val throttleReleased = effectiveThrottle == null || effectiveThrottle < 18
+        val throttlePressedOrIncreased = throttlePercent != null && (
+            throttlePercent >= 18 && (
+                obdBrakingActive ||
+                    (prevThrottle != null && throttlePercent > prevThrottle) ||
+                    prevThrottle == null
+                )
+            )
+
+        obdWindow.addLast(SpeedSample(nowMillis, speed))
+        while (obdWindow.size > 1 && (nowMillis - obdWindow.first().timeMs) > 850L) {
+            obdWindow.removeFirst()
+        }
+        val prevSpeed = if (obdWindow.size >= 2) obdWindow[obdWindow.size - 2].speedKmh else speed
+        val maxSpeedInWindow = obdWindow.maxOfOrNull { it.speedKmh } ?: speed
+        val dropInWindow = maxSpeedInWindow - speed
+
+        val speedAccelerated = (obdBrakingActive && speed - obdMinSpeedWhileBraking >= 2) ||
+            (speed - prevSpeed >= 2)
+
+        // Immediate OFF when throttle increases / presses OR speed accelerates (+2 km/h)
+        if (throttlePressedOrIncreased || speedAccelerated) {
+            obdBrakingActive = false
+            obdBrakeHoldUntilMs = 0L
+            obdMinSpeedWhileBraking = Int.MAX_VALUE
+            obdBrakeIntensity = 0f
+            return BrakeLightResult(false, 0f)
+        }
+
+        // Priority 1(a): Stopped (0 km/h) with engine running (rpm > 300) and throttle released
+        if (speed == 0 && rpm > 300 && throttleReleased) {
+            obdBrakingActive = true
+            obdMinSpeedWhileBraking = 0
+            obdBrakeHoldUntilMs = nowMillis + 800L
+            obdBrakeIntensity = 0.72f
+            return BrakeLightResult(true, obdBrakeIntensity)
+        }
+
+        // Priority 1(b): Speed drops >= 4 km/h within ~0.8s while throttle is released (< 18%)
+        if (speed < prevSpeed && dropInWindow >= 4 && throttleReleased) {
+            val intensity = (0.45f + ((dropInWindow - 4) / 14f)).coerceIn(0.45f, 1.0f)
+            obdBrakingActive = true
+            obdMinSpeedWhileBraking = minOf(obdMinSpeedWhileBraking, speed)
+            obdBrakeHoldUntilMs = nowMillis + 800L
+            obdBrakeIntensity = intensity
+            return BrakeLightResult(true, intensity)
+        }
+
+        // Short continuity hold while still decelerating with throttle released
+        if (obdBrakingActive && speed > 0 && throttleReleased && nowMillis <= obdBrakeHoldUntilMs) {
+            obdMinSpeedWhileBraking = minOf(obdMinSpeedWhileBraking, speed)
+            return BrakeLightResult(true, obdBrakeIntensity.coerceAtLeast(0.45f))
+        }
+
+        obdBrakingActive = false
+        obdBrakeHoldUntilMs = 0L
+        obdMinSpeedWhileBraking = Int.MAX_VALUE
+        obdBrakeIntensity = 0f
+        return BrakeLightResult(false, 0f)
+    }
+
+    fun onGpsSample(
+        gpsSpeedKmh: Int,
+        nowMillis: Long,
+        linearAccelMagnitudeMs2: Float = 0f
+    ): BrakeLightResult {
+        val speed = gpsSpeedKmh.coerceAtLeast(0)
+        gpsWindow.addLast(SpeedSample(nowMillis, speed))
+        while (gpsWindow.size > 1 && (nowMillis - gpsWindow.first().timeMs) > 1_800L) {
+            gpsWindow.removeFirst()
+        }
+        val prevSpeed = if (gpsWindow.size >= 2) gpsWindow[gpsWindow.size - 2].speedKmh else speed
+        val maxSpeedInWindow = gpsWindow.maxOfOrNull { it.speedKmh } ?: speed
+        val dropInWindow = maxSpeedInWindow - speed
+
+        if (speed >= 5) {
+            gpsHasMovedSinceStop = true
+        }
+
+        val speedAccelerated = (gpsBrakingActive && speed - gpsMinSpeedWhileBraking >= 2) ||
+            (speed - prevSpeed >= 2)
+
+        if (speedAccelerated) {
+            gpsBrakingActive = false
+            gpsBrakeHoldUntilMs = 0L
+            gpsMinSpeedWhileBraking = Int.MAX_VALUE
+            gpsBrakeIntensity = 0f
+            return BrakeLightResult(false, 0f)
+        }
+
+        // Full stop after moving
+        if (speed == 0 && gpsHasMovedSinceStop) {
+            gpsBrakingActive = true
+            gpsMinSpeedWhileBraking = 0
+            gpsBrakeHoldUntilMs = nowMillis + 1_200L
+            gpsBrakeIntensity = 0.68f
+            return BrakeLightResult(true, gpsBrakeIntensity)
+        }
+
+        // GPS deceleration >= 5 km/h drop (or linear accelerometer braking assist)
+        val gpsSpeedDecel = speed < prevSpeed && dropInWindow >= 5
+        val sensorDecel = speed >= 4 &&
+            linearAccelMagnitudeMs2.isFinite() &&
+            linearAccelMagnitudeMs2 >= 1.55f &&
+            speed <= prevSpeed
+        if (gpsSpeedDecel || sensorDecel) {
+            val dropIntensity = if (gpsSpeedDecel) {
+                (0.45f + ((dropInWindow - 5) / 14f)).coerceIn(0.45f, 1.0f)
+            } else {
+                0f
+            }
+            val sensorIntensity = if (sensorDecel) {
+                ((linearAccelMagnitudeMs2 - 1.2f) / 3.5f).coerceIn(0.35f, 1f)
+            } else {
+                0f
+            }
+            val intensity = maxOf(dropIntensity, sensorIntensity).coerceIn(0.40f, 1.0f)
+            gpsBrakingActive = true
+            gpsMinSpeedWhileBraking = minOf(gpsMinSpeedWhileBraking, speed)
+            gpsBrakeHoldUntilMs = nowMillis + 1_200L
+            gpsBrakeIntensity = intensity
+            return BrakeLightResult(true, intensity)
+        }
+
+        // Clean 1.2s debounce hold after GPS deceleration trigger
+        if (gpsBrakingActive && nowMillis <= gpsBrakeHoldUntilMs) {
+            gpsMinSpeedWhileBraking = minOf(gpsMinSpeedWhileBraking, speed)
+            return BrakeLightResult(true, gpsBrakeIntensity.coerceAtLeast(0.45f))
+        }
+
+        gpsBrakingActive = false
+        gpsBrakeHoldUntilMs = 0L
+        gpsMinSpeedWhileBraking = Int.MAX_VALUE
+        gpsBrakeIntensity = 0f
+        return BrakeLightResult(false, 0f)
+    }
+}
+
+/**
+ * Automatic Left / Right turn signal controller driven by live speed (OBD2 first -> GPS fallback)
+ * and real-time heading/bearing (or gyro yaw) delta:
+ * - Triggers LEFT (`<= -12°`) or RIGHT (`>= +12°`) on a sustained turn while moving `>= 6 km/h`.
+ * - Cancels cleanly once heading stabilizes (`< 4°` change for `1.5s`).
+ */
+class AutoTurnSignalController(
+    private val minSpeedKmh: Int = 6,
+    private val triggerTurnDeg: Float = 12f,
+    private val stableThresholdDeg: Float = 4f,
+    private val stableCancelDurationMs: Long = 1_500L,
+    private val turnWindowMs: Long = 2_800L
+) {
+    private data class HeadingSample(val timeMs: Long, val headingDeg: Float)
+
+    private val history = ArrayDeque<HeadingSample>()
+    private var activeSignal: TurnSignalState = TurnSignalState.NONE
+    private var stableAnchorHeadingDeg: Float? = null
+    private var stableSinceMs: Long? = null
+
+    val currentSignal: TurnSignalState get() = activeSignal
+
+    fun reset() {
+        history.clear()
+        activeSignal = TurnSignalState.NONE
+        stableAnchorHeadingDeg = null
+        stableSinceMs = null
+    }
+
+    private fun signedAngleDelta(fromDeg: Float, toDeg: Float): Float {
+        var diff = (toDeg - fromDeg) % 360f
+        if (diff > 180f) diff -= 360f
+        if (diff < -180f) diff += 360f
+        return diff
+    }
+
+    fun onHeadingSample(
+        headingDeg: Float,
+        speedKmh: Int,
+        nowMillis: Long
+    ): TurnSignalState {
+        if (!headingDeg.isFinite()) return activeSignal
+        val normalized = ((headingDeg % 360f) + 360f) % 360f
+
+        history.addLast(HeadingSample(nowMillis, normalized))
+        while (history.size > 1 && (nowMillis - history.first().timeMs) > turnWindowMs) {
+            history.removeFirst()
+        }
+
+        val cumulativeDelta = computeSustainedDeltaDeg()
+
+        if (activeSignal == TurnSignalState.NONE) {
+            if (speedKmh < minSpeedKmh) {
+                while (history.size > 1) history.removeFirst()
+                return TurnSignalState.NONE
+            }
+            if (cumulativeDelta >= triggerTurnDeg) {
+                activeSignal = TurnSignalState.RIGHT
+                stableAnchorHeadingDeg = normalized
+                stableSinceMs = nowMillis
+            } else if (cumulativeDelta <= -triggerTurnDeg) {
+                activeSignal = TurnSignalState.LEFT
+                stableAnchorHeadingDeg = normalized
+                stableSinceMs = nowMillis
+            }
+            return activeSignal
+        }
+
+        if (speedKmh >= minSpeedKmh) {
+            if (activeSignal == TurnSignalState.LEFT && cumulativeDelta >= triggerTurnDeg) {
+                activeSignal = TurnSignalState.RIGHT
+                stableAnchorHeadingDeg = normalized
+                stableSinceMs = nowMillis
+                return activeSignal
+            } else if (activeSignal == TurnSignalState.RIGHT && cumulativeDelta <= -triggerTurnDeg) {
+                activeSignal = TurnSignalState.LEFT
+                stableAnchorHeadingDeg = normalized
+                stableSinceMs = nowMillis
+                return activeSignal
+            }
+        }
+
+        val anchor = stableAnchorHeadingDeg
+        if (anchor == null) {
+            stableAnchorHeadingDeg = normalized
+            stableSinceMs = nowMillis
+            return activeSignal
+        }
+
+        val driftFromAnchor = abs(signedAngleDelta(anchor, normalized))
+        if (driftFromAnchor < stableThresholdDeg) {
+            val since = stableSinceMs ?: nowMillis.also { stableSinceMs = it }
+            if ((nowMillis - since) >= stableCancelDurationMs) {
+                activeSignal = TurnSignalState.NONE
+                stableAnchorHeadingDeg = null
+                stableSinceMs = null
+                history.clear()
+                history.addLast(HeadingSample(nowMillis, normalized))
+            }
+        } else {
+            stableAnchorHeadingDeg = normalized
+            stableSinceMs = nowMillis
+        }
+        return activeSignal
+    }
+
+    fun tickStabilityCheck(nowMillis: Long): TurnSignalState {
+        val since = stableSinceMs
+        if (activeSignal != TurnSignalState.NONE && since != null && (nowMillis - since) >= stableCancelDurationMs) {
+            activeSignal = TurnSignalState.NONE
+            stableAnchorHeadingDeg = null
+            stableSinceMs = null
+        }
+        return activeSignal
+    }
+
+    private fun computeSustainedDeltaDeg(): Float {
+        if (history.size < 2) return 0f
+        var total = 0f
+        var direction = 0
+        for (i in history.size - 1 downTo 1) {
+            val step = signedAngleDelta(history[i - 1].headingDeg, history[i].headingDeg)
+            if (abs(step) < 1.0f) continue
+            val stepDir = if (step > 0f) 1 else -1
+            if (direction == 0) {
+                direction = stepDir
+                total += step
+            } else if (stepDir == direction) {
+                total += step
+            } else {
+                break
+            }
+        }
+        return total
+    }
+}
+
 data class VehicleTelemetryState(
     val speedKmh: Int = 0,
     val rawObdSpeedKmh: Int? = null,
@@ -206,7 +550,8 @@ fun resolveEffectiveHeadlights(
     obdHeadlightsOn: Boolean?,
     isObdConnected: Boolean,
     gpsSunsetNightNow: Boolean,
-    canbusSourceLabelAr: String = "كانبس الشاشة"
+    canbusSourceLabelAr: String = "كانبس الشاشة",
+    ambientLightDarkNow: Boolean? = null
 ): ResolvedHeadlightsResult {
     return when (HeadlightSourceMode.fromId(lightSourceMode)) {
         HeadlightSourceMode.GPS_SUNSET -> ResolvedHeadlightsResult(
@@ -233,8 +578,12 @@ fun resolveEffectiveHeadlights(
             )
         } else {
             ResolvedHeadlightsResult(
-                headlightsOn = gpsSunsetNightNow,
-                activeSourceAr = "وقت الغروب (احتياطي)"
+                headlightsOn = gpsSunsetNightNow || ambientLightDarkNow == true,
+                activeSourceAr = if (!gpsSunsetNightNow && ambientLightDarkNow == true) {
+                    "حساس الإضاءة (احتياطي)"
+                } else {
+                    "وقت الغروب (احتياطي)"
+                }
             )
         }
 
@@ -251,8 +600,16 @@ fun resolveEffectiveHeadlights(
                 headlightsOn = obdHeadlightsOn,
                 activeSourceAr = "OBD2"
             )
+            gpsSunsetNightNow -> ResolvedHeadlightsResult(
+                headlightsOn = true,
+                activeSourceAr = "وقت الغروب"
+            )
+            ambientLightDarkNow == true -> ResolvedHeadlightsResult(
+                headlightsOn = true,
+                activeSourceAr = "حساس الإضاءة"
+            )
             else -> ResolvedHeadlightsResult(
-                headlightsOn = gpsSunsetNightNow,
+                headlightsOn = false,
                 activeSourceAr = "وقت الغروب"
             )
         }
@@ -268,7 +625,8 @@ fun resolveEffectiveTurnSignal(
     obdTurnSignalSyncEnabled: Boolean,
     isObdConnected: Boolean,
     obdTurnSignal: TurnSignalState?,
-    gpsTurnSignal: TurnSignalState
+    gpsTurnSignal: TurnSignalState,
+    autoTurnSourceLabelAr: String = "GPS"
 ): ResolvedTurnSignalResult {
     return when {
         isManualHazardOn -> ResolvedTurnSignalResult(
@@ -285,13 +643,13 @@ fun resolveEffectiveTurnSignal(
         )
         gpsTurnSignal != TurnSignalState.NONE -> ResolvedTurnSignalResult(
             turnSignal = gpsTurnSignal,
-            activeSourceAr = "GPS"
+            activeSourceAr = autoTurnSourceLabelAr
         )
         else -> {
             val standbySource = when {
                 canbusListenerEnabled && hasReceivedCanbusSignal -> canbusSourceLabelAr
                 obdTurnSignalSyncEnabled && isObdConnected && obdTurnSignal != null -> "OBD2"
-                else -> "GPS"
+                else -> autoTurnSourceLabelAr
             }
             ResolvedTurnSignalResult(
                 turnSignal = TurnSignalState.NONE,
@@ -521,10 +879,14 @@ class VehicleTelemetryManager(
     private var lastBrakeActiveUntilMillis = 0L
     private var lastTurnActiveUntilMillis = 0L
     private var heldTurnSignal: TurnSignalState = TurnSignalState.NONE
+    private val autoBrakeLightController = AutoBrakeLightController()
+    private val autoTurnSignalController = AutoTurnSignalController()
+    private var gyroYawIntegratedHeadingDeg: Float = 0f
+    private var lastGyroYawTimestampNs: Long = 0L
     @Volatile
     private var isManualHazardOn = false
 
-    // Multi-source headlights & turn signals (AI Box ILL / Canbus / OBD2 BCM / GPS Sunset)
+    // Multi-source headlights & turn signals (AI Box ILL / Canbus / OBD2 BCM / GPS Sunset / Ambient Light)
     @Volatile
     private var lightSourceMode: String = HeadlightSourceMode.AUTO.id
     @Volatile
@@ -539,6 +901,8 @@ class VehicleTelemetryManager(
     private var hasObservedSystemIllTransition: Boolean = false
     @Volatile
     private var gpsSunsetNightNow: Boolean = false
+    @Volatile
+    private var ambientLightDarkNow: Boolean? = null
     @Volatile
     private var canbusHeadlightsOn: Boolean? = null
     @Volatile
@@ -879,6 +1243,8 @@ class VehicleTelemetryManager(
     }
 
     private fun recomputeLightingAndTurnSignals() {
+        val obdSpeedFresh = isObdSpeedFreshNow()
+        val autoTurnSource = if (obdSpeedFresh) "OBD2 → GPS" else "GPS"
         _state.update { current ->
             val resolvedLights = resolveEffectiveHeadlights(
                 lightSourceMode = lightSourceMode,
@@ -888,7 +1254,8 @@ class VehicleTelemetryManager(
                 obdHeadlightsOn = latestObdHeadlightsOn,
                 isObdConnected = current.isObdConnected,
                 gpsSunsetNightNow = gpsSunsetNightNow,
-                canbusSourceLabelAr = canbusSourceLabelAr
+                canbusSourceLabelAr = canbusSourceLabelAr,
+                ambientLightDarkNow = ambientLightDarkNow
             )
             val resolvedTurn = resolveEffectiveTurnSignal(
                 isManualHazardOn = isManualHazardOn,
@@ -899,7 +1266,8 @@ class VehicleTelemetryManager(
                 obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
                 isObdConnected = current.isObdConnected,
                 obdTurnSignal = latestObdTurnSignal,
-                gpsTurnSignal = heldTurnSignal
+                gpsTurnSignal = heldTurnSignal,
+                autoTurnSourceLabelAr = autoTurnSource
             )
             current.copy(
                 systemHeadlightsOn = systemHeadlightsOn,
@@ -937,31 +1305,75 @@ class VehicleTelemetryManager(
 
             when (event.sensor.type) {
                 Sensor.TYPE_GYROSCOPE -> {
-                    if (event.values.size >= 3 && antiVibrationFilterEnabled) {
+                    if (event.values.size >= 3) {
                         val remappedGyro = OffRoadInclinometerMath.remapToDisplayAxes(
                             rawX = event.values[0],
                             rawY = event.values[1],
                             rawZ = event.values[2],
                             displayRotation = currentDisplayRotation()
                         )
-                        val fused = complementaryFilter.onGyroSample(
-                            wxRadPerSec = remappedGyro[0],
-                            wyRadPerSec = remappedGyro[1],
-                            wzRadPerSec = remappedGyro[2],
-                            timestampNs = event.timestamp,
-                            mountMode = resolvedMountMode
-                        )
-                        if (fused != null) {
-                            lastGyroSampleMillis = now
-                            lastLocalFilteredPitchDeg = fused.first
-                            lastLocalFilteredRollDeg = fused.second
-                            emitBuiltInTiltIfAllowed(
-                                now = now,
-                                pitchDeg = fused.first,
-                                rollDeg = fused.second,
-                                source = InclinometerSource.HARDWARE_COMPLEMENTARY_GYRO,
+                        if (antiVibrationFilterEnabled) {
+                            val fused = complementaryFilter.onGyroSample(
+                                wxRadPerSec = remappedGyro[0],
+                                wyRadPerSec = remappedGyro[1],
+                                wzRadPerSec = remappedGyro[2],
+                                timestampNs = event.timestamp,
                                 mountMode = resolvedMountMode
                             )
+                            if (fused != null) {
+                                lastGyroSampleMillis = now
+                                lastLocalFilteredPitchDeg = fused.first
+                                lastLocalFilteredRollDeg = fused.second
+                                emitBuiltInTiltIfAllowed(
+                                    now = now,
+                                    pitchDeg = fused.first,
+                                    rollDeg = fused.second,
+                                    source = InclinometerSource.HARDWARE_COMPLEMENTARY_GYRO,
+                                    mountMode = resolvedMountMode
+                                )
+                            }
+                        }
+                        // Gyro yaw assist for auto turn signals when GPS bearing isn't leading & no compass azimuth
+                        val prevYawTs = lastGyroYawTimestampNs
+                        lastGyroYawTimestampNs = event.timestamp
+                        if (prevYawTs > 0L && (now - lastGpsMoveMillis) >= 1_200L && !hasSmoothedAzimuth) {
+                            val dtSec = ((event.timestamp - prevYawTs) / 1_000_000_000.0).toFloat()
+                            val wzRad = remappedGyro[2]
+                            if (dtSec in 0.002f..0.25f && wzRad.isFinite()) {
+                                val yawDeltaDeg = if (abs(wzRad) > 0.045f) {
+                                    -Math.toDegrees((wzRad * dtSec).toDouble()).toFloat()
+                                } else {
+                                    0f
+                                }
+                                gyroYawIntegratedHeadingDeg = ((gyroYawIntegratedHeadingDeg + yawDeltaDeg) % 360f + 360f) % 360f
+                                val liveSpeed = _state.value.speedKmh
+                                val prevTurn = heldTurnSignal
+                                val nextTurn = autoTurnSignalController.onHeadingSample(
+                                    headingDeg = gyroYawIntegratedHeadingDeg,
+                                    speedKmh = liveSpeed,
+                                    nowMillis = now
+                                )
+                                if (nextTurn != prevTurn) {
+                                    heldTurnSignal = nextTurn
+                                    recomputeLightingAndTurnSignals()
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
+
+                Sensor.TYPE_LIGHT -> {
+                    val lux = event.values.firstOrNull()
+                    if (lux != null && lux.isFinite() && lux >= 0f) {
+                        val nextDark = when {
+                            lux <= 25f -> true
+                            lux >= 80f -> false
+                            else -> ambientLightDarkNow ?: false
+                        }
+                        if (ambientLightDarkNow != nextDark) {
+                            ambientLightDarkNow = nextDark
+                            recomputeLightingAndTurnSignals()
                         }
                     }
                     return
@@ -1055,8 +1467,8 @@ class VehicleTelemetryManager(
                             lastLinearDecelPeakMs2 = maxOf(lastLinearDecelPeakMs2 * 0.65f, mag)
                             lastLinearDecelMillis = nowLin
                             val curSpeed = _state.value.speedKmh
-                            if (curSpeed >= 6 && !_state.value.isBraking && lastGpsDynamicsSpeedKmh >= curSpeed) {
-                                lastBrakeActiveUntilMillis = nowLin + 1_100L
+                            if (!isObdSpeedFreshNow(nowLin) && curSpeed >= 6 && !_state.value.isBraking && lastGpsDynamicsSpeedKmh >= curSpeed) {
+                                lastBrakeActiveUntilMillis = nowLin + 1_200L
                                 val intensity = ((mag - 1.2f) / 3.5f).coerceIn(0.35f, 1f)
                                 _state.update { it.copy(isBraking = true, brakeIntensity = intensity) }
                             }
@@ -1151,14 +1563,45 @@ class VehicleTelemetryManager(
 
             if (!gpsLeading && rawAzimuthDeg != null) {
                 val filtered = smoothAngle(rawAzimuthDeg)
+                val liveSpeed = _state.value.speedKmh
+                val prevTurn = heldTurnSignal
+                val nextTurn = if ((now - lastGpsMoveMillis) >= 1_200L) {
+                    autoTurnSignalController.onHeadingSample(
+                        headingDeg = filtered,
+                        speedKmh = liveSpeed,
+                        nowMillis = now
+                    )
+                } else {
+                    prevTurn
+                }
+                val turnChanged = nextTurn != prevTurn
+                if (turnChanged) {
+                    heldTurnSignal = nextTurn
+                }
                 val elapsed = now - lastCompassUiEmitMillis
                 val changedEnough = abs(angleDelta(filtered, _state.value.compassBearingDeg)) >= 2.0f
-                if (!_state.value.hasLiveCompassSensor || (changedEnough && elapsed >= 250L)) {
+                if (!_state.value.hasLiveCompassSensor || turnChanged || (changedEnough && elapsed >= 250L)) {
                     lastCompassUiEmitMillis = now
-                    _state.update {
-                        it.copy(
+                    val obdFreshNow = isObdSpeedFreshNow(now)
+                    val autoTurnSource = if (obdFreshNow) "OBD2 → GPS" else "GPS"
+                    _state.update { cur ->
+                        val resolvedTurn = resolveEffectiveTurnSignal(
+                            isManualHazardOn = isManualHazardOn,
+                            canbusListenerEnabled = canbusListenerEnabled,
+                            canbusTurnSignal = canbusTurnSignal,
+                            hasReceivedCanbusSignal = hasReceivedCanbusSignal,
+                            canbusSourceLabelAr = canbusSourceLabelAr,
+                            obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
+                            isObdConnected = cur.isObdConnected,
+                            obdTurnSignal = latestObdTurnSignal,
+                            gpsTurnSignal = heldTurnSignal,
+                            autoTurnSourceLabelAr = autoTurnSource
+                        )
+                        cur.copy(
                             compassBearingDeg = filtered,
-                            hasLiveCompassSensor = true
+                            hasLiveCompassSensor = true,
+                            turnSignal = resolvedTurn.turnSignal,
+                            activeTurnSignalSourceAr = resolvedTurn.activeSourceAr
                         )
                     }
                 }
@@ -1286,37 +1729,29 @@ class VehicleTelemetryManager(
         } else {
             dtSec
         }
-        val recentLinearDecel = if (now - lastLinearDecelMillis <= 1_300L) lastLinearDecelPeakMs2 else 0f
-        val (detectedBrake, detectedBrakeIntensity) = DrivingDynamicsDetector.evaluateBraking(
-            prevSpeedKmh = lastGpsDynamicsSpeedKmh,
-            currentSpeedKmh = stabilizedSpeedKmh,
-            dtSec = dynamicsDtSec,
-            linearAccelMagnitudeMs2 = recentLinearDecel
-        )
-        if (detectedBrake) {
-            lastBrakeActiveUntilMillis = now + 1_200L
-        }
-        val effectiveBraking = detectedBrake || (now < lastBrakeActiveUntilMillis && stabilizedSpeedKmh <= lastGpsDynamicsSpeedKmh)
-        val effectiveBrakeIntensity = when {
-            detectedBrake -> detectedBrakeIntensity
-            effectiveBraking -> 0.55f
-            else -> 0f
-        }
-
-        val detectedTurn = DrivingDynamicsDetector.evaluateTurnSignal(
-            prevBearingDeg = lastGpsDynamicsBearingDeg,
-            currentBearingDeg = movementBearing,
-            dtSec = dynamicsDtSec,
-            speedKmh = stabilizedSpeedKmh
-        )
-        if (detectedTurn != TurnSignalState.NONE) {
-            heldTurnSignal = detectedTurn
-            lastTurnActiveUntilMillis = now + 2_300L
-        } else if (now >= lastTurnActiveUntilMillis || stabilizedSpeedKmh < 3) {
-            heldTurnSignal = TurnSignalState.NONE
-        }
-
         val obdSpeedFresh = isObdSpeedFreshNow(now)
+        val recentLinearDecel = if (now - lastLinearDecelMillis <= 1_300L) lastLinearDecelPeakMs2 else 0f
+        val gpsBrakeResult = if (!obdSpeedFresh) {
+            autoBrakeLightController.onGpsSample(
+                gpsSpeedKmh = stabilizedSpeedKmh,
+                nowMillis = now,
+                linearAccelMagnitudeMs2 = recentLinearDecel
+            )
+        } else {
+            null
+        }
+
+        val activeSpeedForTurn = if (obdSpeedFresh) _state.value.speedKmh else stabilizedSpeedKmh
+        heldTurnSignal = if (movementBearing != null) {
+            autoTurnSignalController.onHeadingSample(
+                headingDeg = movementBearing,
+                speedKmh = activeSpeedForTurn,
+                nowMillis = now
+            )
+        } else {
+            autoTurnSignalController.tickStabilityCheck(now)
+        }
+
         if (isPrecisionProvider) {
             latestStabilizedGpsSpeedKmh = stabilizedSpeedKmh
             lastGpsDynamicsSpeedKmh = stabilizedSpeedKmh
@@ -1389,6 +1824,7 @@ class VehicleTelemetryManager(
             } else {
                 val computedRpm = if (stabilizedSpeedKmh <= 2) 750 else (1100 + stabilizedSpeedKmh * 28).coerceAtMost(5800)
                 val resolvedGpsPitch = if (allowGpsSlope) gpsFallbackPitchDeg else null
+                val autoTurnSource = if (obdSpeedFresh) "OBD2 → GPS" else "GPS"
                 val resolvedTurn = resolveEffectiveTurnSignal(
                     isManualHazardOn = isManualHazardOn,
                     canbusListenerEnabled = canbusListenerEnabled,
@@ -1398,7 +1834,8 @@ class VehicleTelemetryManager(
                     obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
                     isObdConnected = current.isObdConnected,
                     obdTurnSignal = latestObdTurnSignal,
-                    gpsTurnSignal = heldTurnSignal
+                    gpsTurnSignal = heldTurnSignal,
+                    autoTurnSourceLabelAr = autoTurnSource
                 )
                 current.copy(
                     speedKmh = if (obdSpeedFresh) current.speedKmh else stabilizedSpeedKmh,
@@ -1414,8 +1851,8 @@ class VehicleTelemetryManager(
                     latitude = location.latitude,
                     longitude = location.longitude,
                     hasGpsLock = true,
-                    isBraking = effectiveBraking,
-                    brakeIntensity = effectiveBrakeIntensity,
+                    isBraking = gpsBrakeResult?.isBraking ?: current.isBraking,
+                    brakeIntensity = gpsBrakeResult?.intensity ?: current.brakeIntensity,
                     turnSignal = resolvedTurn.turnSignal,
                     activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
                     isHazardFlasherActive = isManualHazardOn
@@ -1458,15 +1895,26 @@ class VehicleTelemetryManager(
     }
 
     fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
+        val now = System.currentTimeMillis()
         val hasFreshSpeed = snapshot.hasFreshObdSpeed
-        if (hasFreshSpeed && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
-            updateLongitudinalAccelSample(snapshot.speedKmh.toFloat(), System.currentTimeMillis(), fromObd = true)
+        val obdBrakeResult = if (hasFreshSpeed && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
+            updateLongitudinalAccelSample(snapshot.speedKmh.toFloat(), now, fromObd = true)
+            autoBrakeLightController.onObdSample(
+                obdSpeedKmh = snapshot.speedKmh,
+                rpm = snapshot.rpm ?: _state.value.rpm,
+                throttlePercent = if (snapshot.hasFreshThrottle) snapshot.throttlePercent else null,
+                nowMillis = now
+            )
+        } else {
+            null
         }
+        heldTurnSignal = autoTurnSignalController.tickStabilityCheck(now)
         if (!snapshot.isConnected) {
             lastRawObdSpeedKmh = null
             lastObdSpeedMillis = 0L
             latestObdHeadlightsOn = null
             latestObdTurnSignal = null
+            autoBrakeLightController.clearObdState()
         } else {
             if (hasFreshSpeed && snapshot.speedKmh != null) {
                 lastRawObdSpeedKmh = snapshot.speedKmh
@@ -1475,6 +1923,7 @@ class VehicleTelemetryManager(
             latestObdHeadlightsOn = snapshot.obdHeadlightsOn
             latestObdTurnSignal = snapshot.obdTurnSignal
         }
+        val autoTurnSource = if (hasFreshSpeed) "OBD2 → GPS" else "GPS"
         _state.update { current ->
             val resolvedLights = resolveEffectiveHeadlights(
                 lightSourceMode = lightSourceMode,
@@ -1484,7 +1933,8 @@ class VehicleTelemetryManager(
                 obdHeadlightsOn = latestObdHeadlightsOn,
                 isObdConnected = snapshot.isConnected,
                 gpsSunsetNightNow = gpsSunsetNightNow,
-                canbusSourceLabelAr = canbusSourceLabelAr
+                canbusSourceLabelAr = canbusSourceLabelAr,
+                ambientLightDarkNow = ambientLightDarkNow
             )
             val resolvedTurn = resolveEffectiveTurnSignal(
                 isManualHazardOn = isManualHazardOn,
@@ -1495,7 +1945,8 @@ class VehicleTelemetryManager(
                 obdTurnSignalSyncEnabled = obdTurnSignalSyncEnabled,
                 isObdConnected = snapshot.isConnected,
                 obdTurnSignal = latestObdTurnSignal,
-                gpsTurnSignal = heldTurnSignal
+                gpsTurnSignal = heldTurnSignal,
+                autoTurnSourceLabelAr = autoTurnSource
             )
             if (current.isDemoSimulationActive) {
                 return@update current.copy(
@@ -1514,10 +1965,17 @@ class VehicleTelemetryManager(
             }
             if (!snapshot.isConnected) {
                 val gpsFallbackSpeed = if (current.hasGpsLock) latestStabilizedGpsSpeedKmh else current.speedKmh
+                val fallbackBrake = if (current.hasGpsLock) {
+                    autoBrakeLightController.onGpsSample(gpsSpeedKmh = gpsFallbackSpeed, nowMillis = now)
+                } else {
+                    BrakeLightResult(false, 0f)
+                }
                 current.copy(
                     isObdConnected = false,
                     speedKmh = gpsFallbackSpeed,
                     rawObdSpeedKmh = null,
+                    isBraking = fallbackBrake.isBraking,
+                    brakeIntensity = fallbackBrake.intensity,
                     obdHeadlightsOn = null,
                     obdTurnSignal = null,
                     effectiveHeadlightsOn = resolvedLights.headlightsOn,
@@ -1551,6 +2009,8 @@ class VehicleTelemetryManager(
                     activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
                     turnSignal = resolvedTurn.turnSignal,
                     activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
+                    isBraking = obdBrakeResult?.isBraking ?: current.isBraking,
+                    brakeIntensity = obdBrakeResult?.intensity ?: current.brakeIntensity,
                     speedKmh = effectiveSpeedKmh,
                     rawObdSpeedKmh = if (hasFreshSpeed) snapshot.speedKmh else null,
                     rpm = snapshot.rpm ?: current.rpm,
@@ -1774,6 +2234,10 @@ class VehicleTelemetryManager(
             }
             if (pressureSensor != null) {
                 sm.registerListener(compassSensorListener, pressureSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
+            }
+            val lightSensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
+            if (lightSensor != null) {
+                sm.registerListener(compassSensorListener, lightSensor, SensorManager.SENSOR_DELAY_NORMAL, sensorHandler)
             }
         } catch (_: Exception) {
         }

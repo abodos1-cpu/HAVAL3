@@ -211,6 +211,7 @@ data class ObdLiveSnapshot(
     val chipIdentifier: String? = null,
     val speedKmh: Int? = null,
     val rpm: Int? = null,
+    val throttlePercent: Int? = null,
     val engineTempC: Int? = null,
     val gearboxTempC: Int? = null,
     val batteryVolts: Float? = null,
@@ -219,6 +220,7 @@ data class ObdLiveSnapshot(
     val obdHeadlightsOn: Boolean? = null,
     val obdTurnSignal: TurnSignalState? = null,
     val lastSpeedMillis: Long = 0L,
+    val lastThrottleMillis: Long = 0L,
     val lastDataMillis: Long = 0L,
     val tpmsDiscoveryLog: String = "",
     val lastErrorAr: String? = null
@@ -226,6 +228,8 @@ data class ObdLiveSnapshot(
     val isConnected: Boolean get() = status == ObdConnectionStatus.CONNECTED
     val hasFreshObdSpeed: Boolean
         get() = isConnected && speedKmh != null && (System.currentTimeMillis() - lastSpeedMillis) < 2500L
+    val hasFreshThrottle: Boolean
+        get() = isConnected && throttlePercent != null && (System.currentTimeMillis() - lastThrottleMillis) < 2500L
     val hasFreshEngineTemp: Boolean get() = isConnected && engineTempC != null
     val hasFreshGearboxTemp: Boolean get() = isConnected && gearboxTempC != null
     val hasFreshTpms: Boolean get() = isConnected && tpmsReading != null
@@ -546,6 +550,38 @@ fun parseVehicleSpeedKmh(bytes: List<Int>): Int? {
     val idx = findPidPairIndex(bytes, 0x41, 0x0D) ?: return null
     val a = bytes.getOrNull(idx + 2) ?: return null
     return a.takeIf { it in 0..250 }
+}
+
+/**
+ * Strictly parses OBD-II Throttle Position (`0111`, verified supported on Haval H9 ECM `7E8`)
+ * by locating exact hex prefix `"4111"` (preferring `7E8` when multiple ECUs reply), reading
+ * single byte `A` right after `"4111"`, and computing `A * 100 / 255` (`0..100%`).
+ */
+fun parseThrottlePositionPercentFromRaw(rawResponse: String): Int? {
+    if (rawResponse.isBlank()) return null
+    val cleaned = stripElmStatusTokens(rawResponse)
+    var fallbackPercent: Int? = null
+    for (line in cleaned.lines()) {
+        val compact = line.filter { it in '0'..'9' || it in 'A'..'F' }
+        if (compact.length < 6) continue
+        val idx = compact.indexOf("4111")
+        if (idx < 0 || idx + 6 > compact.length) continue
+        val rawA = compact.substring(idx + 4, idx + 6).toIntOrNull(16) ?: continue
+        val percent = ((rawA * 100) / 255).coerceIn(0, 100)
+        if (compact.startsWith("7E8")) {
+            return percent
+        }
+        if (fallbackPercent == null) {
+            fallbackPercent = percent
+        }
+    }
+    return fallbackPercent
+}
+
+fun parseThrottlePositionPercent(bytes: List<Int>): Int? {
+    val idx = findPidPairIndex(bytes, 0x41, 0x11) ?: return null
+    val a = bytes.getOrNull(idx + 2) ?: return null
+    return ((a * 100) / 255).coerceIn(0, 100)
 }
 
 fun parseFuelLevelPercent(bytes: List<Int>): Int? {
@@ -1716,17 +1752,21 @@ class Obd2Manager(
                     activeAdapterType = effectiveType,
                     chipIdentifier = chipInfo,
                     lastSpeedMillis = 0L,
+                    lastThrottleMillis = 0L,
+                    throttlePercent = null,
                     lastErrorAr = null
                 )
             }
 
             var consecutiveFailures = 0
             var hasCleanObdFrame = false
+            var lastThrottlePollElapsedMs = 0L
             var lastSlowPollElapsedMs = 0L
             var lastGearboxPollElapsedMs = 0L
             var lastTpmsPollElapsedMs = 0L
             var lastBcmPollElapsedMs = 0L
             var lastSpeedSample: Int? = null
+            val throttlePollIntervalMs = 500L
             val slowPollIntervalMs = 4_000L
             val gearboxPollIntervalMs = 5_000L
             val tpmsPollIntervalMs = 8_000L
@@ -1774,6 +1814,28 @@ class Obd2Manager(
                         gotAnyFrame = true
                         hasCleanObdFrame = true
                         _snapshot.update { it.copy(rpm = rpm, lastDataMillis = System.currentTimeMillis()) }
+                    }
+                }
+
+                // === THROTTLE TRACK (~500ms): Throttle Position (0111, ECM 7E8) for Auto Brake Lamps ===
+                val throttleNowMs = android.os.SystemClock.elapsedRealtime()
+                if (lastThrottlePollElapsedMs == 0L || (throttleNowMs - lastThrottlePollElapsedMs) >= throttlePollIntervalMs) {
+                    lastThrottlePollElapsedMs = throttleNowMs
+                    obdIoMutex.withLock {
+                        openedTransport.sendCommand("0111", timeoutMs = 550L)
+                    }?.let { raw ->
+                        parseThrottlePositionPercentFromRaw(raw)?.let { throttlePct ->
+                            gotAnyFrame = true
+                            hasCleanObdFrame = true
+                            val nowMs = System.currentTimeMillis()
+                            _snapshot.update {
+                                it.copy(
+                                    throttlePercent = throttlePct,
+                                    lastThrottleMillis = nowMs,
+                                    lastDataMillis = nowMs
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -1961,6 +2023,8 @@ class Obd2Manager(
                     speedKmh = null,
                     lastSpeedMillis = 0L,
                     rpm = null,
+                    throttlePercent = null,
+                    lastThrottleMillis = 0L,
                     engineTempC = null,
                     gearboxTempC = null,
                     tpmsReading = null,
@@ -2409,6 +2473,8 @@ class Obd2Manager(
                 speedKmh = null,
                 lastSpeedMillis = 0L,
                 rpm = null,
+                throttlePercent = null,
+                lastThrottleMillis = 0L,
                 engineTempC = null,
                 gearboxTempC = null,
                 tpmsReading = null,

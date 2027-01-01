@@ -4357,7 +4357,164 @@ class ExampleUnitTest {
         assertTrue("220100" in p2 && "22011F" in p2)
         assertTrue("22FD00" in p2 && "22FD2F" in p2)
     }
+
+    @Test
+    fun automaticVehicleLightingBrakeAndTurnControllersWork() {
+        // 1. OBD2 Throttle Position (0111): strict "4111", prefers 7E8 ECM, formula A * 100 / 255
+        assertEquals(
+            14, // 0x24 = 36 -> 36 * 100 / 255 = 14%
+            com.example.data.telemetry.parseThrottlePositionPercentFromRaw("7E8 03 41 11 24\r\n>")
+        )
+        assertEquals(
+            50, // 0x80 = 128 -> 128 * 100 / 255 = 50% (prefers 7E8 over 7E9)
+            com.example.data.telemetry.parseThrottlePositionPercentFromRaw("7E903411110\r\n7E803411180\r\n>")
+        )
+        assertEquals(
+            100,
+            com.example.data.telemetry.parseThrottlePositionPercentFromRaw("7E8034111FF")
+        )
+        assertNull(com.example.data.telemetry.parseThrottlePositionPercentFromRaw("NO DATA"))
+        assertNull(com.example.data.telemetry.parseThrottlePositionPercentFromRaw("7E8 03 41 0D 24"))
+
+        // 2. Headlights & Taillights: Priority 1 (AI Box Night Mode / Canbus) -> Priority 2 (GPS Sunset / Ambient Light)
+        val nightModeAuto = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = com.example.data.preferences.HeadlightSourceMode.AUTO.id,
+            systemHeadlightsOn = true,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = false,
+            ambientLightDarkNow = false
+        )
+        assertTrue(nightModeAuto.headlightsOn)
+
+        val canbusPriority = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = com.example.data.preferences.HeadlightSourceMode.AUTO.id,
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = true,
+            canbusHeadlightsOn = true,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = false,
+            ambientLightDarkNow = false
+        )
+        assertTrue(canbusPriority.headlightsOn)
+
+        val ambientFallback = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = com.example.data.preferences.HeadlightSourceMode.AUTO.id,
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = false,
+            ambientLightDarkNow = true
+        )
+        assertTrue(ambientFallback.headlightsOn)
+
+        val gpsSunsetFallback = com.example.data.telemetry.resolveEffectiveHeadlights(
+            lightSourceMode = com.example.data.preferences.HeadlightSourceMode.AUTO.id,
+            systemHeadlightsOn = false,
+            hasObservedSystemIllTransition = false,
+            canbusHeadlightsOn = null,
+            obdHeadlightsOn = null,
+            isObdConnected = false,
+            gpsSunsetNightNow = true,
+            ambientLightDarkNow = false
+        )
+        assertTrue(gpsSunsetFallback.headlightsOn)
+
+        // 3. Brake / Stop Lights — Priority 1: OBD2 Speed + Throttle (0111)
+        val brakeCtrl = com.example.data.telemetry.AutoBrakeLightController()
+        // (a) Stopped (0 km/h) with engine running (rpm > 300) and throttle released (< 18%) -> ON
+        assertTrue(brakeCtrl.onObdSample(obdSpeedKmh = 0, rpm = 750, throttlePercent = 12, nowMillis = 1_000L).isBraking)
+        // Pressing throttle (>= 18%) -> OFF immediately
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 0, rpm = 1_200, throttlePercent = 22, nowMillis = 1_250L).isBraking)
+        // Engine OFF (rpm <= 300) at 0 km/h -> OFF
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 0, rpm = 0, throttlePercent = 10, nowMillis = 2_000L).isBraking)
+
+        // (b) Speed drops >= 4 km/h within ~0.8s while throttle released (< 18%) -> ON
+        brakeCtrl.reset()
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 60, rpm = 1_800, throttlePercent = 14, nowMillis = 10_000L).isBraking)
+        val obdDecel = brakeCtrl.onObdSample(obdSpeedKmh = 55, rpm = 1_650, throttlePercent = 12, nowMillis = 10_500L)
+        assertTrue(obdDecel.isBraking)
+        assertTrue(obdDecel.intensity >= 0.45f)
+        // Speed accelerates (+2 km/h) -> OFF immediately
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 57, rpm = 1_900, throttlePercent = 15, nowMillis = 10_750L).isBraking)
+
+        // Speed drop while throttle pressed (>= 18%) -> OFF
+        brakeCtrl.reset()
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 60, rpm = 2_000, throttlePercent = 25, nowMillis = 20_000L).isBraking)
+        assertFalse(brakeCtrl.onObdSample(obdSpeedKmh = 54, rpm = 1_900, throttlePercent = 26, nowMillis = 20_500L).isBraking)
+
+        // 3b. Brake / Stop Lights — Priority 2: GPS Fallback (decel >= 5 km/h + 1.2s debounce, full stop after moving)
+        brakeCtrl.reset()
+        assertFalse(brakeCtrl.onGpsSample(gpsSpeedKmh = 50, nowMillis = 30_000L).isBraking)
+        assertTrue(brakeCtrl.onGpsSample(gpsSpeedKmh = 44, nowMillis = 30_700L).isBraking)
+        // Holds within 1.2s debounce even when speed steadies
+        assertTrue(brakeCtrl.onGpsSample(gpsSpeedKmh = 44, nowMillis = 31_400L).isBraking)
+        // Releases cleanly after 1.2s debounce expires
+        assertFalse(brakeCtrl.onGpsSample(gpsSpeedKmh = 44, nowMillis = 32_100L).isBraking)
+        // Full stop (0 km/h) after moving -> ON
+        assertTrue(brakeCtrl.onGpsSample(gpsSpeedKmh = 0, nowMillis = 33_000L).isBraking)
+        // Acceleration (+2 km/h) -> OFF immediately
+        assertFalse(brakeCtrl.onGpsSample(gpsSpeedKmh = 3, nowMillis = 33_500L).isBraking)
+
+        // 4. Turn Signals — Priority 1 (Canbus) -> Priority 2 (OBD2/GPS Speed >= 6 km/h + >= 12° delta, cancels < 4° for 1.5s)
+        val turnCtrl = com.example.data.telemetry.AutoTurnSignalController()
+        // Below 6 km/h -> stays NONE even if heading rotates
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 0f, speedKmh = 3, nowMillis = 1_000L))
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 20f, speedKmh = 3, nowMillis = 1_500L))
+
+        // Sustained >= 12° right turn across 360° wrap-around at >= 6 km/h -> RIGHT
+        turnCtrl.reset()
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 352f, speedKmh = 25, nowMillis = 10_000L))
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 358f, speedKmh = 25, nowMillis = 10_400L))
+        assertEquals(TurnSignalState.RIGHT, turnCtrl.onHeadingSample(headingDeg = 6f, speedKmh = 25, nowMillis = 10_800L))
+        // Stays ON while heading stable for < 1.5s
+        assertEquals(TurnSignalState.RIGHT, turnCtrl.onHeadingSample(headingDeg = 7f, speedKmh = 25, nowMillis = 11_800L))
+        // Cancels cleanly once heading stays within < 4° for >= 1.5s
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 8f, speedKmh = 25, nowMillis = 12_400L))
+
+        // Sustained >= 12° left turn -> LEFT
+        assertEquals(TurnSignalState.NONE, turnCtrl.onHeadingSample(headingDeg = 2f, speedKmh = 18, nowMillis = 13_000L))
+        assertEquals(TurnSignalState.LEFT, turnCtrl.onHeadingSample(headingDeg = 354f, speedKmh = 18, nowMillis = 13_500L))
+        // Stability timer tick cancels after 1.5s
+        assertEquals(TurnSignalState.NONE, turnCtrl.tickStabilityCheck(nowMillis = 15_100L))
+
+        // Canbus turn signal overrides auto-turn in resolveEffectiveTurnSignal
+        val canbusTurn = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = false,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.LEFT,
+            hasReceivedCanbusSignal = true,
+            canbusSourceLabelAr = "كانبس الشاشة",
+            obdTurnSignalSyncEnabled = false,
+            isObdConnected = true,
+            obdTurnSignal = null,
+            gpsTurnSignal = TurnSignalState.RIGHT,
+            autoTurnSourceLabelAr = "OBD2 → GPS"
+        )
+        assertEquals(TurnSignalState.LEFT, canbusTurn.turnSignal)
+
+        val autoTurnObdLabel = com.example.data.telemetry.resolveEffectiveTurnSignal(
+            isManualHazardOn = false,
+            canbusListenerEnabled = true,
+            canbusTurnSignal = TurnSignalState.NONE,
+            hasReceivedCanbusSignal = false,
+            canbusSourceLabelAr = "كانبس الشاشة",
+            obdTurnSignalSyncEnabled = false,
+            isObdConnected = true,
+            obdTurnSignal = null,
+            gpsTurnSignal = TurnSignalState.RIGHT,
+            autoTurnSourceLabelAr = "OBD2 → GPS"
+        )
+        assertEquals(TurnSignalState.RIGHT, autoTurnObdLabel.turnSignal)
+        assertEquals("OBD2 → GPS", autoTurnObdLabel.activeSourceAr)
+    }
 }
+
 
 
 
