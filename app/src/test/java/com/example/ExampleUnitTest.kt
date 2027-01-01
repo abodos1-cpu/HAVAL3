@@ -4227,7 +4227,138 @@ class ExampleUnitTest {
         assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("مصدر الانوار"))
         assertTrue(SettingsCardKey.OBD2_CONNECTION in SettingsSearchHelper.matchingCardKeys("كانبس"))
     }
+
+    @Test
+    fun havalH9Obd2PrecisionFixesWork() {
+        // 1. Speedometer (010D): strict "410D" parsing, ignores headers/length, 0..250 km/h, freshness fallback
+        assertEquals(90, com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("7E8 03 41 0D 5A >"))
+        assertEquals(0, com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("7E803410D00>"))
+        assertEquals(100, com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("7E903410D32\r\n7E803410D64\r\n>"))
+        assertNull(com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("7E8 03 41 0D FB >")) // 251 > 250
+        assertNull(com.example.data.telemetry.parseVehicleSpeedKmhFromRaw("NO DATA"))
+
+        val now = System.currentTimeMillis()
+        val freshSnap = com.example.data.telemetry.ObdLiveSnapshot(
+            status = com.example.data.telemetry.ObdConnectionStatus.CONNECTED,
+            speedKmh = 84,
+            lastSpeedMillis = now - 400L
+        )
+        val staleSnap = com.example.data.telemetry.ObdLiveSnapshot(
+            status = com.example.data.telemetry.ObdConnectionStatus.CONNECTED,
+            speedKmh = 84,
+            lastSpeedMillis = now - 3200L
+        )
+        assertTrue(freshSnap.hasFreshObdSpeed)
+        assertFalse(staleSnap.hasFreshObdSpeed)
+
+        // Fresh OBD uses calibrated OBD speed; stale OBD immediately falls back to GPS (never freezes)
+        assertEquals(
+            84,
+            com.example.data.telemetry.resolveEffectiveCockpitSpeedKmh(
+                hasFreshObdSpeed = true,
+                obdRawSpeedKmh = 84,
+                calibrationPercent = 0f,
+                calibrationOffsetKmh = 0,
+                stabilizedGpsSpeedKmh = 62
+            )
+        )
+        assertEquals(
+            62,
+            com.example.data.telemetry.resolveEffectiveCockpitSpeedKmh(
+                hasFreshObdSpeed = false,
+                obdRawSpeedKmh = 84,
+                calibrationPercent = 0f,
+                calibrationOffsetKmh = 0,
+                stabilizedGpsSpeedKmh = 62
+            )
+        )
+
+        // 2. Engine Coolant (0105): prefers 7E8 ECM over 7E9, -40..140 range, >20°C anti-spike filter
+        assertEquals(
+            90,
+            com.example.data.telemetry.parseEngineCoolantTempCFromRaw("7E903410596\r\n7E803410582\r\n>")
+        )
+        assertNull(com.example.data.telemetry.parseEngineCoolantTempCFromRaw("7E8 03 41 05 B5 >")) // 181-40=141 > 140
+        val coolantFilter = com.example.data.telemetry.EngineCoolantTempFilter()
+        assertEquals(90, coolantFilter.accept(90))
+        assertEquals(92, coolantFilter.accept(92))
+        assertNull(coolantFilter.accept(132)) // Single-tick +40°C spike rejected
+        assertEquals(93, coolantFilter.accept(93)) // Normal reading resumes smoothly
+        assertNull(coolantFilter.accept(122)) // First sample of real large jump held pending
+        assertEquals(124, coolantFilter.accept(124)) // Second consecutive matching sample accepted
+
+        // 3. Gearbox ATF: verified 2022 Haval H9 ATSH 7E1 -> 220109 ("7E9046201096B" -> 67°C)
+        assertEquals(67, com.example.data.telemetry.parseHavalH9Gearbox220109("7E9046201096B"))
+        assertEquals(67, com.example.data.telemetry.parseHavalH9Gearbox220109("7E9 04 62 01 09 6B\r\n>"))
+        assertEquals(67, com.example.data.telemetry.parseGearboxTempCFromRaw("7E9046201096B"))
+        assertNull(com.example.data.telemetry.parseHavalH9Gearbox220109("7E9037F2231"))
+        assertNull(com.example.data.telemetry.parseHavalH9Gearbox220109("7E904620109FF")) // 215 > 160
+        assertNull(com.example.data.telemetry.parseHavalH9Gearbox220109("7E90462010905")) // -35 < -20
+
+        // 4. TPMS (76C -> 7AC): TesterPresent, ISO-TP multi-frame 7AC reassembly, scalings & probes
+        assertTrue(com.example.data.telemetry.isPositiveTpms76cTesterPresent("7AC 02 7E 00 >"))
+        assertFalse(com.example.data.telemetry.isPositiveTpms76cTesterPresent("NO DATA"))
+
+        val isoTpMultiFrameRaw = """
+            7AC 10 0B 62 FD 01 B0 B1 AF
+            7AC 21 B0 48 49 47 48 00 00
+            >
+        """.trimIndent()
+        val reassembled = parseElmHexBytes(isoTpMultiFrameRaw)
+        assertEquals(listOf(0x62, 0xFD, 0x01, 0xB0, 0xB1, 0xAF, 0xB0, 0x48, 0x49, 0x47, 0x48), reassembled)
+
+        val payload1373 = com.example.data.telemetry.extractTpms76cPositivePayload(isoTpMultiFrameRaw, "22FD01")
+        assertNotNull(payload1373)
+        val detected1373 = com.example.data.telemetry.autoDetectTpms76cReading(payload1373!!)
+        assertNotNull(detected1373)
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.KPA_1_373, detected1373!!.first)
+        assertEquals(35, detected1373.second.flPsi)
+        assertEquals(32, detected1373.second.flTempC)
+
+        // Direct PSI, 2.0 kPa, 2.5 kPa, 2-byte BE kPa, 2-byte BE 0.1 bar & rejection of 0x00/0xFF
+        val direct = com.example.data.telemetry.autoDetectTpms76cReading(listOf(35, 36, 34, 35))
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.DIRECT_PSI, direct?.first)
+        assertEquals(35, direct?.second?.flPsi)
+
+        val kpa20 = com.example.data.telemetry.autoDetectTpms76cReading(listOf(120, 121, 119, 120))
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.KPA_2_0, kpa20?.first)
+        assertEquals(35, kpa20?.second?.flPsi)
+
+        val kpa25 = com.example.data.telemetry.autoDetectTpms76cReading(listOf(96, 97, 95, 96))
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.KPA_2_5, kpa25?.first)
+        assertEquals(35, kpa25?.second?.flPsi)
+
+        val beKpa = com.example.data.telemetry.autoDetectTpms76cReading(
+            listOf(0x00, 0xF0, 0x00, 0xF2, 0x00, 0xEE, 0x00, 0xF0)
+        )
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.U16_BE_KPA, beKpa?.first)
+        assertEquals(35, beKpa?.second?.flPsi)
+
+        val beDeciBar = com.example.data.telemetry.autoDetectTpms76cReading(
+            listOf(0x00, 0x18, 0x00, 0x18, 0x00, 0x17, 0x00, 0x18)
+        )
+        assertEquals(com.example.data.telemetry.Tpms76cScaleMode.U16_BE_DECI_BAR, beDeciBar?.first)
+        assertEquals(35, beDeciBar?.second?.flPsi)
+
+        assertNull(com.example.data.telemetry.autoDetectTpms76cReading(listOf(0x23, 0x00, 0x22, 0x23)))
+        assertNull(com.example.data.telemetry.autoDetectTpms76cReading(listOf(0x23, 0xFF, 0x22, 0x23)))
+
+        // Verify exact TPMS discovery probe coverage
+        val p1 = com.example.data.telemetry.buildTpms76cPhase1Probes()
+        assertTrue("220100" in p1 && "22012F" in p1)
+        assertTrue("221000" in p1 && "22102F" in p1)
+        assertTrue("22C000" in p1 && "22C02F" in p1)
+        assertTrue("22D000" in p1 && "22D02F" in p1)
+        assertTrue("22F000" in p1 && "22F02F" in p1)
+        assertTrue("22FD00" in p1 && "22FD3F" in p1)
+        assertTrue("2101" in p1 && "2120" in p1)
+
+        val p2 = com.example.data.telemetry.buildTpms76cPhase2ExtendedProbes()
+        assertTrue("220100" in p2 && "22011F" in p2)
+        assertTrue("22FD00" in p2 && "22FD2F" in p2)
+    }
 }
+
 
 
 

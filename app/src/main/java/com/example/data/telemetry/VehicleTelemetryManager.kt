@@ -396,6 +396,29 @@ fun computeCalibratedSpeedKmh(
         .coerceAtLeast(0)
 }
 
+/**
+ * Resolves the active cockpit speedometer reading from OBD-II and GPS sources:
+ * - Uses calibrated OBD-II speed ONLY when [hasFreshObdSpeed] is true and [obdRawSpeedKmh] is non-null.
+ * - NEVER freezes speed simply because OBD-II is connected: immediately falls back to GPS speed
+ *   ([stabilizedGpsSpeedKmh]) whenever fresh `010D` frames are unavailable or stale (>= 2500ms).
+ */
+fun resolveEffectiveCockpitSpeedKmh(
+    hasFreshObdSpeed: Boolean,
+    obdRawSpeedKmh: Int?,
+    calibrationPercent: Float,
+    calibrationOffsetKmh: Int,
+    stabilizedGpsSpeedKmh: Int
+): Int {
+    if (hasFreshObdSpeed && obdRawSpeedKmh != null) {
+        return computeCalibratedSpeedKmh(
+            rawSpeedKmh = obdRawSpeedKmh,
+            calibrationPercent = calibrationPercent,
+            calibrationOffsetKmh = calibrationOffsetKmh
+        )
+    }
+    return stabilizedGpsSpeedKmh.coerceAtLeast(0)
+}
+
 class VehicleTelemetryManager(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -465,6 +488,16 @@ class VehicleTelemetryManager(
     private var speedCalibrationOffsetKmh: Int = 0
     @Volatile
     private var lastRawObdSpeedKmh: Int? = null
+    @Volatile
+    private var lastObdSpeedMillis: Long = 0L
+    @Volatile
+    private var latestStabilizedGpsSpeedKmh: Int = 0
+
+    private fun isObdSpeedFreshNow(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val raw = lastRawObdSpeedKmh ?: return false
+        val ts = lastObdSpeedMillis
+        return _state.value.isObdConnected && raw >= 0 && ts > 0L && (nowMillis - ts) < 2500L
+    }
     private var lastCompassUiEmitMillis = 0L
     private var lastTiltUiEmitMillis = 0L
     private var lastBarometerUiEmitMillis = 0L
@@ -1283,13 +1316,15 @@ class VehicleTelemetryManager(
             heldTurnSignal = TurnSignalState.NONE
         }
 
+        val obdSpeedFresh = isObdSpeedFreshNow(now)
         if (isPrecisionProvider) {
+            latestStabilizedGpsSpeedKmh = stabilizedSpeedKmh
             lastGpsDynamicsSpeedKmh = stabilizedSpeedKmh
             if (movementBearing != null) {
                 lastGpsDynamicsBearingDeg = movementBearing
             }
             lastGpsDynamicsTimeMillis = now
-            if (!_state.value.isObdConnected) {
+            if (!obdSpeedFresh) {
                 val preciseSpeedKmh = if (location.hasSpeed() && location.speed >= 0f) {
                     (location.speed * 3.6f).coerceIn(0f, 220f)
                 } else {
@@ -1366,7 +1401,8 @@ class VehicleTelemetryManager(
                     gpsTurnSignal = heldTurnSignal
                 )
                 current.copy(
-                    speedKmh = if (current.isObdConnected) current.speedKmh else stabilizedSpeedKmh,
+                    speedKmh = if (obdSpeedFresh) current.speedKmh else stabilizedSpeedKmh,
+                    rawObdSpeedKmh = if (obdSpeedFresh) lastRawObdSpeedKmh else null,
                     rpm = if (current.isObdConnected) current.rpm else computedRpm,
                     compassBearingDeg = updatedBearing,
                     hasLiveCompassSensor = current.hasLiveCompassSensor || movementBearing != null,
@@ -1408,8 +1444,9 @@ class VehicleTelemetryManager(
         speedCalibrationPercent = safePercent
         speedCalibrationOffsetKmh = safeOffset
         val rawSpeed = lastRawObdSpeedKmh
+        val obdSpeedFresh = isObdSpeedFreshNow()
         _state.update { current ->
-            if (!current.isDemoSimulationActive && current.isObdConnected && rawSpeed != null) {
+            if (!current.isDemoSimulationActive && obdSpeedFresh && rawSpeed != null) {
                 current.copy(
                     speedKmh = computeCalibratedSpeedKmh(rawSpeed, safePercent, safeOffset),
                     rawObdSpeedKmh = rawSpeed
@@ -1421,16 +1458,19 @@ class VehicleTelemetryManager(
     }
 
     fun applyObdSnapshot(snapshot: ObdLiveSnapshot) {
-        if (snapshot.isConnected && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
+        val hasFreshSpeed = snapshot.hasFreshObdSpeed
+        if (hasFreshSpeed && snapshot.speedKmh != null && !_state.value.isDemoSimulationActive) {
             updateLongitudinalAccelSample(snapshot.speedKmh.toFloat(), System.currentTimeMillis(), fromObd = true)
         }
         if (!snapshot.isConnected) {
             lastRawObdSpeedKmh = null
+            lastObdSpeedMillis = 0L
             latestObdHeadlightsOn = null
             latestObdTurnSignal = null
         } else {
-            if (snapshot.speedKmh != null) {
+            if (hasFreshSpeed && snapshot.speedKmh != null) {
                 lastRawObdSpeedKmh = snapshot.speedKmh
+                lastObdSpeedMillis = snapshot.lastSpeedMillis
             }
             latestObdHeadlightsOn = snapshot.obdHeadlightsOn
             latestObdTurnSignal = snapshot.obdTurnSignal
@@ -1460,7 +1500,7 @@ class VehicleTelemetryManager(
             if (current.isDemoSimulationActive) {
                 return@update current.copy(
                     isObdConnected = snapshot.isConnected,
-                    rawObdSpeedKmh = if (snapshot.isConnected) snapshot.speedKmh ?: lastRawObdSpeedKmh else null,
+                    rawObdSpeedKmh = if (hasFreshSpeed) snapshot.speedKmh else null,
                     obdHeadlightsOn = latestObdHeadlightsOn,
                     obdTurnSignal = latestObdTurnSignal,
                     effectiveHeadlightsOn = resolvedLights.headlightsOn,
@@ -1473,8 +1513,10 @@ class VehicleTelemetryManager(
                 )
             }
             if (!snapshot.isConnected) {
+                val gpsFallbackSpeed = if (current.hasGpsLock) latestStabilizedGpsSpeedKmh else current.speedKmh
                 current.copy(
                     isObdConnected = false,
+                    speedKmh = gpsFallbackSpeed,
                     rawObdSpeedKmh = null,
                     obdHeadlightsOn = null,
                     obdTurnSignal = null,
@@ -1489,14 +1531,14 @@ class VehicleTelemetryManager(
                 )
             } else {
                 val tpms = snapshot.tpmsReading
-                val effectiveRawSpeed = snapshot.speedKmh ?: lastRawObdSpeedKmh
-                val calibratedSpeed = effectiveRawSpeed?.let { raw ->
-                    computeCalibratedSpeedKmh(
-                        rawSpeedKmh = raw,
-                        calibrationPercent = speedCalibrationPercent,
-                        calibrationOffsetKmh = speedCalibrationOffsetKmh
-                    )
-                }
+                val gpsFallbackSpeed = if (current.hasGpsLock) latestStabilizedGpsSpeedKmh else current.speedKmh
+                val effectiveSpeedKmh = resolveEffectiveCockpitSpeedKmh(
+                    hasFreshObdSpeed = hasFreshSpeed,
+                    obdRawSpeedKmh = snapshot.speedKmh,
+                    calibrationPercent = speedCalibrationPercent,
+                    calibrationOffsetKmh = speedCalibrationOffsetKmh,
+                    stabilizedGpsSpeedKmh = gpsFallbackSpeed
+                )
                 current.copy(
                     isObdConnected = true,
                     obdStatusLabelAr = "OBD مباشر • ${snapshot.connectedDeviceName ?: "كمبيوتر السيارة"}",
@@ -1509,14 +1551,14 @@ class VehicleTelemetryManager(
                     activeHeadlightsSourceAr = resolvedLights.activeSourceAr,
                     turnSignal = resolvedTurn.turnSignal,
                     activeTurnSignalSourceAr = resolvedTurn.activeSourceAr,
-                    speedKmh = calibratedSpeed ?: current.speedKmh,
-                    rawObdSpeedKmh = effectiveRawSpeed,
+                    speedKmh = effectiveSpeedKmh,
+                    rawObdSpeedKmh = if (hasFreshSpeed) snapshot.speedKmh else null,
                     rpm = snapshot.rpm ?: current.rpm,
                     engineTempC = snapshot.engineTempC ?: current.engineTempC,
                     gearboxTempC = snapshot.gearboxTempC ?: current.gearboxTempC,
                     batteryVolts = snapshot.batteryVolts ?: current.batteryVolts,
                     fuelPercent = snapshot.fuelPercent ?: current.fuelPercent,
-                    gear = if ((effectiveRawSpeed ?: current.speedKmh) > 1 && current.gear == DriveGear.PARK) {
+                    gear = if (effectiveSpeedKmh > 1 && current.gear == DriveGear.PARK) {
                         DriveGear.DRIVE
                     } else {
                         current.gear
