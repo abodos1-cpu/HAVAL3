@@ -189,6 +189,47 @@ const val HAVAL_H9_TPMS_RX_HEADER = "7AC"
 const val PREFS_OBD_TPMS_76C_NAME = "haval_obd_tpms_prefs"
 const val PREF_KEY_TPMS_76C_DID = "haval_tpms_76c_did"
 const val PREF_KEY_TPMS_76C_SCALE = "haval_tpms_76c_scale"
+const val PREFS_OBD_TRANSPORT_CACHE_NAME = "haval_obd_transport_cache"
+const val PREF_KEY_LAST_WORKING_ADDRESS = "last_working_obd_address"
+const val PREF_KEY_LAST_WORKING_TRANSPORT = "last_working_obd_transport"
+
+enum class VehicleGearboxBrandProfile(
+    val id: String,
+    val labelAr: String,
+    val txHeader: String,
+    val candidatePids: List<String>
+) {
+    HAVAL_GWM(
+        id = "haval_gwm",
+        labelAr = "هافال / GWM",
+        txHeader = "7E1",
+        candidatePids = listOf("220109")
+    ),
+    TOYOTA_LEXUS(
+        id = "toyota_lexus",
+        labelAr = "تويوتا / لكزس",
+        txHeader = "7E0",
+        candidatePids = listOf("2182", "221627")
+    ),
+    NISSAN_INFINITI(
+        id = "nissan_infiniti",
+        labelAr = "نيسان / إنفينيتي",
+        txHeader = "7E1",
+        candidatePids = listOf("221119", "2101")
+    ),
+    HYUNDAI_KIA(
+        id = "hyundai_kia",
+        labelAr = "هيونداي / كيا",
+        txHeader = "7E1",
+        candidatePids = listOf("2102", "220101")
+    ),
+    FORD_GM_GENERIC(
+        id = "ford_gm_generic",
+        labelAr = "فورد / جنرال موتورز / عام",
+        txHeader = "7E1",
+        candidatePids = listOf("221E1C", "221940", "01FE")
+    )
+}
 
 enum class Tpms76cScaleMode(val id: String) {
     DIRECT_PSI("direct_psi"),
@@ -210,6 +251,8 @@ data class ObdLiveSnapshot(
     val connectedDeviceName: String? = null,
     val connectedAddress: String? = null,
     val chipIdentifier: String? = null,
+    val detectedVin: String? = null,
+    val gearboxBrandProfile: VehicleGearboxBrandProfile = VehicleGearboxBrandProfile.FORD_GM_GENERIC,
     val speedKmh: Int? = null,
     val rpm: Int? = null,
     val throttlePercent: Int? = null,
@@ -289,26 +332,67 @@ fun isLikelyObdDeviceName(name: String?): Boolean {
     val n = name?.trim()?.lowercase(Locale.US) ?: return false
     if (n.isEmpty()) return false
     val keywords = listOf(
-        "obd", "elm", "vlinker", "vgate", "icar", "veepeak", "konnwei",
-        "obdlink", "bafx", "carista", "foxwell", "launch", "thinkdiag",
+        "obd", "elm", "vlinker", "v-link", "ios-vlink", "vgate", "icar", "veepeak", "konnwei",
+        "obdlink", "bafx", "carista", "foxwell", "launch", "thinkdiag", "chx",
         "scan", "canbus", "gwm", "haval", "ancel", "viecar", "kw90"
     )
     return keywords.any { n.contains(it) }
 }
 
+/**
+ * Classifies any OBD-II adapter into its optimal primary transport:
+ * - Wi-Fi TCP: IPv4 address (`192.168.x.x`) or `"wifi"` / `"wi-fi"`
+ * - BLE 4.0/5.0 GATT: `VEEPEAK`, `BLE`, `IOS-VLINK`, `CARISTA`, `VGATE` BLE / `ICAR PRO`
+ * - Classic SPP (VLINKER/OBDLINK): `VLINKER` (non-BLE), `OBDLINK`, `STPX`, `MX+`
+ * - Classic SPP (ELM327): `KONNWEI`, `OBDII`, `ELM327`, `V-LINK`, `CHX`, and generic SPP adapters
+ */
 fun detectObdAdapterProfile(deviceName: String?, address: String? = null): ObdAdapterType {
     val n = deviceName?.trim()?.lowercase(Locale.US).orEmpty()
     val addr = address?.trim()?.lowercase(Locale.US).orEmpty()
     if (addr.contains(".") || n.contains("wifi") || n.contains("wi-fi")) {
         return ObdAdapterType.WIFI_TCP
     }
+    val isExplicitBle = n.contains("ble") ||
+        n.contains("veepeak") ||
+        n.contains("ios-vlink") ||
+        n.contains("ios") ||
+        n.contains("carista") ||
+        n.contains("icar pro") ||
+        (n.contains("vgate") && (n.contains("4.0") || n.contains("5.0") || (!n.contains("spp") && !n.contains("classic") && !n.contains("bt") && !n.contains("android"))))
+    if (isExplicitBle) {
+        return ObdAdapterType.BLE_GATT
+    }
     return when {
         n.contains("vlinker") || n.contains("obdlink") || n.contains("stpx") || n.contains("mx+") ->
             ObdAdapterType.VLINKER_OBDLINK
-        n.contains("ble") || n.contains("veepeak") || n.contains("ios") || n.contains("icar pro") ->
-            ObdAdapterType.BLE_GATT
         else -> ObdAdapterType.ELM327_V15
     }
+}
+
+/**
+ * Resolves the primary adapter transport for `AUTO_SMART`, immediately reusing the last working
+ * `(address, resolvedTransportType)` saved in `SharedPreferences` for <2s reconnect with zero guessing.
+ */
+fun resolveSmartAdapterRoute(
+    deviceName: String?,
+    address: String?,
+    requestedType: ObdAdapterType,
+    cachedAddress: String?,
+    cachedTransportType: ObdAdapterType?
+): ObdAdapterType {
+    if (requestedType != ObdAdapterType.AUTO_SMART) {
+        return requestedType
+    }
+    val cleanAddr = address?.trim().orEmpty()
+    if (cleanAddr.isNotEmpty() &&
+        !cachedAddress.isNullOrBlank() &&
+        cleanAddr.equals(cachedAddress.trim(), ignoreCase = true) &&
+        cachedTransportType != null &&
+        cachedTransportType != ObdAdapterType.AUTO_SMART
+    ) {
+        return cachedTransportType
+    }
+    return detectObdAdapterProfile(deviceName, cleanAddr)
 }
 
 private fun stripElmStatusTokens(rawResponse: String): String {
@@ -387,8 +471,13 @@ fun parseElmHexBytes(rawResponse: String): List<Int> {
 
         var bodyHex = hexOnly
         var hadCanHeader = false
-        // Strip 3-char 11-bit CAN response header (e.g., 7E8, 7E9, 750, 748, 726, 7AC) when total length is odd
-        if (bodyHex.length >= 7 && bodyHex.length % 2 == 1 && bodyHex[0] == '7') {
+        // Strip 8-char 29-bit CAN response header (e.g., 18DAF110, 18DAF111) or 3-char 11-bit CAN header (7E8/7E9/7AC)
+        if (bodyHex.length >= 12 && bodyHex.length % 2 == 0 &&
+            (bodyHex.startsWith("18DA") || bodyHex.startsWith("18DB"))
+        ) {
+            bodyHex = bodyHex.drop(8)
+            hadCanHeader = true
+        } else if (bodyHex.length >= 7 && bodyHex.length % 2 == 1 && bodyHex[0] == '7') {
             bodyHex = bodyHex.drop(3)
             hadCanHeader = true
         }
@@ -755,6 +844,145 @@ fun parseGearboxTempCFromRaw(rawResponse: String): Int? {
  * - 2-byte encoding: ((A * 256 + B) / 10) - 40
  * Strictly validates the realistic ATF temperature range (-20..160°C) and rejects 7F negative frames.
  */
+/**
+ * Parses Mode 09 PID 02 (`0902`) Vehicle Identification Number (VIN) from raw ELM327 text.
+ * Supports 11-bit CAN ISO-TP (`7E8 10 14 49 02 01 ...` + `21`/`22`), 29-bit CAN (`18DAF110 ...`),
+ * numbered multi-frame (`0: 49 02 ...`), and older ISO 9141/KWP2000 multi-line `49 02 01..05` replies.
+ */
+fun parseVinFrom0902Raw(rawResponse: String?): String? {
+    if (rawResponse.isNullOrBlank()) return null
+
+    fun extractAsciiVin(payloadBytes: List<Int>): String? {
+        val sb = StringBuilder(17)
+        for (b in payloadBytes) {
+            if (b == 0x00) continue
+            val c = b.toChar()
+            if (c in '0'..'9' || c in 'A'..'Z') {
+                sb.append(c)
+                if (sb.length == 17) break
+            }
+        }
+        return sb.toString().takeIf { it.length == 17 }
+    }
+
+    // Path 1: ISO-TP / CAN multi-frame (11-bit or 29-bit) or ATH0 numbered multi-frame
+    val bytes = parseElmHexBytes(rawResponse)
+    if (bytes.size >= 5 && !isNegativeUdsResponse(bytes)) {
+        val idx = findPidPairIndex(bytes, 0x49, 0x02)
+        if (idx != null) {
+            val startIdx = if (bytes.getOrNull(idx + 2) in 0x01..0x05) idx + 3 else idx + 2
+            extractAsciiVin(bytes.drop(startIdx))?.let { return it }
+        }
+    }
+
+    // Path 2: Legacy ISO 9141 / KWP2000 / J1850 per-line frames (`... 49 02 01 D0 D1 D2 D3 [CS]`)
+    val cleaned = stripElmStatusTokens(rawResponse)
+    val kwpPayload = mutableListOf<Int>()
+    for (line in cleaned.lines()) {
+        val compact = line.filter { it in '0'..'9' || it in 'A'..'F' }
+        val pos = compact.indexOf("4902")
+        if (pos < 0 || pos + 6 > compact.length) continue
+        val tailHex = compact.substring(pos + 6) // skip 49 02 <frameIdx>
+        val usableHex = if (tailHex.length % 2 == 1) tailHex.dropLast(1) else tailHex
+        val lineBytes = decodeHexPairs(usableHex)
+        if (lineBytes.isEmpty()) continue
+        // ISO 9141/KWP frames typically carry 4 data bytes + 1 trailing checksum byte
+        val dataBytes = if (lineBytes.size == 5) lineBytes.take(4) else lineBytes
+        kwpPayload.addAll(dataBytes)
+    }
+    return extractAsciiVin(kwpPayload)
+}
+
+/**
+ * Auto-selects the multi-brand Gearbox / ATF temperature profile from the VIN World Manufacturer Identifier (WMI):
+ * - Haval / GWM (`LGW`, `LGX`): `ATSH 7E1` -> `220109` (`A - 40`, no `10 03`, no `ATCRA`)
+ * - Toyota / Lexus (`JT`, `2T`, `4T`, `5T`): `ATSH 7E0` -> `2182` / `221627`
+ * - Nissan / Infiniti (`JN`, `1N`, `5N`): `ATSH 7E1` -> `221119` / `2101`
+ * - Hyundai / Kia (`KM`, `KN`): `ATSH 7E1` -> `2102` / `220101`
+ * - Ford / GM / Generic: `ATSH 7E1` -> `221E1C` / `221940` / `01FE`
+ */
+fun resolveGearboxBrandProfileFromVin(vin: String?): VehicleGearboxBrandProfile {
+    val clean = vin?.trim()?.uppercase(Locale.US).orEmpty()
+    if (clean.length < 2) return VehicleGearboxBrandProfile.FORD_GM_GENERIC
+    return when {
+        clean.startsWith("LGW") || clean.startsWith("LGX") -> VehicleGearboxBrandProfile.HAVAL_GWM
+        clean.startsWith("JT") || clean.startsWith("2T") || clean.startsWith("4T") || clean.startsWith("5T") ->
+            VehicleGearboxBrandProfile.TOYOTA_LEXUS
+        clean.startsWith("JN") || clean.startsWith("1N") || clean.startsWith("5N") ->
+            VehicleGearboxBrandProfile.NISSAN_INFINITI
+        clean.startsWith("KM") || clean.startsWith("KN") ->
+            VehicleGearboxBrandProfile.HYUNDAI_KIA
+        else -> VehicleGearboxBrandProfile.FORD_GM_GENERIC
+    }
+}
+
+/**
+ * Parses Mode 21 (`61 XX ...`) Gearbox / ATF temperature responses used by Toyota (`2182`),
+ * Nissan (`2101`), and Hyundai/Kia (`2102`). Validates realistic range `-20..160°C` and rejects `7F`.
+ */
+fun parseMode21GearboxTempC(bytes: List<Int>, expectedPidByte: Int): Int? {
+    if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
+    val idx = findPidPairIndex(bytes, 0x61, expectedPidByte) ?: return null
+    val a = bytes.getOrNull(idx + 2) ?: return null
+    val b = bytes.getOrNull(idx + 3)
+    if (b != null) {
+        val twoByteTemp = ((a * 256 + b) / 10) - 40
+        if (twoByteTemp in -20..160) return twoByteTemp
+    }
+    val oneByteTemp = a - 40
+    return oneByteTemp.takeIf { it in -20..160 }
+}
+
+/**
+ * Parses Gearbox / ATF temperature for any supported brand profile and PID (`220109`, `2182`,
+ * `221627`, `221119`, `2101`, `2102`, `220101`, `221E1C`, `221940`, `01FE`), ensuring strict
+ * positive-response matching and realistic `-20..160°C` bounds.
+ */
+fun parseGearboxTempForProfile(
+    rawResponse: String,
+    pid: String,
+    profile: VehicleGearboxBrandProfile
+): Int? {
+    if (rawResponse.isBlank()) return null
+    val cleanPid = pid.trim().uppercase(Locale.US)
+    if (profile == VehicleGearboxBrandProfile.HAVAL_GWM || cleanPid == HAVAL_H9_PRIMARY_TCU_PID) {
+        return parseHavalH9Gearbox220109(rawResponse)
+    }
+
+    val sanitized = sanitizeObdRawHexResponse(rawResponse)
+    if (sanitized.isBlank()) return null
+    val bytes = parseElmHexBytes(sanitized)
+    if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
+
+    return when {
+        cleanPid.startsWith("21") && cleanPid.length == 4 -> {
+            val pidByte = cleanPid.substring(2, 4).toIntOrNull(16) ?: return null
+            parseMode21GearboxTempC(bytes, pidByte)
+        }
+        cleanPid.startsWith("22") && cleanPid.length == 6 -> {
+            val didHi = cleanPid.substring(2, 4).toIntOrNull(16) ?: return null
+            val didLo = cleanPid.substring(4, 6).toIntOrNull(16) ?: return null
+            var matchIdx: Int? = null
+            for (i in 0 until bytes.size - 2) {
+                if (bytes[i] == 0x62 && bytes[i + 1] == didHi && bytes[i + 2] == didLo) {
+                    matchIdx = i
+                    break
+                }
+            }
+            val idx = matchIdx ?: return null
+            val a = bytes.getOrNull(idx + 3) ?: return null
+            val b = bytes.getOrNull(idx + 4)
+            if (b != null) {
+                val twoByteTemp = ((a * 256 + b) / 10) - 40
+                if (twoByteTemp in -20..160) return twoByteTemp
+            }
+            (a - 40).takeIf { it in -20..160 }
+        }
+        cleanPid == "01FE" -> parseGearboxTempC(bytes)
+        else -> parseGearboxTempC(bytes)
+    }
+}
+
 fun parseGearboxTempC(bytes: List<Int>): Int? {
     if (bytes.isEmpty() || isNegativeUdsResponse(bytes)) return null
     val udsIdx = findUdsDidIndex(bytes)
@@ -1506,9 +1734,43 @@ class Obd2Manager(
     private var cachedTpms76cDid: String? = null
     @Volatile
     private var cachedTpms76cScale: Tpms76cScaleMode? = null
+    @Volatile
+    private var lastWorkingAddress: String? = null
+    @Volatile
+    private var lastWorkingTransportType: ObdAdapterType? = null
 
     init {
         loadCachedTpms76cBinding()
+        loadLastWorkingTransportCache()
+    }
+
+    private fun loadLastWorkingTransportCache() {
+        runCatching {
+            val prefs = context.getSharedPreferences(PREFS_OBD_TRANSPORT_CACHE_NAME, Context.MODE_PRIVATE)
+            val savedAddr = prefs.getString(PREF_KEY_LAST_WORKING_ADDRESS, null)?.trim()
+            val savedTransportId = prefs.getString(PREF_KEY_LAST_WORKING_TRANSPORT, null)?.trim()
+            if (!savedAddr.isNullOrBlank() && !savedTransportId.isNullOrBlank()) {
+                val parsedType = ObdAdapterType.fromId(savedTransportId)
+                if (parsedType != ObdAdapterType.AUTO_SMART) {
+                    lastWorkingAddress = savedAddr
+                    lastWorkingTransportType = parsedType
+                }
+            }
+        }
+    }
+
+    private fun saveLastWorkingTransportCache(address: String, resolvedType: ObdAdapterType) {
+        val cleanAddr = address.trim()
+        if (cleanAddr.isBlank() || resolvedType == ObdAdapterType.AUTO_SMART) return
+        lastWorkingAddress = cleanAddr
+        lastWorkingTransportType = resolvedType
+        runCatching {
+            context.getSharedPreferences(PREFS_OBD_TRANSPORT_CACHE_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(PREF_KEY_LAST_WORKING_ADDRESS, cleanAddr)
+                .putString(PREF_KEY_LAST_WORKING_TRANSPORT, resolvedType.id)
+                .apply()
+        }
     }
 
     private fun loadCachedTpms76cBinding() {
@@ -1759,6 +2021,22 @@ class Obd2Manager(
             return
         }
 
+        // Fast-path: if AUTO_SMART and last working transport was Wi-Fi TCP, reconnect directly
+        val cachedAddr = lastWorkingAddress
+        if (preferredType == ObdAdapterType.AUTO_SMART &&
+            preferredAddress.isBlank() &&
+            lastWorkingTransportType == ObdAdapterType.WIFI_TCP &&
+            !cachedAddr.isNullOrBlank() &&
+            cachedAddr.contains(".")
+        ) {
+            val hostPart = cachedAddr.substringBefore(":")
+            val portPart = cachedAddr.substringAfter(":", wifiPort.toString()).toIntOrNull() ?: wifiPort
+            if (isValidObdWifiHost(hostPart)) {
+                connectWifi(hostPart, portPart)
+                return
+            }
+        }
+
         if (!hasBluetoothPermissions() || bluetoothAdapter?.isEnabled != true) {
             if (!silentIfNone) {
                 _snapshot.update {
@@ -1777,11 +2055,25 @@ class Obd2Manager(
             emptySet()
         }
 
-        val target = bonded.firstOrNull { preferredAddress.isNotBlank() && it.address == preferredAddress }
+        val target = bonded.firstOrNull { preferredAddress.isNotBlank() && it.address.equals(preferredAddress, ignoreCase = true) }
+            ?: bonded.firstOrNull { !cachedAddr.isNullOrBlank() && it.address.equals(cachedAddr, ignoreCase = true) }
             ?: bonded.firstOrNull { isLikelyObdDeviceName(safeDeviceName(it)) }
 
         if (target != null) {
             connectBluetoothDevice(target, preferredType)
+        } else if (!cachedAddr.isNullOrBlank() &&
+            !cachedAddr.contains(".") &&
+            lastWorkingTransportType == ObdAdapterType.BLE_GATT
+        ) {
+            // Reconnect directly to last working unbonded BLE 4.0/5.0 dongle by MAC address (<2s)
+            val bleDevice = try {
+                bluetoothAdapter?.getRemoteDevice(cachedAddr)
+            } catch (_: Exception) {
+                null
+            }
+            if (bleDevice != null) {
+                connectBluetoothDevice(bleDevice, ObdAdapterType.BLE_GATT)
+            }
         } else if (!silentIfNone) {
             _snapshot.update {
                 it.copy(
@@ -1798,7 +2090,9 @@ class Obd2Manager(
         reconnectAttemptCount = 0
         nextReconnectAllowedElapsedMs = 0L
         if (address.contains(".")) {
-            connectWifi(address, wifiPort)
+            val hostPart = address.substringBefore(":").trim()
+            val portPart = address.substringAfter(":", wifiPort.toString()).toIntOrNull() ?: wifiPort
+            connectWifi(hostPart, portPart)
             return
         }
         val dev = try {
@@ -1829,7 +2123,8 @@ class Obd2Manager(
         val transport = WifiTcpObdTransport(cleanHost, cleanPort)
         startSession(
             transport = transport,
-            fallbackBleTransport = null,
+            fallbackTransport = null,
+            fallbackAdapterType = null,
             deviceName = "Wi-Fi OBD ($cleanHost)",
             address = "$cleanHost:$cleanPort",
             adapterType = ObdAdapterType.WIFI_TCP
@@ -1840,24 +2135,39 @@ class Obd2Manager(
     private fun connectBluetoothDevice(device: BluetoothDevice, requestedType: ObdAdapterType) {
         if (!hasBluetoothPermissions()) return
         val devName = safeDeviceName(device) ?: "قطعة OBD"
-        val resolvedType = if (requestedType == ObdAdapterType.AUTO_SMART) {
-            detectObdAdapterProfile(devName, device.address)
-        } else {
-            requestedType
+        val resolvedType = resolveSmartAdapterRoute(
+            deviceName = devName,
+            address = device.address,
+            requestedType = requestedType,
+            cachedAddress = lastWorkingAddress,
+            cachedTransportType = lastWorkingTransportType
+        )
+        val isBonded = try {
+            device.bondState == BluetoothDevice.BOND_BONDED
+        } catch (_: Exception) {
+            false
         }
-        val primary: ObdTransport = if (resolvedType == ObdAdapterType.BLE_GATT) {
-            BleGattObdTransport(context, device)
+
+        val primary: ObdTransport
+        val fallback: ObdTransport?
+        val fallbackType: ObdAdapterType?
+        if (resolvedType == ObdAdapterType.BLE_GATT) {
+            // BLE 4.0/5.0 adapters: connect via BLE GATT first (with Classic SPP fallback if paired)
+            primary = BleGattObdTransport(context, device)
+            fallback = if (isBonded) ClassicBluetoothObdTransport(device, bluetoothAdapter) else null
+            fallbackType = if (isBonded) ObdAdapterType.ELM327_V15 else null
         } else {
-            ClassicBluetoothObdTransport(device, bluetoothAdapter)
+            // Classic SPP adapters: 3-tier RFCOMM open (Insecure -> Secure -> Channel 1),
+            // falling back to BLE GATT ONLY if all 3 Classic attempts fail.
+            primary = ClassicBluetoothObdTransport(device, bluetoothAdapter)
+            fallback = BleGattObdTransport(context, device)
+            fallbackType = ObdAdapterType.BLE_GATT
         }
-        // Only fall back to BLE GATT if Classic SPP fails all 3 RFCOMM attempts
-        val fallbackBle: ObdTransport? = if (resolvedType != ObdAdapterType.BLE_GATT) {
-            BleGattObdTransport(context, device)
-        } else null
 
         startSession(
             transport = primary,
-            fallbackBleTransport = fallbackBle,
+            fallbackTransport = fallback,
+            fallbackAdapterType = fallbackType,
             deviceName = devName,
             address = device.address,
             adapterType = resolvedType
@@ -1873,12 +2183,15 @@ class Obd2Manager(
     private data class ElmInitResult(
         val success: Boolean,
         val chipIdentifier: String? = null,
+        val detectedVin: String? = null,
+        val gearboxBrandProfile: VehicleGearboxBrandProfile = VehicleGearboxBrandProfile.FORD_GM_GENERIC,
         val errorAr: String? = null
     )
 
     private fun startSession(
         transport: ObdTransport,
-        fallbackBleTransport: ObdTransport?,
+        fallbackTransport: ObdTransport?,
+        fallbackAdapterType: ObdAdapterType?,
         deviceName: String,
         address: String,
         adapterType: ObdAdapterType
@@ -1895,12 +2208,13 @@ class Obd2Manager(
                 )
             }
 
-            // Try Classic SPP (all 3 RFCOMM strategies) first; only attempt BLE fallback if all 3 fail
+            // Primary transport first (Classic SPP 3-tier OR BLE GATT OR Wi-Fi TCP);
+            // only try fallbackTransport if primary fails completely.
             var openedTransport: ObdTransport? = if (transport.open()) transport else null
             var effectiveType = adapterType
-            if (openedTransport == null && fallbackBleTransport != null && fallbackBleTransport.open()) {
-                openedTransport = fallbackBleTransport
-                effectiveType = ObdAdapterType.BLE_GATT
+            if (openedTransport == null && fallbackTransport != null && fallbackTransport.open()) {
+                openedTransport = fallbackTransport
+                effectiveType = fallbackAdapterType ?: adapterType
             }
 
             if (openedTransport == null) {
@@ -1923,8 +2237,8 @@ class Obd2Manager(
             activeTransport = openedTransport
             coolantTempFilter.reset()
 
-            // Verified ELM327 init & protocol lock (ATSP6 -> 0100, fallback ATSP0 -> 0100)
-            // Only mark CONNECTED once ATZ/ATE0 succeeds AND 0100 returns 4100.
+            // Verified ELM327 init & protocol lock (ATSP6 -> 0100, fallback ATSP0 -> 0100),
+            // followed by single VIN (0902) read to auto-select vehicle gearbox brand profile.
             val initResult = try {
                 transportMutex.withLock {
                     initializeElmAdapter(openedTransport)
@@ -1936,7 +2250,7 @@ class Obd2Manager(
             } catch (_: IOException) {
                 ElmInitResult(
                     success = false,
-                    errorAr = "انقطع اتصال البلوتوث أثناء تهيئة قطعة OBD — سيتم إعادة المحاولة تلقائياً"
+                    errorAr = "انقطع اتصال قطعة OBD أثناء التهيئة — سيتم إعادة المحاولة تلقائياً"
                 )
             } catch (_: Exception) {
                 ElmInitResult(
@@ -1965,14 +2279,22 @@ class Obd2Manager(
                 return@launch
             }
 
-            // Verified handshake succeeded: reset backoff and mark CONNECTED
+            // Verified handshake succeeded: persist last working (address, resolvedTransportType) for <2s next boot
+            saveLastWorkingTransportCache(address, effectiveType)
             reconnectAttemptCount = 0
             nextReconnectAllowedElapsedMs = 0L
+
+            val activeProfile = initResult.gearboxBrandProfile
+            val vinKnown = !initResult.detectedVin.isNullOrBlank()
+            var lockedGearboxPid: String? = null
+
             _snapshot.update {
                 it.copy(
                     status = ObdConnectionStatus.CONNECTED,
                     activeAdapterType = effectiveType,
                     chipIdentifier = initResult.chipIdentifier,
+                    detectedVin = initResult.detectedVin,
+                    gearboxBrandProfile = activeProfile,
                     lastSpeedMillis = 0L,
                     lastThrottleMillis = 0L,
                     throttlePercent = null,
@@ -1986,7 +2308,7 @@ class Obd2Manager(
             var socketDropped = false
 
             // Light, strictly sequential polling loop inside transportMutex with 30ms spacing.
-            // Automatic 76C TPMS discovery is permanently disabled here so KONNWEI KW906 never overflows.
+            // Automatic 76C TPMS discovery is permanently disabled here so adapters never overflow.
             try {
                 while (isActive && _snapshot.value.isConnected) {
                     if (!openedTransport.isConnected()) {
@@ -2060,10 +2382,19 @@ class Obd2Manager(
                             }
                         }
 
-                        // === EVERY 15TH TICK (~5s, plus tick 1 for immediate read): Gearbox Temp (7E1 -> 220109) ===
+                        // === EVERY 15TH TICK (~5s, plus tick 1 for immediate read): Multi-Brand Gearbox Temp ===
                         if (tickCount == 1L || tickCount % 15L == 0L) {
                             delay(30L)
-                            pollGearboxTempOnce(openedTransport)?.let { gearTemp ->
+                            val (gearTemp, matchedPid) = pollGearboxTempOnce(
+                                transport = openedTransport,
+                                profile = activeProfile,
+                                vinKnown = vinKnown,
+                                lockedPid = lockedGearboxPid
+                            )
+                            if (gearTemp != null) {
+                                if (matchedPid != null) {
+                                    lockedGearboxPid = matchedPid
+                                }
                                 _snapshot.update {
                                     it.copy(
                                         gearboxTempC = gearTemp,
@@ -2139,6 +2470,7 @@ class Obd2Manager(
                 _snapshot.update {
                     it.copy(
                         status = ObdConnectionStatus.DISCONNECTED,
+                        detectedVin = null,
                         speedKmh = null,
                         lastSpeedMillis = 0L,
                         rpm = null,
@@ -2156,11 +2488,12 @@ class Obd2Manager(
     }
 
     /**
-     * Fast, verified ELM327 initialization and Haval H9 CAN protocol lock:
+     * Fast, verified universal ELM327 initialization, protocol lock, and single VIN (`0902`) auto-profiling:
      * 1. `ATZ` (2500ms) -> 600ms reboot pause -> `ATE0`
      * 2. `ATL0`, `ATS0`, `ATH1`, `ATAL`, `ATST 64` (80ms spacing between commands)
-     * 3. Lock ISO 15765-4 CAN 11-bit 500k (`ATSP6`) -> `0100` (4500ms)
-     * 4. If `0100` does not contain `"4100"`, fall back to `ATSP0` -> `0100` (6000ms)
+     * 3. Fast path: ISO 15765-4 CAN 11-bit 500k (`ATSP6`) -> `0100` (4500ms)
+     * 4. Automatic fallback for 29-bit CAN / older vehicles (Honda, older Toyota/GM): `ATSP0` -> `0100` (6000ms)
+     * 5. Single VIN read (`0902`) right after `0100` succeeds to auto-select the vehicle gearbox profile by WMI.
      */
     private suspend fun initializeElmAdapter(transport: ObdTransport): ElmInitResult {
         val atzRaw = transport.sendCommand("ATZ", 2500L)
@@ -2190,12 +2523,13 @@ class Obd2Manager(
             transport.sendCommand(cmd, 900L)
         }
 
-        // Exact Haval H9 protocol: ISO 15765-4 CAN (11-bit ID, 500 kbaud)
+        // Fast path: ISO 15765-4 CAN (11-bit ID, 500 kbaud — Haval H9 and most modern cars)
         delay(80L)
         transport.sendCommand("ATSP6", 1000L)
         delay(80L)
         var p0100Raw = transport.sendCommand("0100", 4500L)
 
+        // Automatic fallback: ATSP0 for 29-bit CAN / ISO 9141 / KWP2000 (Honda, older Toyota/GM, etc.)
         if (!isPositive0100Handshake(p0100Raw)) {
             delay(80L)
             transport.sendCommand("ATSP0", 1000L)
@@ -2217,9 +2551,17 @@ class Obd2Manager(
             )
         }
 
+        // Read VIN (0902) once right after 0100 succeeds to auto-select multi-brand gearbox profile
+        delay(80L)
+        val vinRaw = runCatching { transport.sendCommand("0902", 1600L) }.getOrNull()
+        val detectedVin = parseVinFrom0902Raw(vinRaw)
+        val gearboxProfile = resolveGearboxBrandProfileFromVin(detectedVin)
+
         return ElmInitResult(
             success = true,
-            chipIdentifier = chipId
+            chipIdentifier = chipId,
+            detectedVin = detectedVin,
+            gearboxBrandProfile = gearboxProfile
         )
     }
 
@@ -2332,16 +2674,38 @@ class Obd2Manager(
     }
 
     /**
-     * Verified lightweight Gearbox / ATF temperature poll inside [transportMutex]:
-     * `ATSH 7E1` -> 30ms -> `220109` (NO `10 03`, NO `ATCRA`) -> `finally { 30ms -> ATSH 7DF }`.
-     * Decoded strictly via `"620109"` + next byte `- 40` (`-20..160°C`).
+     * Multi-brand lightweight Gearbox / ATF temperature poll inside [transportMutex]:
+     * - Haval / GWM (`LGW`, `LGX`): verified `ATSH 7E1` -> `220109` (`A - 40`, NO `10 03`, NO `ATCRA`).
+     * - Toyota / Lexus (`JT`, `2T`, `4T`, `5T`): `ATSH 7E0` -> `2182` / `221627`.
+     * - Nissan / Infiniti (`JN`, `1N`, `5N`): `ATSH 7E1` -> `221119` / `2101`.
+     * - Hyundai / Kia (`KM`, `KN`): `ATSH 7E1` -> `2102` / `220101`.
+     * - Ford / GM / Generic: `ATSH 7E1` -> `221E1C` / `221940` / `01FE` (trying `220109` first if VIN was unavailable).
+     * - Locks onto the first working PID for the session and ALWAYS restores `ATSH 7DF` inside `finally`.
      */
-    private suspend fun pollGearboxTempOnce(transport: ObdTransport): Int? {
+    private suspend fun pollGearboxTempOnce(
+        transport: ObdTransport,
+        profile: VehicleGearboxBrandProfile,
+        vinKnown: Boolean,
+        lockedPid: String?
+    ): Pair<Int?, String?> {
+        val pidsToQuery: List<String> = when {
+            lockedPid != null -> listOf(lockedPid)
+            !vinKnown && profile == VehicleGearboxBrandProfile.FORD_GM_GENERIC ->
+                listOf(HAVAL_H9_PRIMARY_TCU_PID) + profile.candidatePids
+            else -> profile.candidatePids
+        }
+
         return try {
-            transport.sendCommand("ATSH $HAVAL_H9_PRIMARY_TCU_HEADER", 500L)
-            delay(30L)
-            val primaryRaw = transport.sendCommand(HAVAL_H9_PRIMARY_TCU_PID, 750L).orEmpty()
-            parseHavalH9Gearbox220109(primaryRaw)
+            transport.sendCommand("ATSH ${profile.txHeader}", 500L)
+            for (pid in pidsToQuery) {
+                delay(30L)
+                val raw = transport.sendCommand(pid, 750L).orEmpty()
+                val parsed = parseGearboxTempForProfile(raw, pid, profile)
+                if (parsed != null) {
+                    return parsed to pid
+                }
+            }
+            null to null
         } finally {
             delay(30L)
             runCatching { transport.sendCommand("ATSH 7DF", 500L) }

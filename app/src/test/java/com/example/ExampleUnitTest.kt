@@ -4609,6 +4609,148 @@ class ExampleUnitTest {
         assertEquals(10_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(3))
         assertEquals(10_000L, com.example.data.telemetry.computeObdReconnectBackoffMs(7))
     }
+
+    @Test
+    fun universalObd2AdapterRoutingVin0902AndMultiBrandGearboxWork() {
+        // 1. Classic SPP adapters route to Classic SPP primary
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("KONNWEI"))
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("OBDII"))
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("ELM327 v1.5"))
+        assertEquals(ObdAdapterType.VLINKER_OBDLINK, detectObdAdapterProfile("OBDLink LX"))
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("V-LINK"))
+        assertEquals(ObdAdapterType.ELM327_V15, detectObdAdapterProfile("CHX"))
+        assertTrue(isLikelyObdDeviceName("CHX"))
+        assertTrue(isLikelyObdDeviceName("V-LINK"))
+        assertTrue(isLikelyObdDeviceName("IOS-VLINK"))
+
+        // 2. BLE 4.0/5.0 adapters route to BLE GATT primary
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("VEEPEAK"))
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("OBD BLE 5.0"))
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("IOS-VLINK"))
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("Carista"))
+        assertEquals(ObdAdapterType.BLE_GATT, detectObdAdapterProfile("VGATE iCar Pro BLE"))
+
+        // 3. Wi-Fi adapters route to WIFI_TCP
+        assertEquals(ObdAdapterType.WIFI_TCP, detectObdAdapterProfile("OBD2", "192.168.0.10"))
+
+        // 4. Cached last-working (address, resolvedTransportType) wins immediately in AUTO_SMART
+        assertEquals(
+            ObdAdapterType.ELM327_V15,
+            com.example.data.telemetry.resolveSmartAdapterRoute(
+                deviceName = "VGATE iCar Pro",
+                address = "AA:BB:CC:11:22:33",
+                requestedType = ObdAdapterType.AUTO_SMART,
+                cachedAddress = "AA:BB:CC:11:22:33",
+                cachedTransportType = ObdAdapterType.ELM327_V15
+            )
+        )
+        assertEquals(
+            ObdAdapterType.BLE_GATT,
+            com.example.data.telemetry.resolveSmartAdapterRoute(
+                deviceName = "VEEPEAK",
+                address = "DD:EE:FF:44:55:66",
+                requestedType = ObdAdapterType.AUTO_SMART,
+                cachedAddress = "AA:BB:CC:11:22:33",
+                cachedTransportType = ObdAdapterType.ELM327_V15
+            )
+        )
+
+        // 5. VIN (0902) decoding: 11-bit CAN (Haval LGW) & 29-bit CAN (Toyota JT)
+        val havalVinRaw = "7E810144902014C4757\r7E8214646364135384E\r7E82248313233343536\r>"
+        val havalVin = com.example.data.telemetry.parseVinFrom0902Raw(havalVinRaw)
+        assertEquals("LGWFF6A58NH123456", havalVin)
+        val havalProfile = com.example.data.telemetry.resolveGearboxBrandProfileFromVin(havalVin)
+        assertEquals(com.example.data.telemetry.VehicleGearboxBrandProfile.HAVAL_GWM, havalProfile)
+        assertEquals("7E1", havalProfile.txHeader)
+        assertEquals(listOf("220109"), havalProfile.candidatePids)
+
+        val toyota29BitVinRaw = "18DAF11010144902014A544D\r18DAF110215746524556354B\r18DAF1102244313233343536\r>"
+        val toyotaVin = com.example.data.telemetry.parseVinFrom0902Raw(toyota29BitVinRaw)
+        assertEquals("JTMWFREV5KD123456", toyotaVin)
+        val toyotaProfile = com.example.data.telemetry.resolveGearboxBrandProfileFromVin(toyotaVin)
+        assertEquals(com.example.data.telemetry.VehicleGearboxBrandProfile.TOYOTA_LEXUS, toyotaProfile)
+        assertEquals("7E0", toyotaProfile.txHeader)
+        assertEquals(listOf("2182", "221627"), toyotaProfile.candidatePids)
+
+        // 6. All WMI brand mappings
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.HAVAL_GWM,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("LGX12345678901234")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.TOYOTA_LEXUS,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("4T1BF1FK1GU123456")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.NISSAN_INFINITI,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("JN1TANT31Z0123456")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.HYUNDAI_KIA,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("KMHD84LF9HU123456")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.HYUNDAI_KIA,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("KNAFX4A60F5123456")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin("1FA6P8CF5H5123456")
+        )
+        assertEquals(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC,
+            com.example.data.telemetry.resolveGearboxBrandProfileFromVin(null)
+        )
+
+        // 7. Multi-brand gearbox temperature decoding & negative-response rejection
+        assertEquals(
+            67,
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E9046201096B>",
+                "220109",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.HAVAL_GWM
+            )
+        )
+        assertEquals(
+            70,
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E8046182044C>",
+                "2182",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.TOYOTA_LEXUS
+            )
+        )
+        assertEquals(
+            75,
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E90462111973>",
+                "221119",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.NISSAN_INFINITI
+            )
+        )
+        assertEquals(
+            65,
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E903610269>",
+                "2102",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.HYUNDAI_KIA
+            )
+        )
+        assertEquals(
+            80,
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E905621E1C04B0>",
+                "221E1C",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC
+            )
+        )
+        assertNull(
+            com.example.data.telemetry.parseGearboxTempForProfile(
+                "7E9037F2231>",
+                "221E1C",
+                com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC
+            )
+        )
+    }
 }
 
 
