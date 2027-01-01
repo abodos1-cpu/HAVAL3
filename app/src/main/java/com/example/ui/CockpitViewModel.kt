@@ -48,10 +48,12 @@ import com.example.data.audio.CarAudioEngine
 import com.example.data.audio.HandsFreeVoiceMode
 import com.example.data.audio.HandsFreeVoiceUiState
 import com.example.data.audio.HandsFreeWakeWordController
+import com.example.data.audio.PuckSpeechPriority
 import com.example.data.audio.PuckVoiceClip
 import com.example.data.audio.MusicPlayerState
 import com.example.data.audio.QuranStationCategory
 import com.example.data.audio.RoadHazardVoiceAnnouncer
+import com.example.data.audio.UnifiedPuckVoiceEngine
 import com.example.data.audio.VoiceCommandRecognizer
 import com.example.data.audio.VoiceRecognizerUiState
 import com.example.data.local.AppDatabase
@@ -407,6 +409,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
     )
     val playingAthkarKind: StateFlow<AthkarKind?> = athkarVoicePlayer.currentlyPlayingKind
+    private val unifiedPuckVoiceEngine = UnifiedPuckVoiceEngine.getInstance(application).also {
+        it.configure(
+            scope = viewModelScope,
+            isOnline = { connectivityMonitor.state.value.isInternetConnected },
+            isAthkarBusy = { athkarVoicePlayer.isCurrentlyPlaying() },
+            onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
+        )
+    }
     private val roadHazardVoiceAnnouncer = RoadHazardVoiceAnnouncer(
         context = application,
         scope = viewModelScope,
@@ -538,9 +548,10 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         },
         onTiltDangerAlert = { kind ->
             if (kind != TiltDangerKind.NONE) {
-                advisorVoiceEngine.playBundledClip(
+                unifiedPuckVoiceEngine.playBundledClip(
                     clip = PuckVoiceClip.ROLLOVER_DANGER,
                     fallbackSpokenTextAr = kind.spokenAlertAr,
+                    priority = PuckSpeechPriority.CRITICAL_DANGER,
                     allowOverAthkar = true
                 )
             }
@@ -1234,6 +1245,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     if ((!wasOverSpeedLimit || now - lastOverspeedAlarmMillis >= 15_000L) && cfg.soundEnabled) {
                         lastOverspeedAlarmMillis = now
                         playLoudFiveSecondAlert()
+                        unifiedPuckVoiceEngine.speak(
+                            textAr = "انتبه، تجاوزت السرعة المحددة",
+                            priority = PuckSpeechPriority.SAFETY_ALERT,
+                            allowOverAthkar = false,
+                            playSubtleChimeIfUncachedOffline = false
+                        )
                     }
                 } else if (wasOverSpeedLimit && overspeedAlertActiveFlow.value) {
                     // Keep warning visible for 5 seconds only after dropping below speed limit
@@ -1290,6 +1307,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                             engineTempAlertActiveFlow.value = false
                         }
                         playLoudFiveSecondAlert()
+                        unifiedPuckVoiceEngine.speak(
+                            textAr = "تحذير، حرارة المكينة مرتفعة، خفف السرعة وتوقف بأمان",
+                            priority = PuckSpeechPriority.CRITICAL_DANGER,
+                            bundledClip = PuckVoiceClip.ENGINE_HOT,
+                            speakDynamicAfterClip = false,
+                            allowOverAthkar = true,
+                            playSubtleChimeIfUncachedOffline = false
+                        )
                     }
                 } else {
                     engineAlertJob?.cancel()
@@ -1309,6 +1334,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                             gearboxTempAlertActiveFlow.value = false
                         }
                         playLoudFiveSecondAlert()
+                        unifiedPuckVoiceEngine.speak(
+                            textAr = "تحذير، حرارة القير مرتفعة، هدّئ القيادة وافحص التبريد",
+                            priority = PuckSpeechPriority.CRITICAL_DANGER,
+                            allowOverAthkar = true,
+                            playSubtleChimeIfUncachedOffline = false
+                        )
                     }
                 } else {
                     gearboxAlertJob?.cancel()
@@ -1398,6 +1429,13 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         ),
                         playSound = false
                     )
+                    if (uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
+                        unifiedPuckVoiceEngine.speak(
+                            textAr = "تذكير صيانة، ${newlyDue.entity.titleAr}، $detail",
+                            priority = if (isCrit) PuckSpeechPriority.SAFETY_ALERT else PuckSpeechPriority.TOUR_OR_TIP,
+                            allowOverAthkar = false
+                        )
+                    }
                 }
             }
         }
@@ -2913,7 +2951,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = parsed,
                             refreshedAtMillis = refreshedAt,
-                            modelUsed = modelUsed.ifBlank { "gemini-4-hydrogen" }
+                            modelUsed = modelUsed.ifBlank { "gemini-3.5-flash-lite" }
                         )
                     }
                 }
@@ -3012,7 +3050,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = refreshedPeriodicTipsFlow.value,
                             refreshedAtMillis = settings.periodicTipsLastRefreshMillis,
-                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-4-hydrogen" }
+                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-3.5-flash-lite" }
                         )
                     }
                     // On silent background startup refresh, retry once automatically after 45s if server was briefly overloaded
@@ -3651,10 +3689,20 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             }
         }
         if (autoSpeakIfEnabled && uiState.value.settings.smartAdvisorVoiceReplyEnabled) {
-            advisorVoiceEngine.speakAlertOrText(
-                spokenTextAr = alert.spokenSummaryAr,
+            val priority = when {
+                alert.isUrgent && (
+                    alert.kind == com.example.data.advisor.ProactiveAlertKind.THERMAL_WARNING ||
+                        alert.kind == com.example.data.advisor.ProactiveAlertKind.LOW_TIRE_PRESSURE
+                    ) -> PuckSpeechPriority.CRITICAL_DANGER
+                alert.isUrgent -> PuckSpeechPriority.SAFETY_ALERT
+                else -> PuckSpeechPriority.ADVISOR
+            }
+            unifiedPuckVoiceEngine.speak(
+                textAr = alert.spokenSummaryAr,
+                priority = priority,
                 bundledClip = alert.puckClip,
-                speakDynamicAfterClip = alert.speakDynamicAfterClip
+                speakDynamicAfterClip = alert.speakDynamicAfterClip,
+                allowOverAthkar = priority == PuckSpeechPriority.CRITICAL_DANGER
             )
         }
     }
@@ -3665,20 +3713,37 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun speakProactiveAlert(alert: ProactiveAdvisorAlert) {
-        advisorVoiceEngine.speakAlertOrText(
-            spokenTextAr = alert.spokenSummaryAr,
+        val priority = if (alert.isUrgent) PuckSpeechPriority.SAFETY_ALERT else PuckSpeechPriority.ADVISOR
+        unifiedPuckVoiceEngine.speak(
+            textAr = alert.spokenSummaryAr,
+            priority = priority,
             bundledClip = alert.puckClip,
-            speakDynamicAfterClip = alert.speakDynamicAfterClip
+            speakDynamicAfterClip = alert.speakDynamicAfterClip,
+            allowOverAthkar = false
         )
     }
 
     fun speakAdvisorText(textAr: String) {
-        advisorVoiceEngine.speakText(textAr)
+        unifiedPuckVoiceEngine.speak(
+            textAr = textAr,
+            priority = PuckSpeechPriority.ADVISOR
+        )
+    }
+
+    fun speakInteractiveTourStep(titleAr: String, summaryAr: String) {
+        if (!uiState.value.settings.smartAdvisorVoiceReplyEnabled) return
+        val spoken = listOf(titleAr.trim(), summaryAr.trim()).filter { it.isNotEmpty() }.joinToString(". ")
+        if (spoken.isBlank()) return
+        unifiedPuckVoiceEngine.speak(
+            textAr = spoken,
+            priority = PuckSpeechPriority.TOUR_OR_TIP,
+            allowOverAthkar = false,
+            playSubtleChimeIfUncachedOffline = false
+        )
     }
 
     fun stopAdvisorSpeech() {
-        advisorVoiceEngine.stop()
-        roadHazardVoiceAnnouncer.stopAdvisorSpeech()
+        unifiedPuckVoiceEngine.stop()
     }
 
     fun setSmartAdvisorVoiceReplyEnabled(enabled: Boolean) {

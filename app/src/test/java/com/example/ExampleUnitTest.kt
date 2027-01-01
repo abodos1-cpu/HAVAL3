@@ -4513,7 +4513,65 @@ class ExampleUnitTest {
         assertEquals(TurnSignalState.RIGHT, autoTurnObdLabel.turnSignal)
         assertEquals("OBD2 → GPS", autoTurnObdLabel.activeSourceAr)
     }
+
+    @Test
+    fun unifiedPuckVoiceEngineAndFastAdvisorWork() {
+        // 1. Voice is hard-locked to "Puck", 24kHz PCM, 30MB cache, 8s timeout + 1 retry
+        assertEquals("Puck", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_VOICE_NAME)
+        assertEquals("ar-SA", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_LANGUAGE_CODE)
+        assertEquals(24_000, com.example.data.audio.UnifiedPuckVoiceEngine.DEFAULT_SAMPLE_RATE_HZ)
+        assertEquals("puck_tts_cache", com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_DIR_NAME)
+        assertEquals(30L * 1024L * 1024L, com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_MAX_BYTES)
+        assertEquals(8_000L, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_REQUEST_TIMEOUT_MS)
+        assertEquals(2, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_MAX_ATTEMPTS)
+
+        // 2. Fast Smart Advisor models replace slow gemini-4-hydrogen
+        assertEquals("gemini-3.5-flash-lite", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
+        assertEquals("gemini-3.8-flash", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
+
+        // 3. Markdown symbols (*, #, _, `) and emojis are completely stripped before TTS & cache hashing
+        val dirty = "🚗 **انتبه** #حرارة_القير! 🌡️ https://example.com/a — خفف السرعة `فوراً` ✅"
+        val clean = com.example.data.audio.UnifiedPuckVoiceEngine.sanitizeArabicForSpeech(dirty)
+        assertFalse(clean.contains("*"))
+        assertFalse(clean.contains("#"))
+        assertFalse(clean.contains("_"))
+        assertFalse(clean.contains("`"))
+        assertFalse(clean.contains("🚗"))
+        assertFalse(clean.contains("🌡"))
+        assertFalse(clean.contains("✅"))
+        assertFalse(clean.contains("https://"))
+        assertTrue(clean.contains("انتبه"))
+        assertTrue(clean.contains("خفف السرعة"))
+
+        // Normalized cache key matches identical text even with extra markdown/whitespace
+        val key1 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("انتبه، كاميرا سرعة 100")
+        val key2 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("  **انتبه**،   كاميرا سرعة 100 🚗 ")
+        assertEquals(key1, key2)
+
+        // 4. WAV wrapping & PCM-16 extraction round-trip cleanly at 24000 Hz for AudioTrack playback
+        val samplePcm = ByteArray(128) { (it * 3).toByte() }
+        val wavBytes = com.example.data.audio.UnifiedPuckVoiceEngine.wrapPcm16MonoAsWav(samplePcm, 24_000)
+        val extracted = com.example.data.audio.UnifiedPuckVoiceEngine.extractPcm16FromWav(wavBytes)
+        assertNotNull(extracted)
+        assertEquals(24_000, extracted!!.second)
+        assertTrue(samplePcm.contentEquals(extracted.first))
+
+        // 5. Priority ordering protects urgent safety & critical danger alerts over tips/advisor
+        assertTrue(
+            com.example.data.audio.PuckSpeechPriority.CRITICAL_DANGER.level >
+                com.example.data.audio.PuckSpeechPriority.SAFETY_ALERT.level
+        )
+        assertTrue(
+            com.example.data.audio.PuckSpeechPriority.SAFETY_ALERT.level >
+                com.example.data.audio.PuckSpeechPriority.ADVISOR.level
+        )
+        assertTrue(
+            com.example.data.audio.PuckSpeechPriority.ADVISOR.level >
+                com.example.data.audio.PuckSpeechPriority.TOUR_OR_TIP.level
+        )
+    }
 }
+
 
 
 

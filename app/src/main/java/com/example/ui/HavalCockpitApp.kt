@@ -2226,6 +2226,16 @@ private fun InteractiveTourOverlayHost(
     modifier: Modifier = Modifier
 ) {
     val liveSpeedKmh by viewModel.liveSpeedKmhFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(stepIndex) {
+        val safeIdx = stepIndex.coerceIn(0, InteractiveTourCatalog.steps.lastIndex)
+        val step = InteractiveTourCatalog.steps[safeIdx]
+        viewModel.speakInteractiveTourStep(step.titleAr, step.summaryAr)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopAdvisorSpeech()
+        }
+    }
     InteractiveAppTourOverlay(
         visible = true,
         stepIndex = stepIndex,

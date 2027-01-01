@@ -43,13 +43,14 @@ import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
 private const val TAG = "VehicleSmartAdvisorAI"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 22_000L
-private const val TERTIARY_TIMEOUT_MS = 13_000L
-private const val FIRST_RETRY_BACKOFF_MS = 1_000L
-private const val SECOND_RETRY_BACKOFF_MS = 1_500L
-private const val FAST_CHAT_TIMEOUT_MS = 16_000L
+private const val PRIMARY_TIMEOUT_MS = 10_000L
+private const val FALLBACK_TIMEOUT_MS = 14_000L
+private const val RETRY_BACKOFF_MS = 400L
+private const val FAST_CHAT_TIMEOUT_MS = 9_500L
+private const val FAST_CHAT_FALLBACK_TIMEOUT_MS = 12_000L
 private const val MAX_FAST_CHAT_HISTORY_MESSAGES = 10
+internal const val FAST_PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
+internal const val FLASH_FALLBACK_MODEL_NAME = "gemini-3.8-flash"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -248,11 +249,11 @@ class VehicleSmartAdvisorService(
             text(
                 "أنت مهندس ومستشار سيارات خبير ومعتمد، متخصص في الصيانة الوقائية، المواصفات المصنعية الدقيقة، " +
                     "والأعطال الشائعة للسيارات خصوصاً في الأجواء الخليجية الحارة والصحراوية. " +
-                    "قواعد الدقة الصارمة:\n" +
+                    "قواعد الدقة والأسلوب الصارمة:\n" +
                     "1. اعتمد على المعرفة الموثقة المتطابقة من أكثر من مصدر (كتيب المالك، مواصفات المصنع والوكيل، ونشرات الصيانة التقنية).\n" +
                     "2. لا تختلق أرقاماً أو مواصفات غير مؤكدة أبداً؛ إذا اختلف ضغط الإطارات أو اللزوجة حسب الفئة أو مقاس الجنط فاذكر النطاق الرسمي المعتمد ونبّه للتحقق من ملصق باب السائق أو غطاء المحرك.\n" +
                     "3. خصّص إجابتك بدقة لهوية السيارة (الشركة، الموديل، سنة الصنع، المحرك، ورقم الشاصي إن وجد) وحالة العدادات والطقس المرسلة لك.\n" +
-                    "4. اكتب دائماً بعربية واضحة وعملية ومباشرة ومفيدة للسائق."
+                    "4. اكتب دائماً بعربية واضحة، مختصرة، طبيعية، ومناسبة تماماً للقراءة الصوتية المباشرة بدون أي رموز ماركداون مثل النجمة أو الهاشتاق وبدون أي إيموجي."
             )
         }
     }
@@ -277,16 +278,16 @@ class VehicleSmartAdvisorService(
 
     private val primaryModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
+            modelName = FAST_PRIMARY_MODEL_NAME,
+            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL),
+            modelName = FLASH_FALLBACK_MODEL_NAME,
+            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -313,7 +314,7 @@ class VehicleSmartAdvisorService(
 
     private val primarySpecsModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
+            modelName = FLASH_FALLBACK_MODEL_NAME,
             generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
@@ -321,7 +322,7 @@ class VehicleSmartAdvisorService(
 
     private val fallbackSpecsModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = FAST_PRIMARY_MODEL_NAME,
             generationConfig = buildSpecsGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
@@ -338,7 +339,7 @@ class VehicleSmartAdvisorService(
 
     private val primaryDtcModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
+            modelName = FLASH_FALLBACK_MODEL_NAME,
             generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
@@ -346,7 +347,7 @@ class VehicleSmartAdvisorService(
 
     private val fallbackDtcModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = FAST_PRIMARY_MODEL_NAME,
             generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
@@ -354,47 +355,15 @@ class VehicleSmartAdvisorService(
 
     private val primaryPeriodicTipsModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
+            modelName = FAST_PRIMARY_MODEL_NAME,
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackPeriodicTipsModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = sharedSystemInstruction
-        )
-    }
-
-    private val tertiaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
-            systemInstruction = sharedSystemInstruction
-        )
-    }
-
-    private val tertiarySpecsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
-            systemInstruction = sharedSystemInstruction
-        )
-    }
-
-    private val tertiaryDtcModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
-            systemInstruction = sharedSystemInstruction
-        )
-    }
-
-    private val tertiaryPeriodicTipsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = FLASH_FALLBACK_MODEL_NAME,
             generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
@@ -411,23 +380,15 @@ class VehicleSmartAdvisorService(
 
     private val primaryCopilotModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
+            modelName = FAST_PRIMARY_MODEL_NAME,
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackCopilotModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.MINIMAL),
-            systemInstruction = sharedSystemInstruction
-        )
-    }
-
-    private val tertiaryCopilotModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = FLASH_FALLBACK_MODEL_NAME,
             generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
@@ -437,7 +398,8 @@ class VehicleSmartAdvisorService(
         content {
             text(
                 "أنت مساعد قيادة ذكي وصديق سعودي خفيف الدم وعملي داخل سيارة هافال H9. " +
-                    "تتكلم بلهجة سعودية بيضاء واضحة ومختصرة (1 إلى 3 جمل فقط لأن ردك يُقرأ صوتياً للسائق). " +
+                    "تتكلم بلهجة سعودية بيضاء واضحة ومختصرة جداً (جملة إلى 3 جمل قصيرة لأن ردك يُقرأ صوتياً فوراً للسائق). " +
+                    "ممنوع تماماً استخدام أي رموز تنسيق مثل * أو # أو نقاط القوائم أو أي إيموجي؛ اكتب نصاً عربياً منطوقاً صافياً فقط. " +
                     "تجيب عن أي سؤال عام أو سواليف طريق، وتستخدم بيانات السيارة الحية المرسلة عند السؤال عنها، " +
                     "وتنفّذ أوامر التطبيق المتاحة عبر الأدوات فوراً."
             )
@@ -447,15 +409,29 @@ class VehicleSmartAdvisorService(
     /**
      * Ultra-low-latency plain-text Saudi-dialect voice chat & function-calling model.
      * Uses gemini-3.5-flash-lite with ThinkingLevel.MINIMAL, maxOutputTokens = 300,
-     * and NO responseMimeType = "application/json" for immediate first-sentence streaming TTS.
+     * and NO responseMimeType = "application/json" for ~1-2s spoken streaming replies.
      */
     private val fastChatModel: GenerativeModel by lazy {
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
+            modelName = FAST_PRIMARY_MODEL_NAME,
             generationConfig = generationConfig {
                 maxOutputTokens = 300
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+            systemInstruction = fastChatSystemInstruction,
+            tools = listOf(Tool.functionDeclarations(buildFastChatFunctionDeclarations()))
+        )
+    }
+
+    private val fastChatFallbackModel: GenerativeModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = FLASH_FALLBACK_MODEL_NAME,
+            generationConfig = generationConfig {
+                maxOutputTokens = 320
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
                 }
             },
             systemInstruction = fastChatSystemInstruction,
@@ -517,14 +493,22 @@ class VehicleSmartAdvisorService(
             fastChatHistory.toList()
         }
 
+        val candidates = listOf(
+            Triple(fastChatModel, FAST_PRIMARY_MODEL_NAME, FAST_CHAT_TIMEOUT_MS),
+            Triple(fastChatFallbackModel, FLASH_FALLBACK_MODEL_NAME, FAST_CHAT_FALLBACK_TIMEOUT_MS)
+        )
+
         var lastError: Exception? = null
-        for (attempt in 0..1) {
+        var lastModelName = FAST_PRIMARY_MODEL_NAME
+        for ((attemptIdx, triple) in candidates.withIndex()) {
+            val (model, modelLabel, timeoutMs) = triple
+            lastModelName = modelLabel
             try {
-                val chat = fastChatModel.startChat(history = historySnapshot)
+                val chat = model.startChat(history = historySnapshot)
                 val accumulated = StringBuilder()
                 val collectedFunctionCalls = mutableListOf<FunctionCallPart>()
 
-                withTimeout(FAST_CHAT_TIMEOUT_MS) {
+                withTimeout(timeoutMs) {
                     chat.sendMessageStream(promptForTurn).collect { chunk ->
                         currentCoroutineContext().ensureActive()
                         val delta = chunk.text.orEmpty()
@@ -564,12 +548,16 @@ class VehicleSmartAdvisorService(
 
                 val finalReply = accumulated.toString().trim()
                 if (finalReply.isBlank()) {
+                    if (attemptIdx == 0) {
+                        Log.w(TAG, "$modelLabel returned blank reply; failing over to $FLASH_FALLBACK_MODEL_NAME")
+                        continue
+                    }
                     return@withContext FastChatResult(
                         fullReplyAr = "",
                         executedActionType = executedType,
                         executedActionParams = executedParams,
                         actionStatusAr = actionStatusAr,
-                        modelUsed = "gemini-3.5-flash-lite",
+                        modelUsed = modelLabel,
                         errorMessageAr = "ما وصلني رد واضح، جرب تقولها مرة ثانية."
                     )
                 }
@@ -581,22 +569,23 @@ class VehicleSmartAdvisorService(
                     executedActionType = executedType,
                     executedActionParams = executedParams,
                     actionStatusAr = actionStatusAr,
-                    modelUsed = "gemini-3.5-flash-lite"
+                    modelUsed = modelLabel
                 )
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                lastError = e
+                Log.w(TAG, "$modelLabel timed out after ${timeoutMs}ms on attempt ${attemptIdx + 1}")
+                if (attemptIdx == 0) delay(RETRY_BACKOFF_MS)
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: TimeoutCancellationException) {
-                lastError = e
-                Log.w(TAG, "fastChatModel timed out on attempt ${attempt + 1}")
-                if (attempt == 0) delay(500L)
             } catch (e: Exception) {
                 lastError = e
                 Log.w(
                     TAG,
-                    "fastChatModel attempt ${attempt + 1} failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
+                    "$modelLabel attempt ${attemptIdx + 1} failed (${LogSanitizer.safeThrowableSummary(e.cause ?: e)})"
                 )
-                if (attempt == 0 && isTransientAiFailure(e)) {
-                    delay(500L)
+                if (attemptIdx == 0 && isTransientAiFailure(e)) {
+                    delay(RETRY_BACKOFF_MS)
                 } else {
                     break
                 }
@@ -606,7 +595,7 @@ class VehicleSmartAdvisorService(
         val err = lastError
         FastChatResult(
             fullReplyAr = "",
-            modelUsed = "gemini-3.5-flash-lite",
+            modelUsed = lastModelName,
             errorMessageAr = if (err is TimeoutCancellationException) {
                 "تأخر الرد شوي بسبب الشبكة، جرب مرة ثانية."
             } else if (err != null) {
@@ -619,8 +608,9 @@ class VehicleSmartAdvisorService(
 
     private suspend fun runWithFallbackModels(
         primary: GenerativeModel,
+        primaryLabel: String,
         fallback: GenerativeModel,
-        tertiary: GenerativeModel? = null,
+        fallbackLabel: String,
         prompt: String,
         onStreamText: (String) -> Unit
     ): Pair<String, String> {
@@ -661,18 +651,18 @@ class VehicleSmartAdvisorService(
             }
         }
 
-        // Attempt 1: Primary (gemini-4-hydrogen)
+        // Attempt 1: Primary fast model
         try {
             val result = withTimeout(PRIMARY_TIMEOUT_MS) {
-                collectWithUnaryFallback(primary, "Primary(gemini-4-hydrogen)")
+                collectWithUnaryFallback(primary, "Primary($primaryLabel)")
             }
             if (result.isNotBlank()) {
-                return result to "gemini-4-hydrogen"
+                return result to primaryLabel
             }
-            Log.w(TAG, "Primary model returned blank response; failing over to flash-lite")
+            Log.w(TAG, "Primary($primaryLabel) returned blank; failing over to $fallbackLabel")
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over")
+            Log.w(TAG, "Primary($primaryLabel) timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to $fallbackLabel")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -681,42 +671,16 @@ class VehicleSmartAdvisorService(
             }
             Log.w(
                 TAG,
-                "Primary model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); backing off before flash-lite"
+                "Primary($primaryLabel) hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); backing off before $fallbackLabel"
             )
-            delay(FIRST_RETRY_BACKOFF_MS)
+            delay(RETRY_BACKOFF_MS)
         }
 
-        // Attempt 2: Fallback (gemini-3.5-flash-lite)
-        try {
-            val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
-                collectWithUnaryFallback(fallback, "Fallback(gemini-3.5-flash-lite)")
-            }
-            if (fallbackResult.isNotBlank() || tertiary == null) {
-                return fallbackResult to "gemini-3.5-flash-lite"
-            }
-            Log.w(TAG, "Fallback model returned blank response; failing over to gemini-3.8-flash")
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            if (tertiary == null) throw e
-            Log.w(TAG, "Fallback model timed out after ${FALLBACK_TIMEOUT_MS}ms; failing over to gemini-3.8-flash")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (tertiary == null || !isTransientAiFailure(e)) {
-                throw e
-            }
-            Log.w(
-                TAG,
-                "Fallback model hit transient failure (${LogSanitizer.safeThrowableSummary(e)}); backing off before gemini-3.8-flash"
-            )
-            delay(SECOND_RETRY_BACKOFF_MS)
+        // Attempt 2: Fast fallback model
+        val fallbackResult = withTimeout(FALLBACK_TIMEOUT_MS) {
+            collectWithUnaryFallback(fallback, "Fallback($fallbackLabel)")
         }
-
-        // Attempt 3: Tertiary (gemini-3.8-flash) after backoff to survive brief 503 overload spikes
-        val tertiaryResult = withTimeout(TERTIARY_TIMEOUT_MS) {
-            collectWithUnaryFallback(tertiary, "Tertiary(gemini-3.8-flash)")
-        }
-        return tertiaryResult to "gemini-3.8-flash"
+        return fallbackResult to fallbackLabel
     }
 
     suspend fun generateVehicleAdvice(
@@ -728,8 +692,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primaryModel,
+                primaryLabel = FAST_PRIMARY_MODEL_NAME,
                 fallback = fallbackModel,
-                tertiary = tertiaryModel,
+                fallbackLabel = FLASH_FALLBACK_MODEL_NAME,
                 prompt = prompt,
                 onStreamText = onStreamingChunk
             )
@@ -761,8 +726,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primarySpecsModel,
+                primaryLabel = FLASH_FALLBACK_MODEL_NAME,
                 fallback = fallbackSpecsModel,
-                tertiary = tertiarySpecsModel,
+                fallbackLabel = FAST_PRIMARY_MODEL_NAME,
                 prompt = prompt
             ) {}
             if (rawJson.isBlank()) {
@@ -799,8 +765,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primaryDtcModel,
+                primaryLabel = FLASH_FALLBACK_MODEL_NAME,
                 fallback = fallbackDtcModel,
-                tertiary = tertiaryDtcModel,
+                fallbackLabel = FAST_PRIMARY_MODEL_NAME,
                 prompt = prompt
             ) {}
             if (rawJson.isBlank()) {
@@ -833,8 +800,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primaryPeriodicTipsModel,
+                primaryLabel = FAST_PRIMARY_MODEL_NAME,
                 fallback = fallbackPeriodicTipsModel,
-                tertiary = tertiaryPeriodicTipsModel,
+                fallbackLabel = FLASH_FALLBACK_MODEL_NAME,
                 prompt = prompt
             ) {}
             if (rawJson.isBlank()) {
@@ -889,8 +857,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primaryCopilotModel,
+                primaryLabel = FAST_PRIMARY_MODEL_NAME,
                 fallback = fallbackCopilotModel,
-                tertiary = tertiaryCopilotModel,
+                fallbackLabel = FLASH_FALLBACK_MODEL_NAME,
                 prompt = prompt,
                 onStreamText = { accumulated -> onStreamingChars(accumulated.length) }
             )
