@@ -419,6 +419,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
             onSpeechDuckActive = { ducked -> audioEngine.setTransientDuck(ducked) }
         )
     }
+    val lastPuckVoiceStatusAr: StateFlow<String> = unifiedPuckVoiceEngine.lastVoiceStatusAr
     private val roadHazardVoiceAnnouncer = RoadHazardVoiceAnnouncer(
         context = application,
         scope = viewModelScope,
@@ -2995,7 +2996,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = parsed,
                             refreshedAtMillis = refreshedAt,
-                            modelUsed = modelUsed.ifBlank { "gemini-3.5-flash-lite" }
+                            modelUsed = modelUsed.ifBlank { "gemini-2.5-flash" }
                         )
                     }
                 }
@@ -3094,7 +3095,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = refreshedPeriodicTipsFlow.value,
                             refreshedAtMillis = settings.periodicTipsLastRefreshMillis,
-                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-3.5-flash-lite" }
+                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-2.5-flash" }
                         )
                     }
                     // On silent background startup refresh, retry once automatically after 45s if server was briefly overloaded
@@ -3212,8 +3213,32 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                 if (showAsBannerWhenReady) {
                     showSmartAdviceAsBanner(finalState.advice)
                 }
+                if (currentSettings.smartAdvisorVoiceReplyEnabled) {
+                    val spokenSummary = buildString {
+                        append(finalState.advice.titleAr.trim())
+                        val detail = finalState.advice.shortBannerAr.ifBlank { finalState.advice.fullBodyAr }.trim()
+                        if (detail.isNotBlank()) {
+                            append(". ")
+                            append(detail)
+                        }
+                    }
+                    if (spokenSummary.isNotBlank()) {
+                        unifiedPuckVoiceEngine.speak(
+                            textAr = spokenSummary,
+                            priority = PuckSpeechPriority.ADVISOR
+                        )
+                    }
+                }
             }
         }
+    }
+
+    fun testSmartAdvisorPuckVoice() {
+        unifiedPuckVoiceEngine.speak(
+            textAr = "مرحباً بك، صوت المستشار الذكي يعمل الآن بنجاح",
+            priority = PuckSpeechPriority.ADVISOR,
+            allowOverAthkar = true
+        )
     }
 
     fun setSmartTipsEnabled(enabled: Boolean) {

@@ -1672,6 +1672,7 @@ private fun CockpitCustomizationTabHost(
     onOpenTapExplainMode: () -> Unit,
     onOpenGuideAtStep: (Int) -> Unit
 ) {
+    val lastPuckVoiceStatusAr by viewModel.lastPuckVoiceStatusAr.collectAsStateWithLifecycle()
     CustomizationScreen(
         settings = state.settings,
         screenMetrics = screenMetrics,
@@ -1796,6 +1797,8 @@ private fun CockpitCustomizationTabHost(
         onToggleSmartTips = viewModel::setSmartTipsEnabled,
         onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
         onToggleSmartAdvisorVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
+        lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
+        onTestSmartAdvisorPuckVoice = viewModel::testSmartAdvisorPuckVoice,
         onSmartIntervalChange = viewModel::setSmartTipsAutoIntervalMinutes,
         onToggleAthkarStartup = viewModel::setAthkarStartupEnabled,
         onToggleAthkarScreenAudio = viewModel::setAthkarScreenToggleAudioEnabled,

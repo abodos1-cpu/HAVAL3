@@ -16,11 +16,11 @@ import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.FunctionCallPart
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
@@ -49,8 +49,8 @@ private const val RETRY_BACKOFF_MS = 400L
 private const val FAST_CHAT_TIMEOUT_MS = 9_500L
 private const val FAST_CHAT_FALLBACK_TIMEOUT_MS = 12_000L
 private const val MAX_FAST_CHAT_HISTORY_MESSAGES = 10
-internal const val FAST_PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
-internal const val FLASH_FALLBACK_MODEL_NAME = "gemini-3.8-flash"
+internal const val FAST_PRIMARY_MODEL_NAME = "gemini-2.5-flash"
+internal const val FLASH_FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -258,36 +258,38 @@ class VehicleSmartAdvisorService(
         }
     }
 
-    private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
+    private fun googleAi() = Firebase.ai(backend = GenerativeBackend.googleAI())
+
+    private fun buildGenerationConfig() = generationConfig {
         responseMimeType = "application/json"
         responseSchema = adviceSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+            thinkingBudget = 0
         }
     }
 
-    private fun buildSpecsGenerationConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildSpecsGenerationConfig() = generationConfig {
         responseMimeType = "application/json"
         responseSchema = specsReportSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+            thinkingBudget = 0
         }
     }
 
     private val primaryModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
+            generationConfig = buildGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -303,93 +305,93 @@ class VehicleSmartAdvisorService(
         )
     }
 
-    private fun buildDtcExplainGenerationConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildDtcExplainGenerationConfig() = generationConfig {
         responseMimeType = "application/json"
         responseSchema = dtcExplainSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+            thinkingBudget = 0
         }
     }
 
     private val primarySpecsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
+        googleAi().generativeModel(
+            modelName = FAST_PRIMARY_MODEL_NAME,
+            generationConfig = buildSpecsGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackSpecsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.MINIMAL),
+        googleAi().generativeModel(
+            modelName = FLASH_FALLBACK_MODEL_NAME,
+            generationConfig = buildSpecsGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
-    private fun buildPeriodicTipsGenerationConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildPeriodicTipsGenerationConfig() = generationConfig {
         responseMimeType = "application/json"
         responseSchema = periodicTipsBatchSchema
         maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+            thinkingBudget = 0
         }
     }
 
     private val primaryDtcModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
+        googleAi().generativeModel(
+            modelName = FAST_PRIMARY_MODEL_NAME,
+            generationConfig = buildDtcExplainGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackDtcModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.MINIMAL),
+        googleAi().generativeModel(
+            modelName = FLASH_FALLBACK_MODEL_NAME,
+            generationConfig = buildDtcExplainGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val primaryPeriodicTipsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildPeriodicTipsGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackPeriodicTipsModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
+            generationConfig = buildPeriodicTipsGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
-    private fun buildCopilotCommandGenerationConfig(level: ThinkingLevel) = generationConfig {
+    private fun buildCopilotCommandGenerationConfig() = generationConfig {
         responseMimeType = "application/json"
         responseSchema = copilotCommandSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingLevel = level
+            thinkingBudget = 0
         }
     }
 
     private val primaryCopilotModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.MINIMAL),
+            generationConfig = buildCopilotCommandGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
 
     private val fallbackCopilotModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
+            generationConfig = buildCopilotCommandGenerationConfig(),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -408,16 +410,16 @@ class VehicleSmartAdvisorService(
 
     /**
      * Ultra-low-latency plain-text Saudi-dialect voice chat & function-calling model.
-     * Uses gemini-3.5-flash-lite with ThinkingLevel.MINIMAL, maxOutputTokens = 300,
+     * Uses gemini-2.5-flash with thinkingBudget = 0, maxOutputTokens = 300,
      * and NO responseMimeType = "application/json" for ~1-2s spoken streaming replies.
      */
     private val fastChatModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
             generationConfig = generationConfig {
                 maxOutputTokens = 300
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
+                    thinkingBudget = 0
                 }
             },
             systemInstruction = fastChatSystemInstruction,
@@ -426,12 +428,12 @@ class VehicleSmartAdvisorService(
     }
 
     private val fastChatFallbackModel: GenerativeModel by lazy {
-        Firebase.ai.generativeModel(
+        googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
             generationConfig = generationConfig {
                 maxOutputTokens = 320
                 thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
+                    thinkingBudget = 0
                 }
             },
             systemInstruction = fastChatSystemInstruction,
@@ -726,9 +728,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primarySpecsModel,
-                primaryLabel = FLASH_FALLBACK_MODEL_NAME,
+                primaryLabel = FAST_PRIMARY_MODEL_NAME,
                 fallback = fallbackSpecsModel,
-                fallbackLabel = FAST_PRIMARY_MODEL_NAME,
+                fallbackLabel = FLASH_FALLBACK_MODEL_NAME,
                 prompt = prompt
             ) {}
             if (rawJson.isBlank()) {
@@ -765,9 +767,9 @@ class VehicleSmartAdvisorService(
         try {
             val (rawJson, modelUsed) = runWithFallbackModels(
                 primary = primaryDtcModel,
-                primaryLabel = FLASH_FALLBACK_MODEL_NAME,
+                primaryLabel = FAST_PRIMARY_MODEL_NAME,
                 fallback = fallbackDtcModel,
-                fallbackLabel = FAST_PRIMARY_MODEL_NAME,
+                fallbackLabel = FLASH_FALLBACK_MODEL_NAME,
                 prompt = prompt
             ) {}
             if (rawJson.isBlank()) {

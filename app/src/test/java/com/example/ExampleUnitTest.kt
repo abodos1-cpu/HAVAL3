@@ -4525,9 +4525,11 @@ class ExampleUnitTest {
         assertEquals(8_000L, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_REQUEST_TIMEOUT_MS)
         assertEquals(2, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_MAX_ATTEMPTS)
 
-        // 2. Fast Smart Advisor models replace slow gemini-4-hydrogen
-        assertEquals("gemini-3.5-flash-lite", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
-        assertEquals("gemini-3.8-flash", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
+        // 2. Fast Smart Advisor models & Gemini TTS Puck model via Firebase AI Logic
+        assertEquals("gemini-2.5-flash", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
+        assertEquals("gemini-2.5-flash-lite", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
+        assertEquals("gemini-2.5-flash-preview-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
+        assertEquals("gemini-3.1-flash-tts-preview", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
 
         // 3. Markdown symbols (*, #, _, `) and emojis are completely stripped before TTS & cache hashing
         val dirty = "🚗 **انتبه** #حرارة_القير! 🌡️ https://example.com/a — خفف السرعة `فوراً` ✅"
@@ -4548,13 +4550,37 @@ class ExampleUnitTest {
         val key2 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("  **انتبه**،   كاميرا سرعة 100 🚗 ")
         assertEquals(key1, key2)
 
-        // 4. WAV wrapping & PCM-16 extraction round-trip cleanly at 24000 Hz for AudioTrack playback
+        // 4. WAV wrapping & preparePlayableAudioBytes handle raw PCM (audio/L16 and headerless audio/wav) cleanly for MediaPlayer
         val samplePcm = ByteArray(128) { (it * 3).toByte() }
-        val wavBytes = com.example.data.audio.UnifiedPuckVoiceEngine.wrapPcm16MonoAsWav(samplePcm, 24_000)
-        val extracted = com.example.data.audio.UnifiedPuckVoiceEngine.extractPcm16FromWav(wavBytes)
+        val (wrappedL16, extL16) = com.example.data.audio.UnifiedPuckVoiceEngine.preparePlayableAudioBytes(
+            samplePcm,
+            "audio/L16;codec=pcm;rate=24000"
+        )
+        assertEquals("wav", extL16)
+        assertEquals(44 + samplePcm.size, wrappedL16.size)
+        val extracted = com.example.data.audio.UnifiedPuckVoiceEngine.extractPcm16FromWav(wrappedL16)
         assertNotNull(extracted)
         assertEquals(24_000, extracted!!.second)
         assertTrue(samplePcm.contentEquals(extracted.first))
+
+        // Headerless PCM tagged as audio/wav MUST still get a 44-byte RIFF/WAVE header so MediaPlayer succeeds
+        val (wrappedHeaderlessWav, extHeaderless) = com.example.data.audio.UnifiedPuckVoiceEngine.preparePlayableAudioBytes(
+            samplePcm,
+            "audio/wav"
+        )
+        assertEquals("wav", extHeaderless)
+        assertEquals(44 + samplePcm.size, wrappedHeaderlessWav.size)
+        assertEquals("RIFF", String(wrappedHeaderlessWav, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(wrappedHeaderlessWav, 8, 4, Charsets.US_ASCII))
+
+        // Valid RIFF/WAVE payload passes through untouched without double-wrapping
+        val (passThroughWav, extPassThrough) = com.example.data.audio.UnifiedPuckVoiceEngine.preparePlayableAudioBytes(
+            wrappedL16,
+            "audio/wav"
+        )
+        assertEquals("wav", extPassThrough)
+        assertEquals(wrappedL16.size, passThroughWav.size)
+        assertTrue(wrappedL16.contentEquals(passThroughWav))
 
         // 5. Priority ordering protects urgent safety & critical danger alerts over tips/advisor
         assertTrue(

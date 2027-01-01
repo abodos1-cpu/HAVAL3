@@ -275,6 +275,8 @@ fun CustomizationScreen(
     onToggleSmartTips: (Boolean) -> Unit = {},
     onToggleSmartAiAuto: (Boolean) -> Unit = {},
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit = {},
+    lastPuckVoiceStatusAr: String = "",
+    onTestSmartAdvisorPuckVoice: () -> Unit = {},
     onSmartIntervalChange: (Int) -> Unit = {},
     onToggleAthkarStartup: (Boolean) -> Unit = {},
     onToggleAthkarScreenAudio: (Boolean) -> Unit = {},
@@ -899,6 +901,8 @@ fun CustomizationScreen(
                     onToggleSmartTips = onToggleSmartTips,
                     onToggleSmartAiAuto = onToggleSmartAiAuto,
                     onToggleSmartAdvisorVoiceReply = onToggleSmartAdvisorVoiceReply,
+                    lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
+                    onTestSmartAdvisorPuckVoice = onTestSmartAdvisorPuckVoice,
                     onSmartIntervalChange = onSmartIntervalChange
                 )
             }
@@ -3638,6 +3642,8 @@ private fun SmartCoachAndVinSettingsCard(
     onToggleSmartTips: (Boolean) -> Unit,
     onToggleSmartAiAuto: (Boolean) -> Unit,
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit,
+    lastPuckVoiceStatusAr: String,
+    onTestSmartAdvisorPuckVoice: () -> Unit,
     onSmartIntervalChange: (Int) -> Unit
 ) {
     val accent = LocalCockpitAccent.current
@@ -3835,6 +3841,60 @@ private fun SmartCoachAndVinSettingsCard(
                     colors = SwitchDefaults.colors(checkedThumbColor = ObsidianBlack, checkedTrackColor = accent.primary),
                     modifier = Modifier.testTag("settings_smart_advisor_voice_switch")
                 )
+            }
+
+            Surface(
+                color = CockpitCardElevated,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onTestSmartAdvisorPuckVoice,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent.primary.copy(alpha = 0.2f),
+                            contentColor = accent.primary
+                        ),
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_test_puck_voice_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.RecordVoiceOver,
+                            contentDescription = "اختبار صوت المستشار (Puck)",
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "اختبار صوت المستشار (Puck)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+
+                    val voiceStatusColor = when {
+                        lastPuckVoiceStatusAr.startsWith("خطأ") || lastPuckVoiceStatusAr.contains("لا يوجد اتصال") -> StatusCritical
+                        lastPuckVoiceStatusAr.startsWith("تم") -> StatusOptimal
+                        lastPuckVoiceStatusAr.startsWith("جاري") -> accent.primary
+                        else -> textColors.secondary
+                    }
+                    Text(
+                        text = lastPuckVoiceStatusAr.ifBlank {
+                            "الحالة: جاهز للاختبار — يستخدم Firebase AI (Puck) عبر قناة الوسائط"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = voiceStatusColor,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_puck_voice_status_text")
+                    )
+                }
             }
 
             Text(

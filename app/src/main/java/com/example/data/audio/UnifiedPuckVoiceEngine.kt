@@ -3,17 +3,17 @@ package com.example.data.audio
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
-import android.media.AudioFormat
 import android.media.AudioManager
-import android.media.AudioTrack
 import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
 import android.util.Log
 import com.example.R
+import com.example.data.ai.ensureFirebaseAppInitialized
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.ResponseModality
@@ -79,20 +79,23 @@ enum class PuckSpeechPriority(val level: Int) {
 }
 
 /**
- * Single app-wide voice output engine hard-locked to Gemini TTS voice `"Puck"` (`ar-SA`).
+ * Single app-wide voice output engine hard-locked to Gemini TTS voice `"Puck"` via Firebase AI Logic.
  *
  * Guarantees:
  * 1. ONLY `"Puck"` ever speaks across the entire app — Android's robotic `TextToSpeech` is
  *    completely absent and never invoked.
  * 2. Instant SHA-256 LRU disk cache (`cacheDir/puck_tts_cache/`, 30 MB cap) replays repeated
- *    alerts, warnings, and phrases in <50ms via [AudioTrack] (`24000 Hz`, mono, PCM-16), even offline.
- * 3. Uncached phrases online synthesize via Gemini TTS (`gemini-3.1-flash-tts-preview`,
- *    `ResponseModality.AUDIO`, `Voice("Puck")`) with an 8-second timeout + 1 automatic retry.
- * 4. If offline and an uncached phrase is requested, plays a subtle short notification chime
- *    instead of switching to any robotic voice.
+ *    alerts, warnings, and phrases immediately via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA],
+ *    which plays loudly and reliably on Android AI Boxes (identical to Athkar playback).
+ * 3. Uncached phrases online synthesize via `Firebase.ai(backend = GenerativeBackend.googleAI())`
+ *    targeting `gemini-2.5-flash-preview-tts` (`ResponseModality.AUDIO`, `Voice("Puck")`) with
+ *    automatic fallback to `gemini-3.1-flash-tts-preview` if unavailable.
+ * 4. Raw 24 kHz 16-bit mono PCM (`audio/L16` or headerless PCM) is always wrapped in a valid
+ *    44-byte RIFF/WAVE header before writing to `<sha256>.wav`.
  * 5. Strict single-queue serialization via [Mutex], proper transient ducking via
- *    [AudioFocusRequest] (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), clean [AudioTrack] stop/release
- *    before every utterance, and priority preemption protecting urgent safety alerts and active Athkar.
+ *    [AudioFocusRequest] (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` on `USAGE_MEDIA`), clean
+ *    [MediaPlayer] stop/reset/release before every utterance, and visible diagnostic status via
+ *    [lastVoiceStatusAr] so errors are never swallowed silently.
  */
 class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
@@ -127,7 +130,6 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     private val activePriorityLevel = AtomicInteger(-1)
     private val playbackAborted = AtomicBoolean(false)
 
-    private var activeAudioTrack: AudioTrack? = null
     private var activeMediaPlayer: MediaPlayer? = null
     private var focusRequest: AudioFocusRequest? = null
     private var focusHeld: Boolean = false
@@ -138,10 +140,24 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
 
+    private val _lastVoiceStatusAr = MutableStateFlow("")
+    val lastVoiceStatusAr: StateFlow<String> = _lastVoiceStatusAr.asStateFlow()
+
     @OptIn(PublicPreviewAPI::class)
-    private val puckTtsModel by lazy {
-        Firebase.ai.generativeModel(
+    private val primaryPuckTtsModel: GenerativeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
             modelName = GEMINI_TTS_MODEL_NAME,
+            generationConfig = generationConfig {
+                responseModalities = listOf(ResponseModality.AUDIO)
+                speechConfig = SpeechConfig(voice = Voice(LOCKED_VOICE_NAME))
+            }
+        )
+    }
+
+    @OptIn(PublicPreviewAPI::class)
+    private val fallbackPuckTtsModel: GenerativeModel by lazy {
+        Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(
+            modelName = GEMINI_TTS_FALLBACK_MODEL_NAME,
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.AUDIO)
                 speechConfig = SpeechConfig(
@@ -216,11 +232,9 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                         playbackAborted.set(false)
                         stopAndReleaseHardwareLocked()
 
-                        var acquiredFocus = false
                         try {
                             if (preChime != null) {
                                 acquireSpeechFocus()
-                                acquiredFocus = true
                                 runCatching { preChime.invoke() }
                                 if (preChimeDelayMs > 0L) {
                                     delay(preChimeDelayMs)
@@ -231,11 +245,10 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                             if (!effectiveAllowOverAthkar && isAthkarBusyProvider()) return@withLock
 
                             if (bundledClip != null) {
-                                if (!acquiredFocus) {
-                                    acquireSpeechFocus()
-                                    acquiredFocus = true
-                                }
                                 val clipPlayed = playRawResourceSuspend(bundledClip.rawResId)
+                                if (clipPlayed) {
+                                    _lastVoiceStatusAr.value = "تم تشغيل تنبيه Puck المدمج"
+                                }
                                 if (clipPlayed && !speakDynamicAfterClip) {
                                     return@withLock
                                 }
@@ -249,30 +262,28 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                 !playbackAborted.get() &&
                                 (effectiveAllowOverAthkar || !isAthkarBusyProvider())
                             ) {
-                                val audioPayload = resolveOrSynthesizePuckAudio(sanitized)
-                                if (audioPayload != null && currentCoroutineContext().isActive && !playbackAborted.get()) {
-                                    if (!acquiredFocus) {
-                                        acquireSpeechFocus()
-                                        acquiredFocus = true
+                                val resolved = resolveOrSynthesizePuckFile(sanitized)
+                                if (resolved != null && currentCoroutineContext().isActive && !playbackAborted.get()) {
+                                    val played = playFileViaMediaPlayerSuspend(resolved.file)
+                                    if (played) {
+                                        _lastVoiceStatusAr.value = if (resolved.fromCache) {
+                                            "تم تشغيل الصوت (كاش)"
+                                        } else {
+                                            "تم توليد وتشغيل صوت Puck"
+                                        }
                                     }
-                                    playResolvedAudioSuspend(audioPayload)
                                 } else if (playSubtleChimeIfUncachedOffline &&
                                     preChime == null &&
                                     currentCoroutineContext().isActive &&
                                     !playbackAborted.get()
                                 ) {
-                                    if (!acquiredFocus) {
-                                        acquireSpeechFocus()
-                                        acquiredFocus = true
-                                    }
+                                    acquireSpeechFocus()
                                     playSubtleOfflineChimeSuspend()
                                 }
                             }
                         } finally {
                             stopAndReleaseHardwareLocked()
-                            if (acquiredFocus) {
-                                releaseSpeechFocus()
-                            }
+                            releaseSpeechFocus()
                         }
                     }
                 } finally {
@@ -382,27 +393,28 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                 val clean = sanitizeArabicForSpeech(rawSentence)
                                 if (clean.isBlank()) continue
 
-                                val audioPayload = resolveOrSynthesizePuckAudio(clean)
+                                val resolved = resolveOrSynthesizePuckFile(clean)
                                 if (!currentCoroutineContext().isActive || playbackAborted.get()) break
 
-                                if (audioPayload != null) {
-                                    if (!spokeAny) {
-                                        acquireSpeechFocus()
+                                if (resolved != null) {
+                                    val played = playFileViaMediaPlayerSuspend(resolved.file)
+                                    if (played) {
                                         spokeAny = true
+                                        _lastVoiceStatusAr.value = if (resolved.fromCache) {
+                                            "تم تشغيل الصوت (كاش)"
+                                        } else {
+                                            "تم توليد وتشغيل صوت Puck"
+                                        }
                                     }
-                                    playResolvedAudioSuspend(audioPayload)
                                 } else if (!spokeAny && !playedOfflineChime) {
                                     playedOfflineChime = true
                                     acquireSpeechFocus()
-                                    spokeAny = true
                                     playSubtleOfflineChimeSuspend()
                                 }
                             }
                         } finally {
                             stopAndReleaseHardwareLocked()
-                            if (spokeAny) {
-                                releaseSpeechFocus()
-                            }
+                            releaseSpeechFocus()
                         }
                     }
                 } finally {
@@ -466,55 +478,93 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
     }
 
-    private sealed interface ResolvedPuckAudio {
-        data class Pcm(val pcmBytes: ByteArray, val sampleRateHz: Int) : ResolvedPuckAudio
-        data class EncodedFile(val file: File) : ResolvedPuckAudio
-    }
+    private data class ResolvedPuckFile(
+        val file: File,
+        val fromCache: Boolean
+    )
 
-    private suspend fun resolveOrSynthesizePuckAudio(sanitizedText: String): ResolvedPuckAudio? {
+    private suspend fun resolveOrSynthesizePuckFile(sanitizedText: String): ResolvedPuckFile? {
         val cacheKey = computeTextCacheKey(sanitizedText)
 
-        // 1. Instant SHA-256 disk cache hit (<50ms, works offline)
+        // 1. Instant SHA-256 disk cache hit (works offline too)
         val cachedFile = findCachedAudioFile(cacheDir, cacheKey)
         if (cachedFile != null && cachedFile.length() > 64L) {
-            runCatching { cachedFile.setLastModified(System.currentTimeMillis()) }
-            val resolved = loadCachedFileAsPlayable(cachedFile)
-            if (resolved != null) {
-                return resolved
+            val playableFile = ensurePlayableMediaFile(cachedFile, cacheKey)
+            if (playableFile != null) {
+                runCatching { playableFile.setLastModified(System.currentTimeMillis()) }
+                return ResolvedPuckFile(file = playableFile, fromCache = true)
             } else {
                 runCatching { cachedFile.delete() }
             }
         }
 
-        // 2. Online Gemini TTS ("Puck") with 8s timeout + 1 automatic retry
-        if (!isOnlineProvider() || !isFirebaseInitialized()) {
+        // 2. Online Gemini TTS ("Puck") via Firebase AI Logic
+        if (!isOnlineProvider()) {
+            _lastVoiceStatusAr.value = "لا يوجد اتصال بالإنترنت لتوليد صوت Puck"
+            Log.w(UNIFIED_PUCK_TAG, "Skipping Firebase TTS synthesis: device offline")
             return null
         }
 
+        if (!ensureFirebaseAppInitialized(appContext)) {
+            _lastVoiceStatusAr.value = "خطأ Firebase TTS: تعذر تهيئة Firebase في التطبيق"
+            Log.e(UNIFIED_PUCK_TAG, "FirebaseApp is not initialized; cannot run Gemini TTS")
+            return null
+        }
+
+        _lastVoiceStatusAr.value = "جاري توليد صوت Puck عبر Firebase AI..."
         val synthesizedFile = synthesizePuckAudioToCache(sanitizedText, cacheKey) ?: return null
-        return loadCachedFileAsPlayable(synthesizedFile)
+        return ResolvedPuckFile(file = synthesizedFile, fromCache = false)
     }
 
-    private fun loadCachedFileAsPlayable(file: File): ResolvedPuckAudio? {
+    /**
+     * Ensures any cached audio file is directly playable by [MediaPlayer] (upgrading legacy
+     * raw `.pcm` or headerless `.wav` files in cache into valid 44-byte RIFF/WAVE `.wav` files).
+     */
+    private fun ensurePlayableMediaFile(file: File, cacheKey: String): File? {
         return try {
             if (!file.exists() || file.length() <= 64L) return null
-            if (file.extension.equals("wav", ignoreCase = true) || file.extension.equals("pcm", ignoreCase = true)) {
-                val bytes = file.readBytes()
-                val extracted = extractPcm16FromWav(bytes)
-                if (extracted != null && extracted.first.size >= 32) {
-                    ResolvedPuckAudio.Pcm(extracted.first, extracted.second)
-                } else if (file.extension.equals("pcm", ignoreCase = true) && bytes.size >= 32) {
-                    ResolvedPuckAudio.Pcm(bytes, DEFAULT_SAMPLE_RATE_HZ)
-                } else {
-                    ResolvedPuckAudio.EncodedFile(file)
-                }
-            } else {
-                ResolvedPuckAudio.EncodedFile(file)
+            if (file.extension.equals("pcm", ignoreCase = true)) {
+                val rawPcm = file.readBytes()
+                val wavBytes = wrapPcm16MonoAsWav(rawPcm, DEFAULT_SAMPLE_RATE_HZ)
+                val upgraded = writeBytesAtomically(cacheDir, cacheKey, "wav", wavBytes)
+                runCatching { file.delete() }
+                return upgraded
             }
+            if (file.extension.equals("wav", ignoreCase = true)) {
+                val header = ByteArray(12)
+                val read = file.inputStream().use { it.read(header) }
+                val isValidRiff = read >= 12 &&
+                    header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+                    header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+                    header[8] == 'W'.code.toByte() && header[9] == 'A'.code.toByte() &&
+                    header[10] == 'V'.code.toByte() && header[11] == 'E'.code.toByte()
+                if (!isValidRiff) {
+                    val rawBytes = file.readBytes()
+                    val wavBytes = wrapPcm16MonoAsWav(rawBytes, DEFAULT_SAMPLE_RATE_HZ)
+                    return writeBytesAtomically(cacheDir, cacheKey, "wav", wavBytes)
+                }
+            }
+            file
         } catch (e: Exception) {
-            Log.w(UNIFIED_PUCK_TAG, "Failed reading cached Puck file: ${e.javaClass.simpleName}")
+            Log.e(UNIFIED_PUCK_TAG, "Failed validating cached Puck file: ${e.message}", e)
             null
         }
+    }
+
+    private fun writeBytesAtomically(dir: File, cacheKey: String, extension: String, bytes: ByteArray): File {
+        dir.mkdirs()
+        val targetFile = File(dir, "$cacheKey.$extension")
+        val tempFile = File(dir, "$cacheKey.tmp")
+        FileOutputStream(tempFile).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+        }
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+        }
+        enforceCacheLruLimit(dir, PUCK_TTS_CACHE_MAX_BYTES)
+        return targetFile
     }
 
     private suspend fun synthesizePuckAudioToCache(
@@ -522,201 +572,118 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         cacheKey: String
     ): File? = withContext(Dispatchers.IO) {
         val prompt = buildPuckTtsPrompt(sanitizedText)
-        for (attempt in 0 until TTS_MAX_ATTEMPTS) {
-            try {
-                val response = withTimeout(TTS_REQUEST_TIMEOUT_MS) {
-                    puckTtsModel.generateContent(prompt)
-                }
-                val audioParts = response.candidates
-                    .firstOrNull()
-                    ?.content
-                    ?.parts
-                    ?.filterIsInstance<InlineDataPart>()
-                    ?.filter { it.mimeType.startsWith("audio/", ignoreCase = true) && it.inlineData.isNotEmpty() }
-                    .orEmpty()
+        val modelCandidates = listOf(
+            GEMINI_TTS_MODEL_NAME to primaryPuckTtsModel,
+            GEMINI_TTS_FALLBACK_MODEL_NAME to fallbackPuckTtsModel
+        )
+        var lastErrorStatusAr = "خطأ Firebase TTS: تعذر توليد الصوت"
 
-                if (audioParts.isEmpty()) {
-                    Log.w(UNIFIED_PUCK_TAG, "Gemini TTS attempt ${attempt + 1} returned no audio parts")
-                    if (attempt + 1 < TTS_MAX_ATTEMPTS) {
-                        delay(TTS_RETRY_BACKOFF_MS)
-                        continue
+        for ((modelIdx, candidate) in modelCandidates.withIndex()) {
+            val (modelName, model) = candidate
+            for (attempt in 0 until TTS_MAX_ATTEMPTS) {
+                try {
+                    val response = withTimeout(TTS_REQUEST_TIMEOUT_MS) {
+                        model.generateContent(prompt)
                     }
-                    return@withContext null
-                }
+                    val allInlineParts = response.candidates
+                        .flatMap { it.content.parts }
+                        .filterIsInstance<InlineDataPart>()
+                        .filter { it.inlineData.isNotEmpty() }
 
-                val primaryMime = audioParts.first().mimeType
-                val combinedBytes = if (audioParts.size == 1) {
-                    audioParts.first().inlineData
-                } else {
-                    ByteArrayOutputStream().use { out ->
-                        audioParts.forEach { out.write(it.inlineData) }
-                        out.toByteArray()
+                    val audioParts = allInlineParts.filter {
+                        it.mimeType.startsWith("audio/", ignoreCase = true)
+                    }.ifEmpty { allInlineParts }
+
+                    if (audioParts.isEmpty()) {
+                        lastErrorStatusAr = "خطأ Firebase TTS ($modelName): لم يُرجع النموذج بيانات صوتية"
+                        Log.e(
+                            UNIFIED_PUCK_TAG,
+                            "Firebase TTS ($modelName) attempt ${attempt + 1} returned no audio InlineDataPart (candidates=${response.candidates.size})"
+                        )
+                        if (attempt + 1 < TTS_MAX_ATTEMPTS) {
+                            delay(TTS_RETRY_BACKOFF_MS)
+                            continue
+                        }
+                        break
                     }
-                }
 
-                val (playableBytes, extension) = preparePlayableAudioBytes(combinedBytes, primaryMime)
-                if (playableBytes.size < 64) {
-                    if (attempt + 1 < TTS_MAX_ATTEMPTS) {
-                        delay(TTS_RETRY_BACKOFF_MS)
-                        continue
-                    }
-                    return@withContext null
-                }
-
-                cacheDir.mkdirs()
-                val targetFile = File(cacheDir, "$cacheKey.$extension")
-                val tempFile = File(cacheDir, "$cacheKey.tmp")
-                FileOutputStream(tempFile).use { fos ->
-                    fos.write(playableBytes)
-                    fos.flush()
-                }
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-                enforceCacheLruLimit(cacheDir, PUCK_TTS_CACHE_MAX_BYTES)
-                return@withContext targetFile
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Log.w(UNIFIED_PUCK_TAG, "Gemini TTS timed out (${TTS_REQUEST_TIMEOUT_MS}ms) on attempt ${attempt + 1}")
-                if (attempt + 1 < TTS_MAX_ATTEMPTS) {
-                    delay(TTS_RETRY_BACKOFF_MS)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = e.message.orEmpty().lowercase(Locale.US)
-                val isNonRetryable = Regex("\\b(?:400|401|403)\\b").containsMatchIn(msg) ||
-                    msg.contains("app check") || msg.contains("appcheck")
-                Log.w(UNIFIED_PUCK_TAG, "Gemini TTS attempt ${attempt + 1} failed (${e.javaClass.simpleName})")
-                if (!isNonRetryable && attempt + 1 < TTS_MAX_ATTEMPTS) {
-                    delay(TTS_RETRY_BACKOFF_MS)
-                } else {
-                    return@withContext null
-                }
-            }
-        }
-        null
-    }
-
-    private suspend fun playResolvedAudioSuspend(audio: ResolvedPuckAudio): Boolean {
-        return when (audio) {
-            is ResolvedPuckAudio.Pcm -> playPcmViaAudioTrackSuspend(audio.pcmBytes, audio.sampleRateHz)
-            is ResolvedPuckAudio.EncodedFile -> playFileViaMediaPlayerSuspend(audio.file)
-        }
-    }
-
-    /**
-     * Streams 16-bit mono PCM (24,000 Hz default) via [AudioTrack] with navigation-guidance speech
-     * attributes, yielding immediately on cancellation or preemption and always releasing hardware.
-     */
-    private suspend fun playPcmViaAudioTrackSuspend(
-        pcmBytes: ByteArray,
-        sampleRateHz: Int = DEFAULT_SAMPLE_RATE_HZ
-    ): Boolean = withContext(Dispatchers.IO) {
-        val alignedLength = pcmBytes.size and 1.inv() // 16-bit PCM = 2 bytes per frame
-        if (alignedLength < 32) return@withContext false
-
-        val safeRate = sampleRateHz.coerceIn(8_000, 48_000)
-        val minBuf = AudioTrack.getMinBufferSize(
-            safeRate,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4_096)
-        val trackBufferBytes = maxOf(minBuf * 2, 8_192)
-
-        var track: AudioTrack? = null
-        try {
-            val builtTrack = AudioTrack.Builder()
-                .setAudioAttributes(buildSpeechAudioAttributes())
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(safeRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .build()
-                )
-                .setBufferSizeInBytes(trackBufferBytes)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            if (builtTrack.state != AudioTrack.STATE_INITIALIZED) {
-                runCatching { builtTrack.release() }
-                return@withContext false
-            }
-
-            synchronized(hardwareLock) {
-                if (playbackAborted.get()) {
-                    runCatching { builtTrack.release() }
-                    return@withContext false
-                }
-                stopAndReleaseHardwareLocked()
-                activeAudioTrack = builtTrack
-                track = builtTrack
-            }
-
-            builtTrack.play()
-
-            var offset = 0
-            val chunkSize = 4_096
-            while (offset < alignedLength && currentCoroutineContext().isActive && !playbackAborted.get()) {
-                val toWrite = minOf(chunkSize, alignedLength - offset)
-                val written = builtTrack.write(pcmBytes, offset, toWrite, AudioTrack.WRITE_BLOCKING)
-                if (written < 0) {
-                    Log.w(UNIFIED_PUCK_TAG, "AudioTrack write error code=$written")
-                    return@withContext false
-                }
-                if (written == 0) {
-                    delay(10L)
-                } else {
-                    offset += written
-                }
-            }
-
-            // Allow tail frames buffered in AudioTrack HAL to finish playing cleanly without clipping
-            if (currentCoroutineContext().isActive && !playbackAborted.get()) {
-                val totalFrames = alignedLength / 2
-                val maxDrainWaitMs = ((trackBufferBytes.toLong() * 1_000L) / (safeRate.toLong() * 2L) + 180L)
-                    .coerceIn(120L, 650L)
-                val drainStart = System.currentTimeMillis()
-                while (currentCoroutineContext().isActive && !playbackAborted.get()) {
-                    val head = runCatching { builtTrack.playbackHeadPosition }.getOrDefault(totalFrames)
-                    if (head >= totalFrames - 128) break
-                    if (System.currentTimeMillis() - drainStart >= maxDrainWaitMs) break
-                    delay(20L)
-                }
-            }
-            true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(UNIFIED_PUCK_TAG, "AudioTrack playback failed (${e.javaClass.simpleName})")
-            false
-        } finally {
-            synchronized(hardwareLock) {
-                val target = track
-                if (target != null) {
-                    if (activeAudioTrack === target) {
-                        activeAudioTrack = null
-                    }
-                    runCatching {
-                        if (target.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                            target.pause()
-                            target.flush()
-                            target.stop()
+                    val primaryMime = audioParts.first().mimeType
+                    val combinedBytes = if (audioParts.size == 1) {
+                        audioParts.first().inlineData
+                    } else {
+                        ByteArrayOutputStream().use { out ->
+                            audioParts.forEach { out.write(it.inlineData) }
+                            out.toByteArray()
                         }
                     }
-                    runCatching { target.release() }
+
+                    val (playableBytes, extension) = preparePlayableAudioBytes(combinedBytes, primaryMime)
+                    if (playableBytes.size < 64) {
+                        lastErrorStatusAr = "خطأ Firebase TTS ($modelName): حجم الصوت المستلم غير صالح (${playableBytes.size} بايت)"
+                        Log.e(UNIFIED_PUCK_TAG, "Firebase TTS ($modelName) produced tiny payload: ${playableBytes.size} bytes")
+                        if (attempt + 1 < TTS_MAX_ATTEMPTS) {
+                            delay(TTS_RETRY_BACKOFF_MS)
+                            continue
+                        }
+                        break
+                    }
+
+                    return@withContext writeBytesAtomically(cacheDir, cacheKey, extension, playableBytes)
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    lastErrorStatusAr = "خطأ Firebase TTS ($modelName): انتهت المهلة (${TTS_REQUEST_TIMEOUT_MS / 1000} ثوانٍ)"
+                    Log.e(UNIFIED_PUCK_TAG, "Firebase TTS ($modelName) timed out (${TTS_REQUEST_TIMEOUT_MS}ms) on attempt ${attempt + 1}", e)
+                    if (attempt + 1 < TTS_MAX_ATTEMPTS) {
+                        delay(TTS_RETRY_BACKOFF_MS)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val detail = formatShortThrowable(e)
+                    val lower = detail.lowercase(Locale.US)
+                    lastErrorStatusAr = "خطأ Firebase TTS ($modelName): $detail"
+                    Log.e(UNIFIED_PUCK_TAG, "Firebase TTS ($modelName) attempt ${attempt + 1} failed: $detail", e)
+
+                    val isModelUnavailable = Regex("\\b404\\b").containsMatchIn(lower) ||
+                        lower.contains("not found") ||
+                        lower.contains("not supported") ||
+                        lower.contains("invalid argument") ||
+                        lower.contains("speechconfig")
+                    val isAuthOrAppCheck = Regex("\\b(?:401|403)\\b").containsMatchIn(lower) ||
+                        lower.contains("app check") ||
+                        lower.contains("appcheck") ||
+                        lower.contains("permission_denied")
+
+                    if (isAuthOrAppCheck) {
+                        _lastVoiceStatusAr.value = lastErrorStatusAr
+                        return@withContext null
+                    }
+                    if (isModelUnavailable && modelIdx + 1 < modelCandidates.size) {
+                        // Immediately fail over to secondary TTS model without wasting a retry
+                        break
+                    }
+                    if (attempt + 1 < TTS_MAX_ATTEMPTS) {
+                        delay(TTS_RETRY_BACKOFF_MS)
+                    }
                 }
             }
         }
+
+        _lastVoiceStatusAr.value = lastErrorStatusAr
+        null
     }
 
     private suspend fun playRawResourceSuspend(rawResId: Int): Boolean {
         val completion = CompletableDeferred<Boolean>()
         val started = withContext(Dispatchers.IO) {
             try {
-                val afd = appContext.resources.openRawResourceFd(rawResId) ?: return@withContext false
+                val afd = appContext.resources.openRawResourceFd(rawResId)
+                if (afd == null) {
+                    val msg = "خطأ MediaPlayer: تعذر فتح ملف التنبيه المدمج ($rawResId)"
+                    _lastVoiceStatusAr.value = msg
+                    Log.e(UNIFIED_PUCK_TAG, msg)
+                    return@withContext false
+                }
                 val mp = MediaPlayer()
                 mp.setAudioAttributes(buildSpeechAudioAttributes())
                 afd.use { d ->
@@ -724,26 +691,36 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                 }
                 mp.setOnCompletionListener { player ->
                     releaseMediaPlayerIfActive(player)
+                    releaseSpeechFocus()
                     completion.complete(true)
                 }
-                mp.setOnErrorListener { player, _, _ ->
+                mp.setOnErrorListener { player, what, extra ->
+                    val err = "خطأ MediaPlayer (ملف مدمج): what=$what extra=$extra"
+                    _lastVoiceStatusAr.value = err
+                    Log.e(UNIFIED_PUCK_TAG, err)
                     releaseMediaPlayerIfActive(player)
+                    releaseSpeechFocus()
                     completion.complete(false)
                     true
                 }
                 mp.prepare()
                 synchronized(hardwareLock) {
                     if (playbackAborted.get()) {
+                        runCatching { mp.reset() }
                         runCatching { mp.release() }
                         return@withContext false
                     }
                     stopAndReleaseHardwareLocked()
                     activeMediaPlayer = mp
                 }
+                acquireSpeechFocus()
                 mp.start()
                 true
             } catch (e: Exception) {
-                Log.w(UNIFIED_PUCK_TAG, "Failed to play raw Puck clip ($rawResId): ${e.javaClass.simpleName}")
+                val err = "خطأ MediaPlayer (ملف مدمج): ${formatShortThrowable(e)}"
+                _lastVoiceStatusAr.value = err
+                Log.e(UNIFIED_PUCK_TAG, "Failed to play raw Puck clip ($rawResId): ${e.message}", e)
+                releaseSpeechFocus()
                 false
             }
         }
@@ -752,12 +729,23 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             withTimeout(25_000L) { completion.await() }
         } catch (e: CancellationException) {
             abortActiveHardwarePlayback()
-            if (e is TimeoutCancellationException) false else throw e
+            releaseSpeechFocus()
+            if (e is TimeoutCancellationException) {
+                _lastVoiceStatusAr.value = "خطأ MediaPlayer: انتهت مهلة تشغيل التنبيه المدمج"
+                false
+            } else {
+                throw e
+            }
         }
     }
 
     private suspend fun playFileViaMediaPlayerSuspend(file: File): Boolean {
-        if (!file.exists() || file.length() <= 64L) return false
+        if (!file.exists() || file.length() <= 64L) {
+            val err = "خطأ MediaPlayer: ملف الصوت غير موجود أو فارغ"
+            _lastVoiceStatusAr.value = err
+            Log.e(UNIFIED_PUCK_TAG, "$err (${file.absolutePath})")
+            return false
+        }
         val completion = CompletableDeferred<Boolean>()
         val started = withContext(Dispatchers.IO) {
             try {
@@ -766,26 +754,36 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                 mp.setDataSource(file.absolutePath)
                 mp.setOnCompletionListener { player ->
                     releaseMediaPlayerIfActive(player)
+                    releaseSpeechFocus()
                     completion.complete(true)
                 }
-                mp.setOnErrorListener { player, _, _ ->
+                mp.setOnErrorListener { player, what, extra ->
+                    val err = "خطأ MediaPlayer: what=$what extra=$extra"
+                    _lastVoiceStatusAr.value = err
+                    Log.e(UNIFIED_PUCK_TAG, "$err file=${file.name}")
                     releaseMediaPlayerIfActive(player)
+                    releaseSpeechFocus()
                     completion.complete(false)
                     true
                 }
                 mp.prepare()
                 synchronized(hardwareLock) {
                     if (playbackAborted.get()) {
+                        runCatching { mp.reset() }
                         runCatching { mp.release() }
                         return@withContext false
                     }
                     stopAndReleaseHardwareLocked()
                     activeMediaPlayer = mp
                 }
+                acquireSpeechFocus()
                 mp.start()
                 true
             } catch (e: Exception) {
-                Log.w(UNIFIED_PUCK_TAG, "Failed to play encoded Puck file: ${e.javaClass.simpleName}")
+                val err = "خطأ MediaPlayer: ${formatShortThrowable(e)}"
+                _lastVoiceStatusAr.value = err
+                Log.e(UNIFIED_PUCK_TAG, "Failed to play Puck audio file ${file.name}: ${e.message}", e)
+                releaseSpeechFocus()
                 false
             }
         }
@@ -794,13 +792,19 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             withTimeout(40_000L) { completion.await() }
         } catch (e: CancellationException) {
             abortActiveHardwarePlayback()
-            if (e is TimeoutCancellationException) false else throw e
+            releaseSpeechFocus()
+            if (e is TimeoutCancellationException) {
+                _lastVoiceStatusAr.value = "خطأ MediaPlayer: انتهت مهلة تشغيل الصوت"
+                false
+            } else {
+                throw e
+            }
         }
     }
 
     private suspend fun playSubtleOfflineChimeSuspend() {
         runCatching {
-            val tg = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55)
+            val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
             try {
                 tg.startTone(ToneGenerator.TONE_PROP_BEEP, 120)
                 delay(160L)
@@ -817,20 +821,9 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     }
 
     private fun stopAndReleaseHardwareLocked() {
-        activeAudioTrack?.let { track ->
-            runCatching {
-                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    track.pause()
-                    track.flush()
-                    track.stop()
-                }
-            }
-            runCatching { track.release() }
-        }
-        activeAudioTrack = null
-
         activeMediaPlayer?.let { mp ->
             runCatching { if (mp.isPlaying) mp.stop() }
+            runCatching { mp.reset() }
             runCatching { mp.release() }
         }
         activeMediaPlayer = null
@@ -841,6 +834,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             if (activeMediaPlayer === player) {
                 activeMediaPlayer = null
             }
+            runCatching { player.reset() }
             runCatching { player.release() }
         }
     }
@@ -892,19 +886,29 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
     }
 
+    /**
+     * Uses [AudioAttributes.USAGE_MEDIA] + [AudioAttributes.CONTENT_TYPE_SPEECH] (identical to
+     * [AthkarVoicePlayer]) so speech routes through the loud Android AI Box media mixer instead of
+     * a muted navigation-guidance MCU channel.
+     */
     private fun buildSpeechAudioAttributes(): AudioAttributes =
         AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
-    private fun isFirebaseInitialized(): Boolean =
-        runCatching { FirebaseApp.getApps(appContext).isNotEmpty() }.getOrDefault(false)
+    private fun formatShortThrowable(e: Throwable): String {
+        val root = generateSequence(e) { it.cause }.take(5).lastOrNull() ?: e
+        val name = root.javaClass.simpleName.ifBlank { e.javaClass.simpleName }.take(32)
+        val msg = (root.message ?: e.message).orEmpty().trim().replace(Regex("\\s+"), " ").take(110)
+        return if (msg.isNotBlank()) "$name: $msg" else name
+    }
 
     companion object {
         const val LOCKED_VOICE_NAME = "Puck"
         const val LOCKED_LANGUAGE_CODE = "ar-SA"
-        const val GEMINI_TTS_MODEL_NAME = "gemini-3.1-flash-tts-preview"
+        const val GEMINI_TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
+        const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.1-flash-tts-preview"
         const val DEFAULT_SAMPLE_RATE_HZ = 24_000
         const val PUCK_TTS_CACHE_DIR_NAME = "puck_tts_cache"
         const val PUCK_TTS_CACHE_MAX_BYTES = 30L * 1024L * 1024L // 30 MB LRU cap
@@ -966,7 +970,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
         internal fun findCachedAudioFile(dir: File, cacheKey: String): File? {
             if (!dir.exists()) return null
-            val candidates = listOf("wav", "pcm", "mp3", "ogg", "m4a")
+            val candidates = listOf("wav", "mp3", "ogg", "m4a", "pcm")
             for (ext in candidates) {
                 val f = File(dir, "$cacheKey.$ext")
                 if (f.exists() && f.isFile && f.length() > 64L) return f
@@ -997,17 +1001,22 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
 
         /**
-         * Converts raw PCM (audio/L16 or audio/pcm) returned by Gemini TTS into a valid RIFF/WAVE
-         * byte array for disk caching and instant AudioTrack PCM playback; preserves encoded formats.
+         * Converts raw PCM (`audio/L16`, `audio/pcm`, or headerless audio even if tagged `wav`)
+         * returned by Gemini TTS into a valid 44-byte RIFF/WAVE `.wav` byte array for [MediaPlayer]
+         * playback and disk caching; preserves already-encoded RIFF/WAVE, MP3, and OGG streams.
          */
         internal fun preparePlayableAudioBytes(rawBytes: ByteArray, mimeType: String): Pair<ByteArray, String> {
             val lowerMime = mimeType.lowercase(Locale.US)
-            if (rawBytes.size >= 4) {
-                val isRiff = rawBytes[0] == 'R'.code.toByte() && rawBytes[1] == 'I'.code.toByte() &&
-                    rawBytes[2] == 'F'.code.toByte() && rawBytes[3] == 'F'.code.toByte()
-                if (isRiff || lowerMime.contains("wav")) {
+            if (rawBytes.size >= 12) {
+                val isRiffWave = rawBytes[0] == 'R'.code.toByte() && rawBytes[1] == 'I'.code.toByte() &&
+                    rawBytes[2] == 'F'.code.toByte() && rawBytes[3] == 'F'.code.toByte() &&
+                    rawBytes[8] == 'W'.code.toByte() && rawBytes[9] == 'A'.code.toByte() &&
+                    rawBytes[10] == 'V'.code.toByte() && rawBytes[11] == 'E'.code.toByte()
+                if (isRiffWave) {
                     return rawBytes to "wav"
                 }
+            }
+            if (rawBytes.size >= 4) {
                 val isId3OrMp3 = (rawBytes[0] == 'I'.code.toByte() && rawBytes[1] == 'D'.code.toByte() && rawBytes[2] == '3'.code.toByte()) ||
                     (rawBytes[0] == 0xFF.toByte() && (rawBytes[1].toInt() and 0xE0) == 0xE0)
                 if (isId3OrMp3 || lowerMime.contains("mpeg") || lowerMime.contains("mp3")) {
@@ -1057,8 +1066,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
 
         /**
-         * Parses a RIFF/WAVE PCM-16 mono byte array back into `(pcmData, sampleRateHz)` for direct
-         * zero-overhead [AudioTrack] streaming.
+         * Parses a RIFF/WAVE PCM-16 mono byte array back into `(pcmData, sampleRateHz)`.
          */
         internal fun extractPcm16FromWav(wavBytes: ByteArray): Pair<ByteArray, Int>? {
             if (wavBytes.size < 44) return null

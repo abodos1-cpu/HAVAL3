@@ -28,6 +28,7 @@ class AdvisorVoiceEngine(
     }
 
     val isSpeaking: StateFlow<Boolean> = unifiedEngine.isSpeaking
+    val lastVoiceStatusAr: StateFlow<String> = unifiedEngine.lastVoiceStatusAr
 
     fun playBundledClip(
         clip: PuckVoiceClip,
