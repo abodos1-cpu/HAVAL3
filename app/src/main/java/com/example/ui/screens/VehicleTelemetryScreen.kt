@@ -17,6 +17,7 @@ import com.example.data.preferences.SpeedometerStyle
 import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
+import com.example.data.telemetry.TpmsDiscoveryUiState
 import com.example.ui.CockpitUiState
 import com.example.ui.components.Car3DStudioCard
 import com.example.ui.components.Obd2ConnectionCard
@@ -52,6 +53,10 @@ fun VehicleTelemetryScreen(
     onSelectLightSourceMode: (String) -> Unit = {},
     onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
     onToggleCanbusListener: (Boolean) -> Unit = {},
+    tpmsDiscoveryState: TpmsDiscoveryUiState = TpmsDiscoveryUiState.Idle,
+    onDiscoverAndBindTpms: (Int) -> Unit = {},
+    onSelectNextTpmsCandidate: () -> Unit = {},
+    onClearBoundTpms: () -> Unit = {},
     onOpenDtcScanner: () -> Unit = {},
     onOpenOffRoadMode: () -> Unit = {},
     speedKmhProvider: () -> Int = { state.telemetry.speedKmh },
@@ -129,7 +134,11 @@ fun VehicleTelemetryScreen(
                 onDiagnoseBcmLights = onDiagnoseBcmLights,
                 onSelectLightSourceMode = onSelectLightSourceMode,
                 onToggleObdTurnSignalSync = onToggleObdTurnSignalSync,
-                onToggleCanbusListener = onToggleCanbusListener
+                onToggleCanbusListener = onToggleCanbusListener,
+                tpmsDiscoveryState = tpmsDiscoveryState,
+                onDiscoverAndBindTpms = onDiscoverAndBindTpms,
+                onSelectNextTpmsCandidate = onSelectNextTpmsCandidate,
+                onClearBoundTpms = onClearBoundTpms
             )
         }
 

@@ -4751,6 +4751,188 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun universalManualTpmsDiscoveryAndFormulaMatcherWork() {
+        // 1. BoundTpmsProfile serialization & deserialization
+        val profile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "76C",
+            pid = "220101",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.KPA_X1_373.id,
+            payloadStartOffset = 2,
+            strideBytes = 4,
+            requiresSession1003 = true,
+            vinKey = "LGWFF6A58NH123456"
+        )
+        val rawSerialized = com.example.data.telemetry.serializeBoundTpmsProfile(profile)
+        val restored = com.example.data.telemetry.deserializeBoundTpmsProfile(rawSerialized, "LGWFF6A58NH123456")
+        assertNotNull(restored)
+        assertEquals("76C", restored!!.txHeader)
+        assertEquals("220101", restored.pid)
+        assertEquals(com.example.data.telemetry.TpmsScaleFormula.KPA_X1_373, restored.formula)
+        assertEquals(2, restored.payloadStartOffset)
+        assertEquals(4, restored.strideBytes)
+        assertTrue(restored.requiresSession1003)
+        assertNull(com.example.data.telemetry.deserializeBoundTpmsProfile("bad|data", "default"))
+
+        // 2. Multi-brand ping-first TX header ordering
+        val havalHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.HAVAL_GWM
+        )
+        assertEquals("76C", havalHeaders.first())
+        assertEquals(7, havalHeaders.size)
+
+        val hyundaiHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.HYUNDAI_KIA
+        )
+        assertEquals("7A0", hyundaiHeaders.first())
+
+        val fordHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC,
+            vin = "1FM5K8D89HGA12345"
+        )
+        assertEquals("726", fordHeaders.first())
+
+        val nissanHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.NISSAN_INFINITI
+        )
+        assertEquals("745", nissanHeaders.first())
+
+        val toyotaHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+            com.example.data.telemetry.VehicleGearboxBrandProfile.TOYOTA_LEXUS
+        )
+        assertEquals("750", toyotaHeaders.first())
+
+        // 3. Focused UDS probe counts (240 default + 80 extended)
+        val defaultProbes = com.example.data.telemetry.buildUniversalTpmsDefaultProbes()
+        assertEquals(240, defaultProbes.size)
+        assertEquals("220100", defaultProbes.first())
+        assertTrue(defaultProbes.contains("22FD2F"))
+        assertTrue(defaultProbes.contains("22F01F"))
+
+        val extendedProbes = com.example.data.telemetry.buildUniversalTpmsExtendedProbes()
+        assertEquals(80, extendedProbes.size)
+        assertEquals("220100", extendedProbes.first())
+        assertEquals("22FD2F", extendedProbes.last())
+
+        // 4. Upgraded ISO-TP multi-frame reassembly across 3-hex RX headers (7AC, 7A8, 72E, 58A)
+        // 19-byte multi-frame from 7AC: 62 01 01 + 16 payload bytes (4 wheels x 4B stride: [KPA_X1_373, temp, 00, 00])
+        // 171 * 1.373 * 0.1450377 = 34.05 PSI -> 34 PSI (0xAB = 171, 0xA6 = 166 -> 33 PSI, 0xB0 = 176 -> 35 PSI)
+        val havalMultiFrame = """
+            7AC 10 13 62 01 01 AB 48 00 00
+            7AC 21 A6 47 00 00 B0 49 00 00
+            7AC 22 AB 48 00 00 00 00 00 00
+        """.trimIndent()
+        val parsedBytes = parseElmHexBytes(havalMultiFrame)
+        assertEquals(19, parsedBytes.size)
+        assertEquals(0x62, parsedBytes[0])
+        assertEquals(0x01, parsedBytes[1])
+        assertEquals(0x01, parsedBytes[2])
+
+        val payload = com.example.data.telemetry.extractTpms76cPositivePayload(havalMultiFrame, "220101")
+        assertNotNull(payload)
+        assertEquals(16, payload!!.size)
+
+        val havalCandidates = com.example.data.telemetry.matchTpmsCandidatesFromPayload(
+            txHeader = "76C",
+            pid = "220101",
+            payload = payload,
+            rawHex = havalMultiFrame,
+            referencePsi = 34,
+            requiresSession1003 = false,
+            vinKey = "LGWFF6A58NH123456"
+        )
+        assertTrue("Expected matching TPMS candidates", havalCandidates.isNotEmpty())
+        val topHaval = havalCandidates.first()
+        assertEquals(com.example.data.telemetry.TpmsScaleFormula.KPA_X1_373.id, topHaval.profile.scaleFormulaId)
+        assertEquals(0, topHaval.profile.payloadStartOffset)
+        assertEquals(4, topHaval.profile.strideBytes)
+        assertEquals(34, topHaval.reading.flPsi)
+        assertEquals(33, topHaval.reading.frPsi)
+        assertEquals(35, topHaval.reading.rlPsi)
+        assertEquals(34, topHaval.reading.rrPsi)
+        assertEquals(32, topHaval.reading.flTempC) // 0x48 (72) - 40 = 32C
+
+        // Live decode via decodeBoundTpmsResponse matches identically
+        val liveDecoded = com.example.data.telemetry.decodeBoundTpmsResponse(havalMultiFrame, topHaval.profile)
+        assertEquals(topHaval.reading, liveDecoded)
+
+        // 5. Verify 5xx RX header + U16_KPA_DIV10 (2-byte big-endian) + non-zero offset (offset 2)
+        // 2345 (0x0929) / 10 kPa = 234.5 kPa = 34 PSI
+        val u16MultiFrame = """
+            58A 10 0D 62 C0 02 01 02 09 29
+            58A 21 09 29 08 E0 09 29 00 00
+        """.trimIndent()
+        val u16Profile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "750",
+            pid = "22C002",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.U16_KPA_DIV10.id,
+            payloadStartOffset = 2,
+            strideBytes = 2
+        )
+        val u16Decoded = com.example.data.telemetry.decodeBoundTpmsResponse(u16MultiFrame, u16Profile)
+        assertNotNull(u16Decoded)
+        assertEquals(34, u16Decoded!!.flPsi)
+        assertEquals(34, u16Decoded.frPsi)
+        assertEquals(33, u16Decoded.rlPsi)
+        assertEquals(34, u16Decoded.rrPsi)
+
+        // 6. Verify U16_BAR_DIV100, KPA_X2_0, KPA_X2_5, KPA_X4_0, DIRECT_PSI & invalid/0xFF/wide-spread rejection
+        val barProfile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "7A0",
+            pid = "221001",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.U16_BAR_DIV100.id,
+            payloadStartOffset = 0,
+            strideBytes = 2
+        )
+        // 240 (0x00F0) / 100 bar = 2.40 bar = 35 PSI
+        val barDecoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(
+            listOf(0x00, 0xF0, 0x00, 0xEB, 0x00, 0xF0, 0x00, 0xEB),
+            barProfile
+        )
+        assertNotNull(barDecoded)
+        assertEquals(35, barDecoded!!.flPsi)
+        assertEquals(34, barDecoded.frPsi)
+
+        val kpa4Profile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "726",
+            pid = "222001",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.KPA_X4_0.id,
+            payloadStartOffset = 0,
+            strideBytes = 1
+        )
+        // 59 * 4.0 kPa = 236 kPa = 34 PSI
+        val kpa4Decoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(listOf(59, 59, 58, 59), kpa4Profile)
+        assertNotNull(kpa4Decoded)
+        assertEquals(34, kpa4Decoded!!.flPsi)
+
+        // Reject 0xFF and wide-spread (>12 PSI) frames
+        assertNull(
+            com.example.data.telemetry.decodeTpmsWithBoundProfile(
+                listOf(34, 34, 0xFF, 34),
+                com.example.data.telemetry.BoundTpmsProfile("76C", "220101", "DIRECT_PSI", 0, 1)
+            )
+        )
+        val wideSpreadCandidates = com.example.data.telemetry.matchTpmsCandidatesFromPayload(
+            txHeader = "76C",
+            pid = "220101",
+            payload = listOf(22, 34, 48, 34), // spread = 26 > 12
+            rawHex = "62010116223022",
+            referencePsi = 34
+        )
+        assertTrue(wideSpreadCandidates.isEmpty())
+
+        // Skip UDS NRC 0x78 (ResponsePending) before positive frame
+        val pendingThenPositive = """
+            7AC 03 7F 22 78
+            7AC 07 62 01 05 22 23 22 22
+        """.trimIndent()
+        val directProfile = com.example.data.telemetry.BoundTpmsProfile("76C", "220105", "DIRECT_PSI", 0, 1)
+        val pendingDecoded = com.example.data.telemetry.decodeBoundTpmsResponse(pendingThenPositive, directProfile)
+        assertNotNull(pendingDecoded)
+        assertEquals(34, pendingDecoded!!.flPsi)
+        assertEquals(35, pendingDecoded.frPsi)
+    }
 }
 
 

@@ -373,68 +373,6 @@ internal fun ObdGearboxDiagnosticSection(
                 }
             }
         }
-
-        if (obdSnapshot.tpmsDiscoveryLog.isNotBlank()) {
-            val clipboardManager = LocalClipboardManager.current
-            var copiedTpmsLog by remember(obdSnapshot.tpmsDiscoveryLog) { mutableStateOf(false) }
-            Surface(
-                color = CockpitCardElevated,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("obd_tpms_discovery_log_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "سجل فحص حساسات الإطارات TPMS (76C → 7AC)",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = accent.primary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(obdSnapshot.tpmsDiscoveryLog))
-                                copiedTpmsLog = true
-                            },
-                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("obd_tpms_copy_log_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "نسخ سجل TPMS",
-                                tint = accent.primary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (copiedTpmsLog) "تم النسخ" else "نسخ السجل",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = accent.primary
-                            )
-                        }
-                    }
-                    Text(
-                        text = obdSnapshot.tpmsDiscoveryLog,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = textColors.secondary,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 

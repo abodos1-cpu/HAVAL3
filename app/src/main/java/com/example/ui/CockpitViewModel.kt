@@ -100,6 +100,8 @@ import com.example.data.telemetry.ObdDtcCatalog
 import com.example.data.telemetry.ObdDtcClearUiState
 import com.example.data.telemetry.ObdDtcScanUiState
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.telemetry.TpmsDiscoveryProgress
+import com.example.data.telemetry.TpmsDiscoveryUiState
 import com.example.data.telemetry.OffRoadTrailPoint
 import com.example.data.telemetry.OffRoadWaypoint
 import com.example.data.telemetry.OffRoadWaypointPreset
@@ -586,6 +588,9 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
     private val bcmDiagnosticStateFlow = MutableStateFlow<BcmDiagnosticUiState>(BcmDiagnosticUiState.Idle)
     val bcmDiagnosticState: StateFlow<BcmDiagnosticUiState> = bcmDiagnosticStateFlow.asStateFlow()
     private var bcmDiagnosticJob: Job? = null
+    private val tpmsDiscoveryStateFlow = MutableStateFlow<TpmsDiscoveryUiState>(TpmsDiscoveryUiState.Idle)
+    val tpmsDiscoveryState: StateFlow<TpmsDiscoveryUiState> = tpmsDiscoveryStateFlow.asStateFlow()
+    private var tpmsDiscoveryJob: Job? = null
     private val backupRestoreStateFlow = MutableStateFlow<BackupRestoreUiState>(BackupRestoreUiState.Idle)
     val backupRestoreState: StateFlow<BackupRestoreUiState> = backupRestoreStateFlow.asStateFlow()
     private val periodicTipsStateFlow = MutableStateFlow<PeriodicTipsUiState>(PeriodicTipsUiState.Idle)
@@ -2182,7 +2187,46 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         gearboxDiagnosticStateFlow.value = GearboxDiagnosticUiState.Idle
         bcmDiagnosticJob?.cancel()
         bcmDiagnosticStateFlow.value = BcmDiagnosticUiState.Idle
+        tpmsDiscoveryJob?.cancel()
+        tpmsDiscoveryStateFlow.value = TpmsDiscoveryUiState.Idle
         obd2Manager.disconnect(userInitiated = true)
+    }
+
+    fun discoverAndBindTpms(referencePsi: Int = 34) {
+        val safeRef = referencePsi.coerceIn(20, 50)
+        tpmsDiscoveryJob?.cancel()
+        tpmsDiscoveryStateFlow.value = TpmsDiscoveryUiState.Scanning(
+            TpmsDiscoveryProgress(
+                statusAr = "جاري البحث عن وحدة حساسات الكفرات (TPMS ECU)..."
+            )
+        )
+        tpmsDiscoveryJob = viewModelScope.launch(Dispatchers.IO) {
+            val result = obd2Manager.discoverAndBindTpms(
+                referencePsi = safeRef,
+                onProgress = { progress ->
+                    tpmsDiscoveryStateFlow.value = TpmsDiscoveryUiState.Scanning(progress)
+                }
+            )
+            tpmsDiscoveryStateFlow.value = result
+        }
+    }
+
+    fun selectNextTpmsCandidate() {
+        val current = tpmsDiscoveryStateFlow.value as? TpmsDiscoveryUiState.Bound ?: return
+        if (current.candidates.size <= 1) return
+        val nextIndex = (current.activeIndex + 1) % current.candidates.size
+        val nextCandidate = current.candidates[nextIndex]
+        obd2Manager.applyBoundTpmsCandidate(nextCandidate)
+        tpmsDiscoveryStateFlow.value = current.copy(
+            activeCandidate = nextCandidate,
+            activeIndex = nextIndex
+        )
+    }
+
+    fun clearBoundTpmsProfile() {
+        tpmsDiscoveryJob?.cancel()
+        obd2Manager.clearBoundTpmsProfile()
+        tpmsDiscoveryStateFlow.value = TpmsDiscoveryUiState.Idle
     }
 
     fun diagnoseGearboxTempSensor() {

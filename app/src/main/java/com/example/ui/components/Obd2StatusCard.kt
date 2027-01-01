@@ -69,6 +69,7 @@ import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdConnectionStatus
 import com.example.data.telemetry.ObdDeviceCandidate
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.telemetry.TpmsDiscoveryUiState
 import com.example.data.telemetry.isLikelyObdDeviceName
 import com.example.ui.theme.CockpitCard
 import com.example.ui.theme.CockpitCardElevated
@@ -105,6 +106,10 @@ fun Obd2ConnectionCard(
     onSelectLightSourceMode: (String) -> Unit = {},
     onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
     onToggleCanbusListener: (Boolean) -> Unit = {},
+    tpmsDiscoveryState: TpmsDiscoveryUiState = TpmsDiscoveryUiState.Idle,
+    onDiscoverAndBindTpms: (Int) -> Unit = {},
+    onSelectNextTpmsCandidate: () -> Unit = {},
+    onClearBoundTpms: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -329,6 +334,14 @@ fun Obd2ConnectionCard(
                 obdSnapshot = obdSnapshot,
                 diagnosticState = gearboxDiagnosticState,
                 onDiagnoseGearboxTemp = onDiagnoseGearboxTemp
+            )
+
+            ObdTpmsDiagnosticSection(
+                obdSnapshot = obdSnapshot,
+                tpmsDiscoveryState = tpmsDiscoveryState,
+                onDiscoverAndBindTpms = onDiscoverAndBindTpms,
+                onSelectNextTpmsCandidate = onSelectNextTpmsCandidate,
+                onClearBoundTpms = onClearBoundTpms
             )
 
             ObdSpeedCalibrationSection(

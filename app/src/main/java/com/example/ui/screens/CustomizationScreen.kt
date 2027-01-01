@@ -123,6 +123,7 @@ import com.example.data.telemetry.BcmDiagnosticUiState
 import com.example.data.telemetry.GearboxDiagnosticUiState
 import com.example.data.telemetry.ObdAdapterType
 import com.example.data.telemetry.ObdLiveSnapshot
+import com.example.data.telemetry.TpmsDiscoveryUiState
 import com.example.data.update.ApkDownloadResult
 import com.example.data.update.ApkInstallUiState
 import com.example.data.update.UpdateCheckState
@@ -256,6 +257,10 @@ fun CustomizationScreen(
     onSelectLightSourceMode: (String) -> Unit = {},
     onToggleObdTurnSignalSync: (Boolean) -> Unit = {},
     onToggleCanbusListener: (Boolean) -> Unit = {},
+    tpmsDiscoveryState: TpmsDiscoveryUiState = TpmsDiscoveryUiState.Idle,
+    onDiscoverAndBindTpms: (Int) -> Unit = {},
+    onSelectNextTpmsCandidate: () -> Unit = {},
+    onClearBoundTpms: () -> Unit = {},
     appUpdateState: UpdateCheckState = UpdateCheckState.Idle,
     apkInstallState: ApkInstallUiState = ApkInstallUiState.Idle,
     onCheckAndInstallOneTap: () -> Unit = {},
@@ -1094,7 +1099,11 @@ fun CustomizationScreen(
                 onDiagnoseBcmLights = onDiagnoseBcmLights,
                 onSelectLightSourceMode = onSelectLightSourceMode,
                 onToggleObdTurnSignalSync = onToggleObdTurnSignalSync,
-                onToggleCanbusListener = onToggleCanbusListener
+                onToggleCanbusListener = onToggleCanbusListener,
+                tpmsDiscoveryState = tpmsDiscoveryState,
+                onDiscoverAndBindTpms = onDiscoverAndBindTpms,
+                onSelectNextTpmsCandidate = onSelectNextTpmsCandidate,
+                onClearBoundTpms = onClearBoundTpms
             )
         }
         } // end OBD2_CONNECTION

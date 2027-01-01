@@ -128,6 +128,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
     val obdDtcAiExplainState by viewModel.obdDtcAiExplainState.collectAsStateWithLifecycle()
     val gearboxDiagnosticState by viewModel.gearboxDiagnosticState.collectAsStateWithLifecycle()
     val bcmDiagnosticState by viewModel.bcmDiagnosticState.collectAsStateWithLifecycle()
+    val tpmsDiscoveryState by viewModel.tpmsDiscoveryState.collectAsStateWithLifecycle()
     val backupRestoreState by viewModel.backupRestoreState.collectAsStateWithLifecycle()
     val roadHazards by viewModel.roadHazards.collectAsStateWithLifecycle()
     val activeRoadHazardAlert by viewModel.activeRoadHazardAlert.collectAsStateWithLifecycle()
@@ -1080,6 +1081,10 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onSelectLightSourceMode = viewModel::setLightSourceMode,
                                             onToggleObdTurnSignalSync = viewModel::setObdTurnSignalSyncEnabled,
                                             onToggleCanbusListener = viewModel::setCanbusListenerEnabled,
+                                            tpmsDiscoveryState = tpmsDiscoveryState,
+                                            onDiscoverAndBindTpms = viewModel::discoverAndBindTpms,
+                                            onSelectNextTpmsCandidate = viewModel::selectNextTpmsCandidate,
+                                            onClearBoundTpms = viewModel::clearBoundTpmsProfile,
                                             onOpenDtcScanner = { showObdDtcDialog = true },
                                             onOpenOffRoadMode = { isOffRoadModeOpen = true },
                                             speedKmhProvider = speedKmhProvider,
@@ -1096,6 +1101,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             viewModel = viewModel,
                                             gearboxDiagnosticState = gearboxDiagnosticState,
                                             bcmDiagnosticState = bcmDiagnosticState,
+                                            tpmsDiscoveryState = tpmsDiscoveryState,
                                             rawObdSpeedKmhProvider = rawObdSpeedKmhProvider,
                                             calibratedSpeedKmhProvider = speedKmhProvider,
                                             screenMetrics = metricsInfo,
@@ -1646,6 +1652,7 @@ private fun CockpitCustomizationTabHost(
     viewModel: CockpitViewModel,
     gearboxDiagnosticState: com.example.data.telemetry.GearboxDiagnosticUiState,
     bcmDiagnosticState: com.example.data.telemetry.BcmDiagnosticUiState,
+    tpmsDiscoveryState: com.example.data.telemetry.TpmsDiscoveryUiState,
     rawObdSpeedKmhProvider: () -> Int?,
     calibratedSpeedKmhProvider: () -> Int,
     screenMetrics: ScreenMetricsInfo,
@@ -1759,6 +1766,10 @@ private fun CockpitCustomizationTabHost(
         onSelectLightSourceMode = viewModel::setLightSourceMode,
         onToggleObdTurnSignalSync = viewModel::setObdTurnSignalSyncEnabled,
         onToggleCanbusListener = viewModel::setCanbusListenerEnabled,
+        tpmsDiscoveryState = tpmsDiscoveryState,
+        onDiscoverAndBindTpms = viewModel::discoverAndBindTpms,
+        onSelectNextTpmsCandidate = viewModel::selectNextTpmsCandidate,
+        onClearBoundTpms = viewModel::clearBoundTpmsProfile,
         appUpdateState = state.appUpdate.checkState,
         apkInstallState = state.appUpdate.installState,
         onCheckAndInstallOneTap = {

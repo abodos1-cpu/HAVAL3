@@ -25,7 +25,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -192,6 +194,75 @@ const val PREF_KEY_TPMS_76C_SCALE = "haval_tpms_76c_scale"
 const val PREFS_OBD_TRANSPORT_CACHE_NAME = "haval_obd_transport_cache"
 const val PREF_KEY_LAST_WORKING_ADDRESS = "last_working_obd_address"
 const val PREF_KEY_LAST_WORKING_TRANSPORT = "last_working_obd_transport"
+const val PREFS_OBD_BOUND_TPMS_NAME = "haval_obd_bound_tpms_profiles"
+const val PREF_KEY_BOUND_TPMS_PREFIX = "bound_tpms_profile_"
+
+enum class TpmsScaleFormula(
+    val id: String,
+    val labelAr: String,
+    val byteWidth: Int
+) {
+    DIRECT_PSI("DIRECT_PSI", "PSI مباشر (1 بايت)", 1),
+    KPA_X1_373("KPA_X1_373", "kPa × 1.373 (1 بايت)", 1),
+    KPA_X2_0("KPA_X2_0", "kPa × 2.0 (1 بايت)", 1),
+    KPA_X2_5("KPA_X2_5", "kPa × 2.5 (1 بايت)", 1),
+    KPA_X4_0("KPA_X4_0", "kPa × 4.0 (1 بايت)", 1),
+    U16_KPA_DIV10("U16_KPA_DIV10", "kPa ÷ 10 (2 بايت)", 2),
+    U16_BAR_DIV100("U16_BAR_DIV100", "Bar ÷ 100 (2 بايت)", 2);
+
+    companion object {
+        fun fromId(id: String?): TpmsScaleFormula? =
+            entries.firstOrNull { it.id.equals(id?.trim(), ignoreCase = true) }
+    }
+}
+
+data class BoundTpmsProfile(
+    val txHeader: String,
+    val pid: String,
+    val scaleFormulaId: String,
+    val payloadStartOffset: Int,
+    val strideBytes: Int,
+    val requiresSession1003: Boolean = false,
+    val vinKey: String = "default"
+) {
+    val formula: TpmsScaleFormula?
+        get() = TpmsScaleFormula.fromId(scaleFormulaId)
+}
+
+data class TpmsCandidateMatch(
+    val profile: BoundTpmsProfile,
+    val reading: TpmsQuadReading,
+    val score: Double,
+    val rawHex: String
+)
+
+data class TpmsDiscoveryProgress(
+    val activeEcuHeader: String? = null,
+    val respondingEcus: List<String> = emptyList(),
+    val completedProbes: Int = 0,
+    val totalProbes: Int = 0,
+    val statusAr: String = ""
+)
+
+sealed interface TpmsDiscoveryUiState {
+    data object Idle : TpmsDiscoveryUiState
+    data class Scanning(val progress: TpmsDiscoveryProgress) : TpmsDiscoveryUiState
+    data class Bound(
+        val activeCandidate: TpmsCandidateMatch,
+        val candidates: List<TpmsCandidateMatch>,
+        val activeIndex: Int,
+        val respondingEcus: List<String>,
+        val rawLog: String
+    ) : TpmsDiscoveryUiState
+
+    data class NotFound(
+        val respondingEcus: List<String>,
+        val rawLog: String,
+        val messageAr: String
+    ) : TpmsDiscoveryUiState
+
+    data class Error(val messageAr: String) : TpmsDiscoveryUiState
+}
 
 enum class VehicleGearboxBrandProfile(
     val id: String,
@@ -261,6 +332,7 @@ data class ObdLiveSnapshot(
     val batteryVolts: Float? = null,
     val fuelPercent: Int? = null,
     val tpmsReading: TpmsQuadReading? = null,
+    val boundTpmsProfile: BoundTpmsProfile? = null,
     val obdHeadlightsOn: Boolean? = null,
     val obdTurnSignal: TurnSignalState? = null,
     val lastSpeedMillis: Long = 0L,
@@ -471,13 +543,14 @@ fun parseElmHexBytes(rawResponse: String): List<Int> {
 
         var bodyHex = hexOnly
         var hadCanHeader = false
-        // Strip 8-char 29-bit CAN response header (e.g., 18DAF110, 18DAF111) or 3-char 11-bit CAN header (7E8/7E9/7AC)
+        // Strip 8-char 29-bit CAN response header (e.g., 18DAF110, 18DAF111) or any 3-char 11-bit CAN RX header
+        // (5xx/6xx/7xx such as 7E8, 7E9, 7AC, 7A8, 72E, 765, 758, 748, 768)
         if (bodyHex.length >= 12 && bodyHex.length % 2 == 0 &&
             (bodyHex.startsWith("18DA") || bodyHex.startsWith("18DB"))
         ) {
             bodyHex = bodyHex.drop(8)
             hadCanHeader = true
-        } else if (bodyHex.length >= 7 && bodyHex.length % 2 == 1 && bodyHex[0] == '7') {
+        } else if (bodyHex.length >= 7 && bodyHex.length % 2 == 1 && bodyHex[0] in '5'..'7') {
             bodyHex = bodyHex.drop(3)
             hadCanHeader = true
         }
@@ -502,17 +575,25 @@ fun parseElmHexBytes(rawResponse: String): List<Int> {
                     break
                 }
             }
-            // ISO-TP Consecutive Frame: 21/22/23... <payload...> (do NOT break on first line)
+            // ISO-TP Consecutive Frame: 21/22/23... <payload...> (accumulate ALL frames, never break on line 1)
             isMultiFrame && pciType == 0x20 && lineBytes.size >= 2 -> {
                 assembled.addAll(lineBytes.drop(1))
             }
-            // ISO-TP Single Frame with CAN header: 0N <payload...> (e.g., 7E8 03 41 0D 5A, 750 09 62 C0 ...)
+            // ISO-TP Single Frame with CAN header: 0N <payload...> (e.g., 7E8 03 41 0D 5A, 7AC 07 62 01 01 ...)
             !isMultiFrame && hadCanHeader && pci in 0x01..0x0F && lineBytes.size >= 3 -> {
-                assembled.addAll(lineBytes.drop(1))
+                val sfPayload = lineBytes.drop(1)
+                // Skip UDS NRC 0x78 (ResponsePending) so a following positive frame is parsed cleanly
+                if (sfPayload.size >= 3 && sfPayload[0] == 0x7F && sfPayload[2] == 0x78) {
+                    continue
+                }
+                assembled.addAll(if (pci <= sfPayload.size) sfPayload.take(pci) else sfPayload)
                 break
             }
             // Plain single-frame response without CAN header (e.g., 41 05 83, 62 1E 1C 04 B0)
             !isMultiFrame -> {
+                if (lineBytes.size >= 3 && lineBytes[0] == 0x7F && lineBytes[2] == 0x78) {
+                    continue
+                }
                 assembled.addAll(lineBytes)
                 break
             }
@@ -1289,6 +1370,278 @@ fun buildTpms76cPhase2ExtendedProbes(): List<String> = buildList {
 }
 
 // =====================================================================
+// Universal Multi-Brand Manual TPMS Auto-Discovery & Formula Matcher
+// =====================================================================
+
+private val UNIVERSAL_TPMS_FALLBACK_TX_HEADERS = listOf(
+    "76C", "7A0", "726", "745", "750", "740", "760"
+)
+
+private val FORD_MAZDA_WMI_PREFIXES = setOf(
+    "1FA", "1FB", "1FC", "1FD", "1FM", "1FT", "2FA", "2FM", "2FT",
+    "3FA", "3FM", "3FT", "WF0", "NM0", "6FP", "JM1", "JM3", "JMZ", "MM8"
+)
+
+fun normalizeTpmsVinKey(vin: String?): String {
+    val clean = vin?.trim()?.uppercase(Locale.US)?.filter { it in 'A'..'Z' || it in '0'..'9' }
+    return if (clean != null && clean.length >= 11) clean else "default"
+}
+
+fun serializeBoundTpmsProfile(profile: BoundTpmsProfile): String {
+    return listOf(
+        profile.txHeader.trim().uppercase(Locale.US),
+        profile.pid.trim().uppercase(Locale.US),
+        profile.scaleFormulaId.trim().uppercase(Locale.US),
+        profile.payloadStartOffset.toString(),
+        profile.strideBytes.toString(),
+        if (profile.requiresSession1003) "1" else "0"
+    ).joinToString("|")
+}
+
+fun deserializeBoundTpmsProfile(raw: String?, vinKey: String = "default"): BoundTpmsProfile? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.split("|")
+    if (parts.size < 6) return null
+    val txHeader = parts[0].trim().uppercase(Locale.US)
+    val pid = parts[1].trim().uppercase(Locale.US)
+    val formula = TpmsScaleFormula.fromId(parts[2]) ?: return null
+    val offset = parts[3].toIntOrNull()?.takeIf { it in 0..16 } ?: return null
+    val stride = parts[4].toIntOrNull()?.takeIf { it in listOf(1, 2, 4) && it >= formula.byteWidth } ?: return null
+    val requires1003 = parts[5] == "1" || parts[5].equals("true", ignoreCase = true)
+    if (txHeader.length !in 3..8 || pid.length < 4) return null
+    return BoundTpmsProfile(
+        txHeader = txHeader,
+        pid = pid,
+        scaleFormulaId = formula.id,
+        payloadStartOffset = offset,
+        strideBytes = stride,
+        requiresSession1003 = requires1003,
+        vinKey = normalizeTpmsVinKey(vinKey)
+    )
+}
+
+/**
+ * Orders candidate TPMS TX headers by detected vehicle brand/VIN first, followed by the
+ * universal multi-brand fallback list (`76C`, `7A0`, `726`, `745`, `750`, `740`, `760`).
+ */
+fun buildOrderedTpmsTxHeaders(
+    brandProfile: VehicleGearboxBrandProfile,
+    vin: String? = null
+): List<String> {
+    val cleanVin = vin?.trim()?.uppercase(Locale.US).orEmpty()
+    val wmi = if (cleanVin.length >= 3) cleanVin.substring(0, 3) else ""
+    val primaryHeader = when {
+        brandProfile == VehicleGearboxBrandProfile.HAVAL_GWM -> "76C"
+        brandProfile == VehicleGearboxBrandProfile.HYUNDAI_KIA -> "7A0"
+        brandProfile == VehicleGearboxBrandProfile.NISSAN_INFINITI -> "745"
+        brandProfile == VehicleGearboxBrandProfile.TOYOTA_LEXUS -> "750"
+        wmi in FORD_MAZDA_WMI_PREFIXES -> "726"
+        else -> "76C"
+    }
+    return buildList {
+        add(primaryHeader)
+        for (hdr in UNIVERSAL_TPMS_FALLBACK_TX_HEADERS) {
+            if (hdr !in this) add(hdr)
+        }
+    }
+}
+
+/**
+ * Focused default-session UDS DID probe list (240 commands total) for universal TPMS discovery:
+ * `220100..22011F`, `221000..22101F`, `222000..22201F`, `22C000..22C01F`,
+ * `22D000..22D01F`, `22FD00..22FD2F`, `22F000..22F01F`.
+ */
+fun buildUniversalTpmsDefaultProbes(): List<String> = buildList(240) {
+    fun addRange(prefix: String, endInclusive: Int) {
+        for (v in 0x00..endInclusive) {
+            add(String.format(Locale.US, "22%s%02X", prefix, v))
+        }
+    }
+    addRange("01", 0x1F)
+    addRange("10", 0x1F)
+    addRange("20", 0x1F)
+    addRange("C0", 0x1F)
+    addRange("D0", 0x1F)
+    addRange("FD", 0x2F)
+    addRange("F0", 0x1F)
+}
+
+/**
+ * Focused extended-session (`1003`) retry DID probe list (80 commands total):
+ * `220100..22011F` and `22FD00..22FD2F`.
+ */
+fun buildUniversalTpmsExtendedProbes(): List<String> = buildList(80) {
+    for (v in 0x00..0x1F) {
+        add(String.format(Locale.US, "2201%02X", v))
+    }
+    for (v in 0x00..0x2F) {
+        add(String.format(Locale.US, "22FD%02X", v))
+    }
+}
+
+/**
+ * Decodes 4 wheel pressures (and optional wheel temperatures when present) from a `62XXXX` payload
+ * using a saved [BoundTpmsProfile]. Rejects zero, `0xFF`/`0xFFFF`, or out-of-range (`< 18` or `> 58 PSI`) values.
+ */
+fun decodeTpmsWithBoundProfile(
+    payload: List<Int>,
+    profile: BoundTpmsProfile
+): TpmsQuadReading? {
+    val formula = profile.formula ?: return null
+    val start = profile.payloadStartOffset
+    val stride = profile.strideBytes
+    if (start < 0 || stride < formula.byteWidth) return null
+    val requiredEndExclusive = start + (3 * stride) + formula.byteWidth
+    if (payload.size < requiredEndExclusive) return null
+
+    val psiValues = IntArray(4)
+    for (wheel in 0 until 4) {
+        val pos = start + (wheel * stride)
+        val psi = when (formula) {
+            TpmsScaleFormula.DIRECT_PSI -> {
+                val raw = payload[pos]
+                if (raw == 0x00 || raw == 0xFF) return null
+                raw
+            }
+            TpmsScaleFormula.KPA_X1_373 -> {
+                val raw = payload[pos]
+                if (raw == 0x00 || raw == 0xFF) return null
+                (raw * 1.373 * 0.1450377).roundToInt()
+            }
+            TpmsScaleFormula.KPA_X2_0 -> {
+                val raw = payload[pos]
+                if (raw == 0x00 || raw == 0xFF) return null
+                (raw * 2.0 * 0.1450377).roundToInt()
+            }
+            TpmsScaleFormula.KPA_X2_5 -> {
+                val raw = payload[pos]
+                if (raw == 0x00 || raw == 0xFF) return null
+                (raw * 2.5 * 0.1450377).roundToInt()
+            }
+            TpmsScaleFormula.KPA_X4_0 -> {
+                val raw = payload[pos]
+                if (raw == 0x00 || raw == 0xFF) return null
+                (raw * 4.0 * 0.1450377).roundToInt()
+            }
+            TpmsScaleFormula.U16_KPA_DIV10 -> {
+                val hi = payload[pos]
+                val lo = payload[pos + 1]
+                val word = (hi shl 8) or lo
+                if (word == 0x0000 || word == 0xFFFF) return null
+                ((word / 10.0) * 0.1450377).roundToInt()
+            }
+            TpmsScaleFormula.U16_BAR_DIV100 -> {
+                val hi = payload[pos]
+                val lo = payload[pos + 1]
+                val word = (hi shl 8) or lo
+                if (word == 0x0000 || word == 0xFFFF) return null
+                ((word / 100.0) * 14.50377).roundToInt()
+            }
+        }
+        if (psi !in 18..58) return null
+        psiValues[wheel] = psi
+    }
+
+    fun decodeOptionalWheelTemp(wheel: Int): Int {
+        val candidatePos = when {
+            stride >= formula.byteWidth + 1 -> start + (wheel * stride) + formula.byteWidth
+            else -> start + (4 * stride) + wheel
+        }
+        val raw = payload.getOrNull(candidatePos) ?: return 32
+        if (raw == 0x00 || raw == 0xFF) return 32
+        val t = raw - 40
+        return if (t in -20..95) t else 32
+    }
+
+    return TpmsQuadReading(
+        flPsi = psiValues[0],
+        frPsi = psiValues[1],
+        rlPsi = psiValues[2],
+        rrPsi = psiValues[3],
+        flTempC = decodeOptionalWheelTemp(0),
+        frTempC = decodeOptionalWheelTemp(1),
+        rlTempC = decodeOptionalWheelTemp(2),
+        rrTempC = decodeOptionalWheelTemp(3)
+    )
+}
+
+/**
+ * Extracts a positive `62XXXX` payload from an ELM327 single-frame or ISO-TP multi-frame response
+ * and decodes 4 wheel pressures with [profile].
+ */
+fun decodeBoundTpmsResponse(
+    rawResponse: String,
+    profile: BoundTpmsProfile
+): TpmsQuadReading? {
+    val payload = extractTpms76cPositivePayload(rawResponse, profile.pid) ?: return null
+    return decodeTpmsWithBoundProfile(payload, profile)
+}
+
+/**
+ * Tests all 7 OEM TPMS formulas across offsets `0..4` and strides (`1, 2, 4` for 1-byte; `2, 4` for 2-byte),
+ * returning ranked [TpmsCandidateMatch] entries where all 4 wheels are realistic (`18..58 PSI`),
+ * within `±10 PSI` of [referencePsi], and consistent with each other (max spread `<= 12 PSI`).
+ */
+fun matchTpmsCandidatesFromPayload(
+    txHeader: String,
+    pid: String,
+    payload: List<Int>,
+    rawHex: String,
+    referencePsi: Int = 34,
+    requiresSession1003: Boolean = false,
+    vinKey: String = "default"
+): List<TpmsCandidateMatch> {
+    if (payload.size < 4) return emptyList()
+    val safeRefPsi = referencePsi.coerceIn(20, 50)
+    val cleanHeader = txHeader.trim().uppercase(Locale.US)
+    val cleanPid = pid.trim().uppercase(Locale.US)
+    val cleanVinKey = normalizeTpmsVinKey(vinKey)
+    val matches = mutableListOf<TpmsCandidateMatch>()
+
+    for (formula in TpmsScaleFormula.entries) {
+        val strides = if (formula.byteWidth == 1) listOf(1, 2, 4) else listOf(2, 4)
+        for (offset in 0..4) {
+            for (stride in strides) {
+                if (offset + (3 * stride) + formula.byteWidth > payload.size) continue
+                val profile = BoundTpmsProfile(
+                    txHeader = cleanHeader,
+                    pid = cleanPid,
+                    scaleFormulaId = formula.id,
+                    payloadStartOffset = offset,
+                    strideBytes = stride,
+                    requiresSession1003 = requiresSession1003,
+                    vinKey = cleanVinKey
+                )
+                val reading = decodeTpmsWithBoundProfile(payload, profile) ?: continue
+                val wheels = listOf(reading.flPsi, reading.frPsi, reading.rlPsi, reading.rrPsi)
+                if (wheels.any { abs(it - safeRefPsi) > 10 }) continue
+                val spread = (wheels.maxOrNull() ?: 0) - (wheels.minOrNull() ?: 0)
+                if (spread > 12) continue
+
+                val avgPsi = wheels.average()
+                val avgError = abs(avgPsi - safeRefPsi.toDouble())
+                val wheelErrors = wheels.map { abs(it - safeRefPsi) }.average()
+                val score = 100.0 -
+                    (avgError * 4.5) -
+                    (wheelErrors * 1.5) -
+                    (spread * 2.0) -
+                    (offset * 0.6) -
+                    ((stride - formula.byteWidth) * 0.25)
+
+                matches += TpmsCandidateMatch(
+                    profile = profile,
+                    reading = reading,
+                    score = score,
+                    rawHex = rawHex
+                )
+            }
+        }
+    }
+
+    return matches.sortedByDescending { it.score }
+}
+
+// =====================================================================
 // Multi-Transport OBD-II Connection Engine (SPP + BLE GATT + Wi-Fi TCP)
 // =====================================================================
 
@@ -1735,6 +2088,10 @@ class Obd2Manager(
     @Volatile
     private var cachedTpms76cScale: Tpms76cScaleMode? = null
     @Volatile
+    private var activeBoundTpmsProfile: BoundTpmsProfile? = null
+    @Volatile
+    private var isManualDiagnosticRunning: Boolean = false
+    @Volatile
     private var lastWorkingAddress: String? = null
     @Volatile
     private var lastWorkingTransportType: ObdAdapterType? = null
@@ -1742,6 +2099,7 @@ class Obd2Manager(
     init {
         loadCachedTpms76cBinding()
         loadLastWorkingTransportCache()
+        loadBoundTpmsProfileForVin(null)
     }
 
     private fun loadLastWorkingTransportCache() {
@@ -1770,6 +2128,73 @@ class Obd2Manager(
                 .putString(PREF_KEY_LAST_WORKING_ADDRESS, cleanAddr)
                 .putString(PREF_KEY_LAST_WORKING_TRANSPORT, resolvedType.id)
                 .apply()
+        }
+    }
+
+    private fun loadBoundTpmsProfileForVin(vin: String?): BoundTpmsProfile? {
+        val vinKey = normalizeTpmsVinKey(vin)
+        val loaded = runCatching {
+            val prefs = context.getSharedPreferences(PREFS_OBD_BOUND_TPMS_NAME, Context.MODE_PRIVATE)
+            val specific = if (vinKey != "default") {
+                deserializeBoundTpmsProfile(prefs.getString(PREF_KEY_BOUND_TPMS_PREFIX + vinKey, null), vinKey)
+            } else {
+                null
+            }
+            specific ?: deserializeBoundTpmsProfile(
+                prefs.getString(PREF_KEY_BOUND_TPMS_PREFIX + "default", null),
+                "default"
+            )
+        }.getOrNull()
+        activeBoundTpmsProfile = loaded
+        _snapshot.update { it.copy(boundTpmsProfile = loaded) }
+        return loaded
+    }
+
+    fun saveBoundTpmsProfile(profile: BoundTpmsProfile) {
+        val vinKey = normalizeTpmsVinKey(profile.vinKey.ifBlank { _snapshot.value.detectedVin })
+        val normalized = profile.copy(
+            txHeader = profile.txHeader.trim().uppercase(Locale.US),
+            pid = profile.pid.trim().uppercase(Locale.US),
+            vinKey = vinKey
+        )
+        activeBoundTpmsProfile = normalized
+        runCatching {
+            val serialized = serializeBoundTpmsProfile(normalized)
+            val editor = context.getSharedPreferences(PREFS_OBD_BOUND_TPMS_NAME, Context.MODE_PRIVATE).edit()
+            editor.putString(PREF_KEY_BOUND_TPMS_PREFIX + vinKey, serialized)
+            if (vinKey != "default") {
+                editor.putString(PREF_KEY_BOUND_TPMS_PREFIX + "default", serialized)
+            }
+            editor.apply()
+        }
+        _snapshot.update { it.copy(boundTpmsProfile = normalized) }
+    }
+
+    fun applyBoundTpmsCandidate(candidate: TpmsCandidateMatch) {
+        saveBoundTpmsProfile(candidate.profile)
+        _snapshot.update {
+            it.copy(
+                boundTpmsProfile = candidate.profile,
+                tpmsReading = candidate.reading,
+                lastDataMillis = System.currentTimeMillis()
+            )
+        }
+    }
+
+    fun clearBoundTpmsProfile() {
+        val currentVinKey = normalizeTpmsVinKey(_snapshot.value.detectedVin)
+        activeBoundTpmsProfile = null
+        runCatching {
+            val editor = context.getSharedPreferences(PREFS_OBD_BOUND_TPMS_NAME, Context.MODE_PRIVATE).edit()
+            editor.remove(PREF_KEY_BOUND_TPMS_PREFIX + currentVinKey)
+            editor.remove(PREF_KEY_BOUND_TPMS_PREFIX + "default")
+            editor.apply()
+        }
+        _snapshot.update {
+            it.copy(
+                boundTpmsProfile = null,
+                tpmsReading = null
+            )
         }
     }
 
@@ -2287,6 +2712,7 @@ class Obd2Manager(
             val activeProfile = initResult.gearboxBrandProfile
             val vinKnown = !initResult.detectedVin.isNullOrBlank()
             var lockedGearboxPid: String? = null
+            val loadedBoundTpms = loadBoundTpmsProfileForVin(initResult.detectedVin)
 
             _snapshot.update {
                 it.copy(
@@ -2295,6 +2721,7 @@ class Obd2Manager(
                     chipIdentifier = initResult.chipIdentifier,
                     detectedVin = initResult.detectedVin,
                     gearboxBrandProfile = activeProfile,
+                    boundTpmsProfile = loadedBoundTpms,
                     lastSpeedMillis = 0L,
                     lastThrottleMillis = 0L,
                     throttlePercent = null,
@@ -2305,15 +2732,21 @@ class Obd2Manager(
             var tickCount = 0L
             var consecutiveNoPidPolls = 0
             var lastSpeedSample: Int? = null
+            var lastBoundTpmsPollElapsedMs = 0L
             var socketDropped = false
 
             // Light, strictly sequential polling loop inside transportMutex with 30ms spacing.
-            // Automatic 76C TPMS discovery is permanently disabled here so adapters never overflow.
+            // Automatic TPMS discovery is permanently disabled here so adapters never overflow.
+            // Only an already user-bound single TPMS PID is polled once every 10 seconds.
             try {
                 while (isActive && _snapshot.value.isConnected) {
                     if (!openedTransport.isConnected()) {
                         socketDropped = true
                         break
+                    }
+                    if (isManualDiagnosticRunning) {
+                        delay(250L)
+                        continue
                     }
 
                     tickCount++
@@ -2321,6 +2754,7 @@ class Obd2Manager(
                     var gotStandardPid = false
 
                     transportMutex.withLock {
+                        if (isManualDiagnosticRunning) return@withLock
                         // === FAST TICK (~300ms): Speed (010D) -> 30ms -> RPM (010C) -> 30ms -> Coolant (0105) ===
                         openedTransport.flushInput()
                         openedTransport.sendCommand("010D", timeoutMs = 550L)?.let { raw ->
@@ -2428,11 +2862,27 @@ class Obd2Manager(
                             delay(30L)
                             pollBcmLightingCachedOnce(openedTransport)
                         }
+
+                        // === LIGHTWEIGHT BOUND TPMS POLL (ONLY when user-bound, 1 single PID every 10s) ===
+                        val boundTpms = activeBoundTpmsProfile
+                        val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                        if (boundTpms != null &&
+                            !isManualDiagnosticRunning &&
+                            (lastBoundTpmsPollElapsedMs == 0L || nowElapsedMs - lastBoundTpmsPollElapsedMs >= 10_000L)
+                        ) {
+                            lastBoundTpmsPollElapsedMs = nowElapsedMs
+                            delay(30L)
+                            pollBoundTpmsOnce(openedTransport, boundTpms)
+                        }
                     }
 
                     // NEVER drop a live socket on temporary NO DATA / timeout!
                     // If 5 consecutive polls return no standard PID while socket is still open,
                     // perform lightweight in-session CAN recovery (ATSH 7DF -> 100ms -> 0100).
+                    if (isManualDiagnosticRunning) {
+                        delay(200L)
+                        continue
+                    }
                     if (gotStandardPid) {
                         consecutiveNoPidPolls = 0
                     } else if (openedTransport.isConnected()) {
@@ -2969,6 +3419,286 @@ class Obd2Manager(
             throw e
         } catch (_: Exception) {
             BcmDiagnosticUiState.Error("تعذر إكمال فحص وحدة الهيكل BCM — تأكد من استقرار اتصال قطعة OBD2.")
+        }
+    }
+
+    /**
+     * Lightweight single-PID live TPMS poll executed ONLY when a [BoundTpmsProfile] has been
+     * explicitly bound and persisted by the user. Always restores `ATFCSM 0` and `ATSH 7DF`.
+     */
+    private suspend fun pollBoundTpmsOnce(
+        transport: ObdTransport,
+        profile: BoundTpmsProfile
+    ) {
+        try {
+            transport.sendCommand("ATSH ${profile.txHeader}", 450L)
+            delay(25L)
+            transport.sendCommand("ATFCSH ${profile.txHeader}", 450L)
+            delay(25L)
+            transport.sendCommand("ATFCSD 300000", 450L)
+            delay(25L)
+            transport.sendCommand("ATFCSM 1", 450L)
+            if (profile.requiresSession1003) {
+                delay(25L)
+                transport.sendCommand("1003", 450L)
+            }
+            delay(25L)
+            val raw = transport.sendCommand(profile.pid, 900L)
+            if (!raw.isNullOrBlank()) {
+                decodeBoundTpmsResponse(raw, profile)?.let { reading ->
+                    _snapshot.update {
+                        it.copy(
+                            tpmsReading = reading,
+                            lastDataMillis = System.currentTimeMillis()
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-fatal: keep main OBD-II session uninterrupted
+        } finally {
+            runCatching {
+                delay(25L)
+                transport.sendCommand("ATFCSM 0", 450L)
+                delay(25L)
+                transport.sendCommand("ATSH 7DF", 450L)
+            }
+        }
+    }
+
+    /**
+     * Universal, multi-brand, strictly MANUAL Ping-First TPMS auto-discovery & binding routine.
+     * NEVER runs automatically on connect; triggered exclusively from OBD Settings/Diagnostics.
+     *
+     * Step A: Ping candidate TX headers with `3E00` (300ms timeout) and keep only ECUs replying `7E00`.
+     * Step B: On responding ECU(s), enable ISO-TP flow control (`ATSH`, `ATFCSH`, `ATFCSD 300000`, `ATFCSM 1`)
+     *         and gently probe 240 focused UDS DIDs (75ms spacing, 350ms timeout, `3E00` keepalive every 40 cmds).
+     *         If 0 positive `62XXXX` replies are seen, send `1003` once and retry 80 focused DIDs.
+     * Step C: Score all 7 OEM TPMS formulas across offsets 0..4 and strides 1/2/4 against [referencePsi],
+     *         auto-bind & save the top match to SharedPreferences, and return alternates + raw hex log.
+     * Finally: Always restores `ATFCSM 0` -> `ATSH 7DF` -> `0100` -> `isManualDiagnosticRunning = false`.
+     */
+    suspend fun discoverAndBindTpms(
+        referencePsi: Int = 34,
+        onProgress: (TpmsDiscoveryProgress) -> Unit = {}
+    ): TpmsDiscoveryUiState = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected) {
+            return@withContext TpmsDiscoveryUiState.Error(
+                "قطعة OBD2 غير متصلة حالياً — قم بالاتصال بكمبيوتر السيارة أولاً ثم اضغط فحص وربط الكفرات."
+            )
+        }
+
+        val safeRefPsi = referencePsi.coerceIn(20, 50)
+        val snap = _snapshot.value
+        val vinKey = normalizeTpmsVinKey(snap.detectedVin)
+        val orderedHeaders = buildOrderedTpmsTxHeaders(snap.gearboxBrandProfile, snap.detectedVin)
+        val logLines = mutableListOf<String>()
+        logLines += "VIN=${snap.detectedVin ?: "NONE"} | Profile=${snap.gearboxBrandProfile.id} | RefPSI=$safeRefPsi"
+
+        isManualDiagnosticRunning = true
+        try {
+            transportMutex.withLock {
+                try {
+                    // === STEP A: Ping-First ECU Selection (fast & safe) ===
+                    val respondingEcus = mutableListOf<String>()
+                    onProgress(
+                        TpmsDiscoveryProgress(
+                            completedProbes = 0,
+                            totalProbes = orderedHeaders.size,
+                            statusAr = "جاري البحث عن وحدة حساسات الكفرات (TPMS ECU)..."
+                        )
+                    )
+
+                    orderedHeaders.forEachIndexed { idx, hdr ->
+                        currentCoroutineContext().ensureActive()
+                        transport.sendCommand("ATSH $hdr", 400L)
+                        delay(35L)
+                        val pingRaw = transport.sendCommand("3E00", 300L).orEmpty()
+                        val cleanPing = sanitizeObdRawHexResponse(pingRaw)
+                        val responded = isPositiveTpms76cTesterPresent(pingRaw)
+                        if (responded) {
+                            respondingEcus += hdr
+                            logLines += "PING $hdr -> OK ($cleanPing)"
+                        } else {
+                            logLines += "PING $hdr -> NO_7E00 (${cleanPing.ifBlank { "NO DATA" }})"
+                        }
+                        onProgress(
+                            TpmsDiscoveryProgress(
+                                activeEcuHeader = hdr,
+                                respondingEcus = respondingEcus.toList(),
+                                completedProbes = idx + 1,
+                                totalProbes = orderedHeaders.size,
+                                statusAr = if (respondingEcus.isNotEmpty()) {
+                                    "تم اكتشاف وحدة ${respondingEcus.joinToString("، ")} — جاري التحقق من باقي الوحدات (${idx + 1}/${orderedHeaders.size})..."
+                                } else {
+                                    "جاري فحص الوحدة $hdr (${idx + 1}/${orderedHeaders.size})..."
+                                }
+                            )
+                        )
+                        delay(40L)
+                    }
+
+                    if (respondingEcus.isEmpty()) {
+                        val fullLog = logLines.joinToString("\n")
+                        _snapshot.update { it.copy(tpmsDiscoveryLog = fullLog) }
+                        return@withLock TpmsDiscoveryUiState.NotFound(
+                            respondingEcus = emptyList(),
+                            rawLog = fullLog,
+                            messageAr = "لم تستجب أي وحدة TPMS للأمر 3E00 على العناوين القياسية (${orderedHeaders.joinToString("، ")}) — تأكد أن السويتش على وضع التشغيل ON أو أن السيارة مزودة بحساسات ضغط مباشرة."
+                        )
+                    }
+
+                    // === STEP B: Gentle ISO-TP Multi-Frame DID Scan on Responding ECU(s) ===
+                    val defaultProbes = buildUniversalTpmsDefaultProbes() // 240 probes
+                    val extendedProbes = buildUniversalTpmsExtendedProbes() // 80 probes
+                    val allCandidates = mutableListOf<TpmsCandidateMatch>()
+
+                    for (ecuHeader in respondingEcus) {
+                        currentCoroutineContext().ensureActive()
+                        transport.sendCommand("ATSH $ecuHeader", 450L)
+                        delay(35L)
+                        transport.sendCommand("ATFCSH $ecuHeader", 450L)
+                        delay(35L)
+                        transport.sendCommand("ATFCSD 300000", 450L)
+                        delay(35L)
+                        transport.sendCommand("ATFCSM 1", 450L)
+                        delay(50L)
+
+                        var positiveHitsForEcu = 0
+                        defaultProbes.forEachIndexed { idx, pid ->
+                            currentCoroutineContext().ensureActive()
+                            if (idx > 0 && idx % 40 == 0) {
+                                transport.sendCommand("3E00", 300L)
+                                delay(60L)
+                            }
+                            if (idx == 0 || (idx + 1) % 4 == 0 || idx + 1 == defaultProbes.size) {
+                                onProgress(
+                                    TpmsDiscoveryProgress(
+                                        activeEcuHeader = ecuHeader,
+                                        respondingEcus = respondingEcus.toList(),
+                                        completedProbes = idx + 1,
+                                        totalProbes = defaultProbes.size,
+                                        statusAr = "تم اكتشاف وحدة $ecuHeader — جاري فحص الكفرات (${idx + 1}/${defaultProbes.size})..."
+                                    )
+                                )
+                            }
+                            val raw = transport.sendCommand(pid, 350L).orEmpty()
+                            val payload = extractTpms76cPositivePayload(raw, pid)
+                            if (payload != null) {
+                                positiveHitsForEcu++
+                                val cleanHex = sanitizeObdRawHexResponse(raw).take(140)
+                                logLines += "HIT [$ecuHeader/$pid] (${payload.size}B): $cleanHex"
+                                if (payload.size >= 4) {
+                                    allCandidates += matchTpmsCandidatesFromPayload(
+                                        txHeader = ecuHeader,
+                                        pid = pid,
+                                        payload = payload,
+                                        rawHex = cleanHex,
+                                        referencePsi = safeRefPsi,
+                                        requiresSession1003 = false,
+                                        vinKey = vinKey
+                                    )
+                                }
+                            }
+                            delay(75L)
+                        }
+
+                        // Extended session (1003) fallback ONLY if 0 positive 62XXXX replies in default session
+                        if (positiveHitsForEcu == 0) {
+                            logLines += "ECU $ecuHeader: 0 default hits -> trying session 1003 (80 probes)"
+                            transport.sendCommand("1003", 450L)
+                            delay(75L)
+                            extendedProbes.forEachIndexed { idx, pid ->
+                                currentCoroutineContext().ensureActive()
+                                if (idx > 0 && idx % 40 == 0) {
+                                    transport.sendCommand("3E00", 300L)
+                                    delay(60L)
+                                }
+                                if (idx == 0 || (idx + 1) % 4 == 0 || idx + 1 == extendedProbes.size) {
+                                    onProgress(
+                                        TpmsDiscoveryProgress(
+                                            activeEcuHeader = ecuHeader,
+                                            respondingEcus = respondingEcus.toList(),
+                                            completedProbes = idx + 1,
+                                            totalProbes = extendedProbes.size,
+                                            statusAr = "وحدة $ecuHeader (الجلسة الموسّعة 1003) — فحص الكفرات (${idx + 1}/${extendedProbes.size})..."
+                                        )
+                                    )
+                                }
+                                val raw = transport.sendCommand(pid, 350L).orEmpty()
+                                val payload = extractTpms76cPositivePayload(raw, pid)
+                                if (payload != null) {
+                                    val cleanHex = sanitizeObdRawHexResponse(raw).take(140)
+                                    logLines += "HIT_1003 [$ecuHeader/$pid] (${payload.size}B): $cleanHex"
+                                    if (payload.size >= 4) {
+                                        allCandidates += matchTpmsCandidatesFromPayload(
+                                            txHeader = ecuHeader,
+                                            pid = pid,
+                                            payload = payload,
+                                            rawHex = cleanHex,
+                                            referencePsi = safeRefPsi,
+                                            requiresSession1003 = true,
+                                            vinKey = vinKey
+                                        )
+                                    }
+                                }
+                                delay(75L)
+                            }
+                        }
+                    }
+
+                    // === STEP C: Rank, Deduplicate & Auto-Bind Best Candidate ===
+                    val rankedCandidates = allCandidates
+                        .sortedByDescending { it.score }
+                        .distinctBy { c ->
+                            "${c.profile.txHeader}|${c.profile.pid}|${c.profile.scaleFormulaId}|${c.profile.payloadStartOffset}|${c.profile.strideBytes}"
+                        }
+                        .take(12)
+
+                    val fullLog = logLines.joinToString("\n")
+                    _snapshot.update { it.copy(tpmsDiscoveryLog = fullLog) }
+
+                    if (rankedCandidates.isNotEmpty()) {
+                        val best = rankedCandidates.first()
+                        applyBoundTpmsCandidate(best)
+                        TpmsDiscoveryUiState.Bound(
+                            activeCandidate = best,
+                            candidates = rankedCandidates,
+                            activeIndex = 0,
+                            respondingEcus = respondingEcus.toList(),
+                            rawLog = fullLog
+                        )
+                    } else {
+                        TpmsDiscoveryUiState.NotFound(
+                            respondingEcus = respondingEcus.toList(),
+                            rawLog = fullLog,
+                            messageAr = "تم اكتشاف وحدة ${respondingEcus.joinToString("، ")} لكن لم تتطابق القيم مع ضغط $safeRefPsi PSI (±10 PSI) — جرّب تعديل الضغط التقريبي أو انسخ السجل الخام لتحليل الاستجابات."
+                        )
+                    }
+                } finally {
+                    // CRITICAL: Always restore ISO-TP flow control, default CAN broadcast header,
+                    // standard ECU handshake, and resume normal polling.
+                    runCatching {
+                        delay(40L)
+                        transport.sendCommand("ATFCSM 0", 500L)
+                        delay(40L)
+                        transport.sendCommand("ATSH 7DF", 500L)
+                        delay(60L)
+                        transport.sendCommand("0100", 2500L)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            TpmsDiscoveryUiState.Error(
+                "تعذر إكمال فحص حساسات الكفرات — تأكد من استقرار اتصال قطعة OBD2 وأعد المحاولة."
+            )
+        } finally {
+            isManualDiagnosticRunning = false
         }
     }
 
