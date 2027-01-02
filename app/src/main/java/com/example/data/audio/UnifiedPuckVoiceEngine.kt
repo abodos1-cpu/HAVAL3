@@ -92,7 +92,8 @@ enum class AdvisorVoiceOption(
 ) {
     PUCK("Puck", "Puck", "ودود وحيوي"),
     ORUS("Orus", "Orus", "رجالي رزين"),
-    CHARON("Charon", "Charon", "رجالي عميق");
+    CHARON("Charon", "Charon", "رجالي عميق"),
+    FENRIR("Fenrir", "Fenrir", "رجالي واضح");
 
     companion object {
         fun fromName(raw: String?): AdvisorVoiceOption =
@@ -101,22 +102,16 @@ enum class AdvisorVoiceOption(
 }
 
 /**
- * Single app-wide human voice output engine powered EXCLUSIVELY by Gemini TTS
- * (`gemini-3.8-flash-tts` primary, `gemini-3.8-flash-lite-tts` fallback) via Firebase AI Logic.
- * ZERO Android robotic `TextToSpeech` fallback under any circumstance.
- *
- * Guarantees:
- * 1. Clean standard Gemini TTS request: `responseModalities = [AUDIO]` and
- *    `SpeechConfig(voice = Voice(selectedVoice))` only (NO unsupported `speech_metadata` or `languageCode`).
- * 2. `part.text` contains ONLY clean spoken Arabic reply text (zero instructions or preambles).
- * 3. Instant SHA-256 LRU disk cache (`cacheDir/puck_tts_cache/`, 30 MB cap) replays repeated
- *    alerts, warnings, and phrases immediately via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA]
- *    (identical to [AthkarVoicePlayer]).
- * 4. Default voice is `"Puck"`, with user-selectable `"Orus"` and `"Charon"` in Advisor Settings.
- * 5. Raw 24 kHz 16-bit mono PCM (`audio/L16` or headerless PCM) is wrapped in a valid
- *    44-byte RIFF/WAVE header before writing to `<sha256>.wav`.
- * 6. If Gemini TTS fails (offline, timeout, server error), surfaces the real diagnostic reason in
- *    [lastVoiceStatusAr] without ever triggering robotic Android TTS.
+ * Single app-wide human voice output engine powered EXCLUSIVELY by Gemini TTS:
+ * - When 1–4 user Google AI Studio API keys are configured locally in SharedPreferences, uses
+ *   [GeminiMultiKeyTtsEngine] (`v1beta` REST) with Multi-Key + Multi-Model rotation
+ *   (`gemini-3.8-flash-lite-tts` -> `gemini-3.8-flash-tts`, up to 8 independent free quotas)
+ *   and silent 15-minute cooldown per `(key, model)` on `429` / `RESOURCE_EXHAUSTED`.
+ * - When all 4 key slots are empty (friends build / default mode), seamlessly uses Firebase AI
+ *   Logic (`gemini-3.8-flash-lite-tts` -> `gemini-3.8-flash-tts`).
+ * - ZERO Android robotic `TextToSpeech` fallback under any circumstance.
+ * - Instant SHA-256 LRU disk cache (`cacheDir/advisor_tts_cache/`, 50-file & 30 MB cap) replays
+ *   repeated alerts and phrases at zero quota cost via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA].
  */
 class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
@@ -167,7 +162,18 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     private val _selectedVoiceOption = MutableStateFlow(AdvisorVoiceOption.PUCK)
     val selectedVoiceOption: StateFlow<AdvisorVoiceOption> = _selectedVoiceOption.asStateFlow()
 
+    val multiKeyTtsEngine: GeminiMultiKeyTtsEngine = GeminiMultiKeyTtsEngine(appContext)
+    val keyPoolStatus: StateFlow<GeminiKeyPoolStatus> = multiKeyTtsEngine.status
+
     private val ttsModelCache = ConcurrentHashMap<String, GenerativeModel>()
+
+    fun saveGeminiKeySlot(slotIndex: Int, rawKey: String) {
+        multiKeyTtsEngine.saveKeySlot(slotIndex, rawKey)
+    }
+
+    fun saveGeminiKeySlots(keys: List<String>) {
+        multiKeyTtsEngine.saveAllKeySlots(keys)
+    }
 
     @OptIn(PublicPreviewAPI::class)
     private fun getOrCreateTtsModel(modelName: String, voiceName: String): GenerativeModel {
@@ -290,10 +296,10 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                 if (resolved != null && currentCoroutineContext().isActive && !playbackAborted.get()) {
                                     val played = playFileViaMediaPlayerSuspend(resolved.file)
                                     if (played) {
-                                        _lastVoiceStatusAr.value = if (resolved.fromCache) {
-                                            "تم تشغيل الصوت ($activeVoice • كاش)"
-                                        } else {
-                                            "تم توليد وتشغيل صوت $activeVoice"
+                                        _lastVoiceStatusAr.value = when {
+                                            resolved.fromCache -> "تم تشغيل الصوت ($activeVoice • كاش محلي)"
+                                            resolved.sourceLabel.isNotBlank() -> "تم تشغيل الصوت ($activeVoice • ${resolved.sourceLabel})"
+                                            else -> "تم توليد وتشغيل صوت $activeVoice"
                                         }
                                     }
                                 } else if (
@@ -427,10 +433,10 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                     val played = playFileViaMediaPlayerSuspend(resolved.file)
                                     if (played) {
                                         spokeAny = true
-                                        _lastVoiceStatusAr.value = if (resolved.fromCache) {
-                                            "تم تشغيل الصوت ($activeVoice • كاش)"
-                                        } else {
-                                            "تم توليد وتشغيل صوت $activeVoice"
+                                        _lastVoiceStatusAr.value = when {
+                                            resolved.fromCache -> "تم تشغيل الصوت ($activeVoice • كاش محلي)"
+                                            resolved.sourceLabel.isNotBlank() -> "تم تشغيل الصوت ($activeVoice • ${resolved.sourceLabel})"
+                                            else -> "تم توليد وتشغيل صوت $activeVoice"
                                         }
                                     }
                                 } else if (!spokeAny && !playedOfflineChime && priority.level >= PuckSpeechPriority.SAFETY_ALERT.level) {
@@ -507,7 +513,8 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
     private data class ResolvedPuckFile(
         val file: File,
-        val fromCache: Boolean
+        val fromCache: Boolean,
+        val sourceLabel: String = ""
     )
 
     private suspend fun resolveOrSynthesizePuckFile(
@@ -517,7 +524,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         val safeVoice = AdvisorVoiceOption.fromName(voiceName).voiceName
         val cacheKey = computeTextCacheKey(sanitizedText, safeVoice)
 
-        // 1. Instant SHA-256 disk cache hit (works offline too)
+        // 1. Instant SHA-256 local disk cache hit (0 API quota, works offline too)
         val cachedFile = findCachedAudioFile(cacheDir, cacheKey)
         if (cachedFile != null && cachedFile.length() > 64L) {
             val playableFile = ensurePlayableMediaFile(cachedFile, cacheKey)
@@ -529,13 +536,44 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             }
         }
 
-        // 2. Online Gemini TTS via Firebase AI Logic (gemini-3.8-flash-tts -> gemini-3.8-flash-lite-tts)
         if (!isOnlineProvider()) {
             _lastVoiceStatusAr.value = "خطأ صوت المستشار: لا يوجد اتصال بالإنترنت"
-            Log.w(UNIFIED_PUCK_TAG, "Skipping Firebase TTS synthesis: device offline")
+            Log.w(UNIFIED_PUCK_TAG, "Skipping Gemini TTS synthesis: device offline")
             return null
         }
 
+        // 2. Multi-Key + Multi-Model REST rotation if user configured 1..4 local Gemini API keys
+        if (multiKeyTtsEngine.hasAnyUserKey()) {
+            _lastVoiceStatusAr.value = "جاري توليد صوت $safeVoice..."
+            when (val multiResult = multiKeyTtsEngine.synthesize(sanitizedText, safeVoice)) {
+                is MultiKeySynthesisResult.Success -> {
+                    val savedFile = writeBytesAtomically(
+                        dir = cacheDir,
+                        cacheKey = cacheKey,
+                        extension = multiResult.extension,
+                        bytes = multiResult.playableBytes
+                    )
+                    return ResolvedPuckFile(
+                        file = savedFile,
+                        fromCache = false,
+                        sourceLabel = "مفتاح #${multiResult.keySlotNumber} • ${multiResult.modelName}"
+                    )
+                }
+                is MultiKeySynthesisResult.AllQuotaExhausted -> {
+                    _lastVoiceStatusAr.value = multiResult.messageAr
+                    return null
+                }
+                is MultiKeySynthesisResult.Failed -> {
+                    _lastVoiceStatusAr.value = multiResult.reasonAr
+                    return null
+                }
+                MultiKeySynthesisResult.NoUserKeysConfigured -> {
+                    // Fall through to Firebase AI Logic free tier
+                }
+            }
+        }
+
+        // 3. Zero-key friends build fallback: Firebase AI Logic (gemini-3.8-flash-lite-tts -> gemini-3.8-flash-tts)
         if (!ensureFirebaseAppInitialized(appContext)) {
             _lastVoiceStatusAr.value = "خطأ Firebase TTS: تعذر تهيئة Firebase في التطبيق"
             Log.e(UNIFIED_PUCK_TAG, "FirebaseApp is not initialized; cannot run Gemini TTS")
@@ -544,7 +582,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
         _lastVoiceStatusAr.value = "جاري توليد صوت $safeVoice عبر Firebase AI..."
         val synthesizedFile = synthesizePuckAudioToCache(sanitizedText, cacheKey, safeVoice) ?: return null
-        return ResolvedPuckFile(file = synthesizedFile, fromCache = false)
+        return ResolvedPuckFile(file = synthesizedFile, fromCache = false, sourceLabel = "Firebase AI")
     }
 
     /**
@@ -594,7 +632,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             tempFile.copyTo(targetFile, overwrite = true)
             tempFile.delete()
         }
-        enforceCacheLruLimit(dir, PUCK_TTS_CACHE_MAX_BYTES)
+        enforceCacheLruLimit(dir, PUCK_TTS_CACHE_MAX_BYTES, PUCK_TTS_CACHE_MAX_FILES)
         return targetFile
     }
 
@@ -693,18 +731,30 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                         return@withContext null
                     }
 
-                    val shouldImmediatelyFailover = Regex("\\b(?:400|404)\\b").containsMatchIn(lower) ||
+                    val isQuotaError = Regex("\\b429\\b").containsMatchIn(lower) ||
+                        lower.contains("resource_exhausted") ||
+                        lower.contains("quotaexceeded") ||
+                        lower.contains("quota")
+
+                    val shouldImmediatelyFailover = isQuotaError ||
+                        Regex("\\b(?:400|404)\\b").containsMatchIn(lower) ||
                         lower.contains("not found") ||
                         lower.contains("not supported") ||
                         lower.contains("invalid argument") ||
                         lower.contains("speechconfig")
 
+                    if (isQuotaError) {
+                        lastErrorStatusAr = GeminiMultiKeyTtsEngine.ALL_QUOTA_EXHAUSTED_AR
+                    }
+
                     if (shouldImmediatelyFailover && modelIdx + 1 < modelCandidates.size) {
-                        // Immediately fail over to gemini-3.8-flash-lite-tts
+                        // Immediately fail over to gemini-3.8-flash-tts
                         break
                     }
-                    if (attempt + 1 < TTS_MAX_ATTEMPTS) {
+                    if (attempt + 1 < TTS_MAX_ATTEMPTS && !isQuotaError) {
                         delay(TTS_RETRY_BACKOFF_MS)
+                    } else if (isQuotaError) {
+                        break
                     }
                 }
             }
@@ -947,11 +997,12 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
     companion object {
         const val LOCKED_VOICE_NAME = "Puck"
-        const val GEMINI_TTS_MODEL_NAME = "gemini-3.8-flash-tts"
-        const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.8-flash-lite-tts"
+        const val GEMINI_TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts"
+        const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.8-flash-tts"
         const val TTS_CACHE_VERSION = "v3_clean_standard_tts"
         const val DEFAULT_SAMPLE_RATE_HZ = 24_000
-        const val PUCK_TTS_CACHE_DIR_NAME = "puck_tts_cache"
+        const val PUCK_TTS_CACHE_DIR_NAME = "advisor_tts_cache"
+        const val PUCK_TTS_CACHE_MAX_FILES = 50
         const val PUCK_TTS_CACHE_MAX_BYTES = 30L * 1024L * 1024L // 30 MB LRU cap
         const val TTS_REQUEST_TIMEOUT_MS = 8_000L
         const val TTS_MAX_ATTEMPTS = 2
@@ -1041,9 +1092,13 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
 
         /**
-         * Enforces the 30 MB disk cache cap using LRU (oldest lastModified deleted first).
+         * Enforces both the 50-file cap and the 30 MB disk cache cap using LRU (oldest lastModified deleted first).
          */
-        internal fun enforceCacheLruLimit(dir: File, maxBytes: Long = PUCK_TTS_CACHE_MAX_BYTES) {
+        internal fun enforceCacheLruLimit(
+            dir: File,
+            maxBytes: Long = PUCK_TTS_CACHE_MAX_BYTES,
+            maxFiles: Int = PUCK_TTS_CACHE_MAX_FILES
+        ) {
             if (!dir.exists() || !dir.isDirectory) return
             val files = dir.listFiles()
                 ?.filter { it.isFile && !it.name.endsWith(".tmp") }
@@ -1052,12 +1107,14 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                 ?: return
 
             var totalBytes = files.sumOf { it.length() }
+            var remainingFiles = files.size
             val iterator = files.iterator()
-            while (totalBytes > maxBytes && iterator.hasNext()) {
+            while ((remainingFiles > maxFiles || totalBytes > maxBytes) && iterator.hasNext()) {
                 val oldest = iterator.next()
                 val size = oldest.length()
                 if (oldest.delete()) {
                     totalBytes -= size
+                    remainingFiles -= 1
                 }
             }
         }

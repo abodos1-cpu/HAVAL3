@@ -4517,19 +4517,20 @@ class ExampleUnitTest {
     @OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
     @Test
     fun unifiedPuckVoiceEngineAndFastAdvisorWork() {
-        // 1. Default voice is "Puck", 24kHz PCM, 30MB cache, 8s timeout + 1 retry
+        // 1. Default voice is "Puck", 24kHz PCM, advisor_tts_cache (50-file + 30MB LRU), 8s timeout + 1 retry
         assertEquals("Puck", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_VOICE_NAME)
         assertEquals(24_000, com.example.data.audio.UnifiedPuckVoiceEngine.DEFAULT_SAMPLE_RATE_HZ)
-        assertEquals("puck_tts_cache", com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_DIR_NAME)
+        assertEquals("advisor_tts_cache", com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_DIR_NAME)
+        assertEquals(50, com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_MAX_FILES)
         assertEquals(30L * 1024L * 1024L, com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_MAX_BYTES)
         assertEquals(8_000L, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_REQUEST_TIMEOUT_MS)
         assertEquals(2, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_MAX_ATTEMPTS)
 
-        // 2. Fast Smart Advisor models & Gemini 3.8 TTS models (flash-tts primary -> flash-lite-tts fallback)
+        // 2. Fast Smart Advisor models & Gemini 3.8 TTS models (flash-lite-tts primary -> flash-tts fallback)
         assertEquals("gemini-3.5-flash-lite", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
         assertEquals("gemini-3.8-flash", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
-        assertEquals("gemini-3.8-flash-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
-        assertEquals("gemini-3.8-flash-lite-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-lite-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
         assertTrue(com.example.data.preferences.CockpitSettings().smartAdvisorVoiceReplyEnabled)
         assertEquals("Puck", com.example.data.preferences.CockpitSettings().smartAdvisorVoiceName)
 
@@ -4542,13 +4543,14 @@ class ExampleUnitTest {
         assertFalse(purePart.text.contains("اقرأ النص"))
         assertNull(purePart.speechMetadata)
 
-        // 2c. Selectable voices (Puck, Orus, Charon) & Najdi Saudi system instruction
+        // 2c. Selectable voices (Puck, Orus, Charon, Fenrir) & Najdi Saudi system instruction
         assertEquals(
-            listOf("Puck", "Orus", "Charon"),
+            listOf("Puck", "Orus", "Charon", "Fenrir"),
             com.example.data.audio.UnifiedPuckVoiceEngine.SUPPORTED_VOICES.map { it.voiceName }
         )
         assertEquals(com.example.data.audio.AdvisorVoiceOption.ORUS, com.example.data.audio.AdvisorVoiceOption.fromName("orus"))
         assertEquals(com.example.data.audio.AdvisorVoiceOption.CHARON, com.example.data.audio.AdvisorVoiceOption.fromName("CHARON"))
+        assertEquals(com.example.data.audio.AdvisorVoiceOption.FENRIR, com.example.data.audio.AdvisorVoiceOption.fromName("fenrir"))
         assertEquals(com.example.data.audio.AdvisorVoiceOption.PUCK, com.example.data.audio.AdvisorVoiceOption.fromName("unknown"))
         assertTrue(com.example.data.ai.SAUDI_NAJDI_CHAT_SYSTEM_INSTRUCTION.contains("أبو سطام"))
         assertTrue(com.example.data.ai.SAUDI_NAJDI_CHAT_SYSTEM_INSTRUCTION.contains("دربك خضر"))
@@ -4620,6 +4622,167 @@ class ExampleUnitTest {
             com.example.data.audio.PuckSpeechPriority.ADVISOR.level >
                 com.example.data.audio.PuckSpeechPriority.TOUR_OR_TIP.level
         )
+    }
+
+    @Test
+    fun geminiMultiKeyTtsRotationCooldownAndCacheWork() = kotlinx.coroutines.runBlocking {
+        // 1. 4 keys (both AQ. and AIza prefixes accepted without restriction) -> 8 ordered routes (lite then flash per key)
+        val routes = com.example.data.audio.GeminiMultiKeyTtsEngine.buildOrderedRoutes(
+            listOf("AQ.demoKeySlotOne", "AIzaDemoKeySlotTwo", "AQ.demoKeySlotThree", "custom-key-4")
+        )
+        assertEquals(8, routes.size)
+        assertEquals(
+            listOf(
+                "k1|gemini-3.8-flash-lite-tts",
+                "k1|gemini-3.8-flash-tts",
+                "k2|gemini-3.8-flash-lite-tts",
+                "k2|gemini-3.8-flash-tts",
+                "k3|gemini-3.8-flash-lite-tts",
+                "k3|gemini-3.8-flash-tts",
+                "k4|gemini-3.8-flash-lite-tts",
+                "k4|gemini-3.8-flash-tts"
+            ),
+            routes.map { it.routeId }
+        )
+
+        // 1b. HTTP request sends key strictly via x-goog-api-key header (no ?key= query param, no Authorization Bearer)
+        val httpReq = com.example.data.audio.GeminiMultiKeyTtsEngine.buildRestHttpRequest(
+            modelName = "gemini-3.8-flash-lite-tts",
+            apiKey = "AQ.demoKeySlotOne",
+            jsonBody = "{}"
+        )
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent",
+            httpReq.url.toString()
+        )
+        assertNull(httpReq.url.queryParameter("key"))
+        assertEquals("AQ.demoKeySlotOne", httpReq.header("x-goog-api-key"))
+        assertNull(httpReq.header("Authorization"))
+
+        // 2. Clean v1beta REST JSON payload (NO speech_metadata, NO languageCode, pure text only)
+        val restJson = com.example.data.audio.GeminiMultiKeyTtsEngine.buildRestTtsRequestJson(
+            pureArabicText = "أبشر يا أبو سطام، الصوت شغّال معك زي العسل",
+            voiceName = "Fenrir"
+        )
+        assertTrue(restJson.contains("أبشر يا أبو سطام، الصوت شغّال معك زي العسل"))
+        assertTrue(restJson.contains("\"AUDIO\""))
+        assertTrue(restJson.contains("\"Fenrir\""))
+        assertFalse(restJson.contains("speech_metadata"))
+        assertFalse(restJson.contains("languageCode"))
+
+        // 3. Zero keys -> NoUserKeysConfigured (friends build falls back to Firebase AI Logic)
+        val emptyEngine = com.example.data.audio.GeminiMultiKeyTtsEngine(prefs = null)
+        assertEquals(
+            com.example.data.audio.MultiKeySynthesisResult.NoUserKeysConfigured,
+            emptyEngine.synthesize("أبشر يا أبو سطام", "Puck")
+        )
+
+        // 4. Silent rotation on 429 / RESOURCE_EXHAUSTED + 15-minute cooldown + PCM->WAV wrapping
+        var fakeClockMs = 1_000_000L
+        val attemptedCalls = mutableListOf<String>()
+        val rawPcmSample = ByteArray(160) { (it * 5).toByte() }
+        val pcmBase64 = java.util.Base64.getEncoder().encodeToString(rawPcmSample)
+        val okJson = """
+            {
+              "candidates": [
+                {
+                  "content": {
+                    "parts": [
+                      {
+                        "inlineData": {
+                          "mimeType": "audio/L16;codec=pcm;rate=24000",
+                          "data": "$pcmBase64"
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        var failAllQuota = false
+        val rotationEngine = com.example.data.audio.GeminiMultiKeyTtsEngine(
+            prefs = null,
+            nowMsProvider = { fakeClockMs },
+            httpExecutor = { model, key, _ ->
+                attemptedCalls.add("$key|$model")
+                when {
+                    failAllQuota -> com.example.data.audio.GeminiRestHttpResponse(
+                        httpCode = 429,
+                        body = """{"error":{"status":"RESOURCE_EXHAUSTED","message":"QuotaExceeded"}}"""
+                    )
+                    key == "k1-demo" && model == "gemini-3.8-flash-lite-tts" ->
+                        com.example.data.audio.GeminiRestHttpResponse(429, """{"error":{"status":"RESOURCE_EXHAUSTED"}}""")
+                    key == "k1-demo" && model == "gemini-3.8-flash-tts" ->
+                        com.example.data.audio.GeminiRestHttpResponse(429, """{"error":{"message":"QuotaExceeded"}}""")
+                    else ->
+                        com.example.data.audio.GeminiRestHttpResponse(200, okJson)
+                }
+            }
+        )
+        rotationEngine.saveAllKeySlots(listOf("k1-demo", "k2-demo", "", ""))
+
+        // First call: k1-lite (429) -> k1-flash (429) -> silently succeeds on k2-lite!
+        val firstResult = rotationEngine.synthesize("أبشر يا أبو سطام", "Puck")
+        assertTrue(firstResult is com.example.data.audio.MultiKeySynthesisResult.Success)
+        val success1 = firstResult as com.example.data.audio.MultiKeySynthesisResult.Success
+        assertEquals(2, success1.keySlotNumber)
+        assertEquals("gemini-3.8-flash-lite-tts", success1.modelName)
+        assertEquals("wav", success1.extension)
+        assertEquals(44 + rawPcmSample.size, success1.playableBytes.size)
+        assertEquals("RIFF", String(success1.playableBytes, 0, 4, Charsets.US_ASCII))
+        assertEquals(
+            listOf(
+                "k1-demo|gemini-3.8-flash-lite-tts",
+                "k1-demo|gemini-3.8-flash-tts",
+                "k2-demo|gemini-3.8-flash-lite-tts"
+            ),
+            attemptedCalls
+        )
+        assertEquals(2, rotationEngine.status.value.enabledKeyCount)
+        assertEquals(2, rotationEngine.status.value.activeKeyIndex)
+        assertEquals(2, rotationEngine.status.value.coolingDownRouteCount)
+
+        // Second call within 15 minutes skips both cooled-down k1 routes and hits k2-lite directly!
+        attemptedCalls.clear()
+        fakeClockMs += 5L * 60L * 1000L
+        val secondResult = rotationEngine.synthesize("دربك خضر", "Orus")
+        assertTrue(secondResult is com.example.data.audio.MultiKeySynthesisResult.Success)
+        assertEquals(listOf("k2-demo|gemini-3.8-flash-lite-tts"), attemptedCalls)
+
+        // After 15 minutes cooldown expires, all routes are eligible again; if all return 429 -> friendly Arabic message
+        failAllQuota = true
+        fakeClockMs += com.example.data.audio.GeminiMultiKeyTtsEngine.COOLDOWN_MS + 1_000L
+        val exhaustedResult = rotationEngine.synthesize("تقرير السيارة", "Puck")
+        assertTrue(exhaustedResult is com.example.data.audio.MultiKeySynthesisResult.AllQuotaExhausted)
+        assertEquals(
+            "انتهت الحصة المجانية للمفاتيح المضافة — تتجدد تلقائياً خلال ساعات",
+            (exhaustedResult as com.example.data.audio.MultiKeySynthesisResult.AllQuotaExhausted).messageAr
+        )
+
+        // 5. 50-file LRU disk cache cap evicts oldest files while keeping the newest 50
+        val tempDir = java.nio.file.Files.createTempDirectory("advisor_tts_lru_test").toFile()
+        try {
+            for (i in 1..55) {
+                val f = java.io.File(tempDir, "clip_%02d.wav".format(i))
+                f.writeBytes(ByteArray(128) { i.toByte() })
+                f.setLastModified(1_000_000L + (i * 1_000L))
+            }
+            com.example.data.audio.UnifiedPuckVoiceEngine.enforceCacheLruLimit(
+                dir = tempDir,
+                maxBytes = 30L * 1024L * 1024L,
+                maxFiles = 50
+            )
+            val remainingNames = tempDir.listFiles()?.map { it.name }?.sorted().orEmpty()
+            assertEquals(50, remainingNames.size)
+            assertFalse("clip_01.wav" in remainingNames)
+            assertFalse("clip_05.wav" in remainingNames)
+            assertTrue("clip_06.wav" in remainingNames)
+            assertTrue("clip_55.wav" in remainingNames)
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 
     @Test

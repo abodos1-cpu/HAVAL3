@@ -1674,6 +1674,7 @@ private fun CockpitCustomizationTabHost(
     onOpenGuideAtStep: (Int) -> Unit
 ) {
     val lastPuckVoiceStatusAr by viewModel.lastPuckVoiceStatusAr.collectAsStateWithLifecycle()
+    val geminiKeyPoolStatus by viewModel.geminiKeyPoolStatus.collectAsStateWithLifecycle()
     CustomizationScreen(
         settings = state.settings,
         screenMetrics = screenMetrics,
@@ -1800,6 +1801,8 @@ private fun CockpitCustomizationTabHost(
         onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
         onToggleSmartAdvisorVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
         onSelectSmartAdvisorVoice = viewModel::setSmartAdvisorVoiceName,
+        geminiKeyPoolStatus = geminiKeyPoolStatus,
+        onSaveGeminiTtsApiKeys = viewModel::saveGeminiTtsApiKeys,
         lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
         onTestSmartAdvisorPuckVoice = viewModel::testSmartAdvisorPuckVoice,
         onSmartIntervalChange = viewModel::setSmartTipsAutoIntervalMinutes,

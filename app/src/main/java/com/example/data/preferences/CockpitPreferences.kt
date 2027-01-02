@@ -2715,6 +2715,7 @@ class CockpitPreferencesRepository(private val context: Context) {
     private fun normalizeSmartAdvisorVoiceName(raw: String?): String = when (raw?.trim()?.lowercase()) {
         "orus" -> "Orus"
         "charon" -> "Charon"
+        "fenrir" -> "Fenrir"
         else -> "Puck"
     }
 

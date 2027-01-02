@@ -277,6 +277,8 @@ fun CustomizationScreen(
     onToggleSmartAiAuto: (Boolean) -> Unit = {},
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit = {},
     onSelectSmartAdvisorVoice: (String) -> Unit = {},
+    geminiKeyPoolStatus: com.example.data.audio.GeminiKeyPoolStatus = com.example.data.audio.GeminiKeyPoolStatus(),
+    onSaveGeminiTtsApiKeys: (List<String>) -> Unit = {},
     lastPuckVoiceStatusAr: String = "",
     onTestSmartAdvisorPuckVoice: () -> Unit = {},
     onSmartIntervalChange: (Int) -> Unit = {},
@@ -904,6 +906,8 @@ fun CustomizationScreen(
                     onToggleSmartAiAuto = onToggleSmartAiAuto,
                     onToggleSmartAdvisorVoiceReply = onToggleSmartAdvisorVoiceReply,
                     onSelectSmartAdvisorVoice = onSelectSmartAdvisorVoice,
+                    geminiKeyPoolStatus = geminiKeyPoolStatus,
+                    onSaveGeminiTtsApiKeys = onSaveGeminiTtsApiKeys,
                     lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
                     onTestSmartAdvisorPuckVoice = onTestSmartAdvisorPuckVoice,
                     onSmartIntervalChange = onSmartIntervalChange
@@ -3647,6 +3651,8 @@ private fun SmartCoachAndVinSettingsCard(
     onToggleSmartAiAuto: (Boolean) -> Unit,
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit,
     onSelectSmartAdvisorVoice: (String) -> Unit,
+    geminiKeyPoolStatus: com.example.data.audio.GeminiKeyPoolStatus,
+    onSaveGeminiTtsApiKeys: (List<String>) -> Unit,
     lastPuckVoiceStatusAr: String,
     onTestSmartAdvisorPuckVoice: () -> Unit,
     onSmartIntervalChange: (Int) -> Unit
@@ -3848,114 +3854,14 @@ private fun SmartCoachAndVinSettingsCard(
                 )
             }
 
-            val activeVoiceOption = com.example.data.audio.AdvisorVoiceOption.fromName(settings.smartAdvisorVoiceName)
-
-            Surface(
-                color = CockpitCardElevated,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "نبرة صوت المستشار (لهجة سعودية نجدية)",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = textColors.heading
-                        )
-                        Text(
-                            text = "اختر النبرة الأنسب لك بين Puck الافتراضي أو Orus و Charon لنبرة رجالية أرزن",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = textColors.secondary
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        com.example.data.audio.AdvisorVoiceOption.entries.forEach { option ->
-                            val selected = option == activeVoiceOption
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = { onSelectSmartAdvisorVoice(option.voiceName) },
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (selected) accent.primary.copy(alpha = 0.22f) else CockpitCard,
-                                    contentColor = if (selected) accent.primary else textColors.primary
-                                ),
-                                border = BorderStroke(
-                                    width = if (selected) 1.5.dp else 1.dp,
-                                    color = if (selected) accent.primary else CockpitOutline
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_advisor_voice_${option.voiceName.lowercase()}")
-                            ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = option.labelAr,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = option.subtitleAr,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) accent.primary else textColors.secondary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Button(
-                        onClick = onTestSmartAdvisorPuckVoice,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent.primary.copy(alpha = 0.2f),
-                            contentColor = accent.primary
-                        ),
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_test_puck_voice_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = "اختبار صوت المستشار (${activeVoiceOption.voiceName})",
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "اختبار صوت المستشار (${activeVoiceOption.voiceName})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-
-                    val voiceStatusColor = when {
-                        lastPuckVoiceStatusAr.startsWith("خطأ") || lastPuckVoiceStatusAr.contains("لا يوجد اتصال") -> StatusCritical
-                        lastPuckVoiceStatusAr.startsWith("تم") -> StatusOptimal
-                        lastPuckVoiceStatusAr.startsWith("جاري") -> accent.primary
-                        else -> textColors.secondary
-                    }
-                    Text(
-                        text = lastPuckVoiceStatusAr.ifBlank {
-                            "الحالة: جاهز للاختبار — يستخدم ${activeVoiceOption.voiceName} (gemini-3.8-flash-tts)"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = voiceStatusColor,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_puck_voice_status_text")
-                    )
-                }
-            }
+            com.example.ui.components.AdvisorVoiceKeysSettingsSection(
+                selectedVoiceName = settings.smartAdvisorVoiceName,
+                keyPoolStatus = geminiKeyPoolStatus,
+                lastVoiceStatusAr = lastPuckVoiceStatusAr,
+                onSelectVoice = onSelectSmartAdvisorVoice,
+                onSaveApiKeys = onSaveGeminiTtsApiKeys,
+                onTestVoiceNow = onTestSmartAdvisorPuckVoice
+            )
 
             Text(
                 text = "الفاصل الزمني بين النصائح الدورية: ${settings.smartTipsAutoIntervalMinutes} دقيقة",

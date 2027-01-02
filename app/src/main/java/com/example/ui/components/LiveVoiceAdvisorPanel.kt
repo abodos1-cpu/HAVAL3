@@ -384,7 +384,9 @@ fun LiveVoiceAdvisorChatTab(
 
         // 1b. Subtle Gemini TTS diagnostic alert (shown only when Gemini voice synthesis fails)
         val hasVoiceError = voiceReplyEnabled &&
-            (lastVoiceStatusAr.startsWith("خطأ") || lastVoiceStatusAr.contains("لا يوجد اتصال"))
+            (lastVoiceStatusAr.startsWith("خطأ") ||
+                lastVoiceStatusAr.contains("لا يوجد اتصال") ||
+                lastVoiceStatusAr.contains("انتهت الحصة"))
         if (hasVoiceError) {
             Surface(
                 modifier = Modifier

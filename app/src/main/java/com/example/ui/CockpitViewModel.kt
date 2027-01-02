@@ -420,6 +420,8 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         )
     }
     val lastPuckVoiceStatusAr: StateFlow<String> = unifiedPuckVoiceEngine.lastVoiceStatusAr
+    val geminiKeyPoolStatus: StateFlow<com.example.data.audio.GeminiKeyPoolStatus> =
+        unifiedPuckVoiceEngine.keyPoolStatus
     private val roadHazardVoiceAnnouncer = RoadHazardVoiceAnnouncer(
         context = application,
         scope = viewModelScope,
@@ -3249,10 +3251,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun testSmartAdvisorPuckVoice() {
         unifiedPuckVoiceEngine.speak(
-            textAr = "هلا والله يا أبو سطام، أبشر صوت المستشار جاهز وشغّال معك بأفضل حال، دربك خضر بإذن الله.",
+            textAr = "أبشر يا أبو سطام، الصوت شغّال معك زي العسل",
             priority = PuckSpeechPriority.ADVISOR,
             allowOverAthkar = true
         )
+    }
+
+    fun saveGeminiTtsApiKeys(keys: List<String>) {
+        unifiedPuckVoiceEngine.saveGeminiKeySlots(keys)
     }
 
     fun setSmartAdvisorVoiceName(voiceName: String) {
