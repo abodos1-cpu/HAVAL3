@@ -7,9 +7,6 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.os.Build
-import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.R
 import com.example.data.ai.ensureFirebaseAppInitialized
@@ -22,7 +19,6 @@ import com.google.firebase.ai.type.InlineDataPart
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.ResponseModality
 import com.google.firebase.ai.type.SpeechConfig
-import com.google.firebase.ai.type.SpeechMetadata
 import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
@@ -34,7 +30,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.util.Locale
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -106,23 +101,22 @@ enum class AdvisorVoiceOption(
 }
 
 /**
- * Single app-wide voice output engine powered by Gemini TTS (`gemini-3.8-flash-tts` primary,
- * `gemini-3.8-flash-lite-tts` fallback, and Android TTS last-resort fallback) via Firebase AI Logic.
+ * Single app-wide human voice output engine powered EXCLUSIVELY by Gemini TTS
+ * (`gemini-3.8-flash-tts` primary, `gemini-3.8-flash-lite-tts` fallback) via Firebase AI Logic.
+ * ZERO Android robotic `TextToSpeech` fallback under any circumstance.
  *
  * Guarantees:
- * 1. `part.text` NEVER contains prompt preambles or instructions — ONLY clean spoken Arabic text.
- *    Saudi Najdi accent & delivery guidance is passed exclusively via `SpeechMetadata(style = ...)`
- *    plus `SpeechConfig(voice = Voice(selectedVoice), languageCode = "ar-SA")`.
- * 2. Instant SHA-256 LRU disk cache (`cacheDir/puck_tts_cache/`, 30 MB cap) replays repeated
- *    alerts, warnings, and phrases immediately via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA],
- *    which plays loudly and reliably on Android AI Boxes (identical to Athkar playback).
- * 3. Default voice is `"Puck"`, with user-selectable `"Orus"` and `"Charon"` in Advisor Settings.
- * 4. Raw 24 kHz 16-bit mono PCM (`audio/L16` or headerless PCM) is always wrapped in a valid
+ * 1. Clean standard Gemini TTS request: `responseModalities = [AUDIO]` and
+ *    `SpeechConfig(voice = Voice(selectedVoice))` only (NO unsupported `speech_metadata` or `languageCode`).
+ * 2. `part.text` contains ONLY clean spoken Arabic reply text (zero instructions or preambles).
+ * 3. Instant SHA-256 LRU disk cache (`cacheDir/puck_tts_cache/`, 30 MB cap) replays repeated
+ *    alerts, warnings, and phrases immediately via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA]
+ *    (identical to [AthkarVoicePlayer]).
+ * 4. Default voice is `"Puck"`, with user-selectable `"Orus"` and `"Charon"` in Advisor Settings.
+ * 5. Raw 24 kHz 16-bit mono PCM (`audio/L16` or headerless PCM) is wrapped in a valid
  *    44-byte RIFF/WAVE header before writing to `<sha256>.wav`.
- * 5. Strict single-queue serialization via [Mutex], proper transient ducking via
- *    [AudioFocusRequest] (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` on `USAGE_MEDIA`), clean
- *    [MediaPlayer] / fallback [TextToSpeech] cleanup, and visible diagnostic status via
- *    [lastVoiceStatusAr].
+ * 6. If Gemini TTS fails (offline, timeout, server error), surfaces the real diagnostic reason in
+ *    [lastVoiceStatusAr] without ever triggering robotic Android TTS.
  */
 class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
@@ -158,8 +152,6 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     private val playbackAborted = AtomicBoolean(false)
 
     private var activeMediaPlayer: MediaPlayer? = null
-    private var fallbackAndroidTts: TextToSpeech? = null
-    private val fallbackAndroidTtsReady = AtomicBoolean(false)
     private var focusRequest: AudioFocusRequest? = null
     private var focusHeld: Boolean = false
 
@@ -186,10 +178,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                 modelName = modelName,
                 generationConfig = generationConfig {
                     responseModalities = listOf(ResponseModality.AUDIO)
-                    speechConfig = SpeechConfig(
-                        voice = Voice(safeVoice),
-                        languageCode = LOCKED_LANGUAGE_CODE
-                    )
+                    speechConfig = SpeechConfig(voice = Voice(safeVoice))
                 }
             )
         }
@@ -307,17 +296,15 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                             "تم توليد وتشغيل صوت $activeVoice"
                                         }
                                     }
-                                } else if (currentCoroutineContext().isActive && !playbackAborted.get()) {
-                                    val androidSpoke = speakWithAndroidTtsFallbackSuspend(sanitized)
-                                    if (!androidSpoke &&
-                                        playSubtleChimeIfUncachedOffline &&
-                                        preChime == null &&
-                                        currentCoroutineContext().isActive &&
-                                        !playbackAborted.get()
-                                    ) {
-                                        acquireSpeechFocus()
-                                        playSubtleOfflineChimeSuspend()
-                                    }
+                                } else if (
+                                    playSubtleChimeIfUncachedOffline &&
+                                    priority.level >= PuckSpeechPriority.SAFETY_ALERT.level &&
+                                    preChime == null &&
+                                    currentCoroutineContext().isActive &&
+                                    !playbackAborted.get()
+                                ) {
+                                    acquireSpeechFocus()
+                                    playSubtleOfflineChimeSuspend()
                                 }
                             }
                         } finally {
@@ -446,15 +433,10 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                                             "تم توليد وتشغيل صوت $activeVoice"
                                         }
                                     }
-                                } else if (currentCoroutineContext().isActive && !playbackAborted.get()) {
-                                    val androidSpoke = speakWithAndroidTtsFallbackSuspend(clean)
-                                    if (androidSpoke) {
-                                        spokeAny = true
-                                    } else if (!spokeAny && !playedOfflineChime) {
-                                        playedOfflineChime = true
-                                        acquireSpeechFocus()
-                                        playSubtleOfflineChimeSuspend()
-                                    }
+                                } else if (!spokeAny && !playedOfflineChime && priority.level >= PuckSpeechPriority.SAFETY_ALERT.level) {
+                                    playedOfflineChime = true
+                                    acquireSpeechFocus()
+                                    playSubtleOfflineChimeSuspend()
                                 }
                             }
                         } finally {
@@ -549,7 +531,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
         // 2. Online Gemini TTS via Firebase AI Logic (gemini-3.8-flash-tts -> gemini-3.8-flash-lite-tts)
         if (!isOnlineProvider()) {
-            _lastVoiceStatusAr.value = "لا يوجد اتصال بالإنترنت — جاري استخدام الصوت الاحتياطي"
+            _lastVoiceStatusAr.value = "خطأ صوت المستشار: لا يوجد اتصال بالإنترنت"
             Log.w(UNIFIED_PUCK_TAG, "Skipping Firebase TTS synthesis: device offline")
             return null
         }
@@ -622,10 +604,8 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         voiceName: String
     ): File? = withContext(Dispatchers.IO) {
         val safeVoice = AdvisorVoiceOption.fromName(voiceName).voiceName
-        // CRITICAL: part.text contains ONLY the clean advisor reply (never instructions).
-        // Saudi Najdi Riyadh accent styling is carried exclusively in part.speechMetadata + speechConfig.languageCode.
-        val contentWithMetadata = buildTtsRequestContent(sanitizedText, includeSpeechMetadata = true)
-        val contentPureTextOnly = buildTtsRequestContent(sanitizedText, includeSpeechMetadata = false)
+        // CRITICAL: Send ONLY pure spoken reply text in part.text (no instructions, no speech_metadata, no languageCode).
+        val requestContent = buildTtsRequestContent(sanitizedText)
 
         val modelCandidates = listOf(
             GEMINI_TTS_MODEL_NAME to getOrCreateTtsModel(GEMINI_TTS_MODEL_NAME, safeVoice),
@@ -635,10 +615,8 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
         for ((modelIdx, candidate) in modelCandidates.withIndex()) {
             val (modelName, model) = candidate
-            var useSpeechMetadata = true
             for (attempt in 0 until TTS_MAX_ATTEMPTS) {
                 try {
-                    val requestContent = if (useSpeechMetadata) contentWithMetadata else contentPureTextOnly
                     val response = withTimeout(TTS_REQUEST_TIMEOUT_MS) {
                         model.generateContent(requestContent)
                     }
@@ -690,6 +668,10 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                     currentCoroutineContext().ensureActive()
                     lastErrorStatusAr = "خطأ Firebase TTS ($modelName): انتهت المهلة (${TTS_REQUEST_TIMEOUT_MS / 1000} ثوانٍ)"
                     Log.e(UNIFIED_PUCK_TAG, "Firebase TTS ($modelName) timed out (${TTS_REQUEST_TIMEOUT_MS}ms) on attempt ${attempt + 1}", e)
+                    if (modelIdx + 1 < modelCandidates.size) {
+                        // Immediately try fallback Gemini TTS model on timeout
+                        break
+                    }
                     if (attempt + 1 < TTS_MAX_ATTEMPTS) {
                         delay(TTS_RETRY_BACKOFF_MS)
                     }
@@ -701,23 +683,6 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                     lastErrorStatusAr = "خطأ Firebase TTS ($modelName): $detail"
                     Log.e(UNIFIED_PUCK_TAG, "Firebase TTS ($modelName) attempt ${attempt + 1} failed: $detail", e)
 
-                    val isSpeechMetadataRejected = useSpeechMetadata && (
-                        lower.contains("speech_metadata") ||
-                            lower.contains("speechmetadata") ||
-                            lower.contains("unknown name \"style\"") ||
-                            (Regex("\\b400\\b").containsMatchIn(lower) && lower.contains("invalid argument"))
-                        )
-                    if (isSpeechMetadataRejected && attempt + 1 < TTS_MAX_ATTEMPTS) {
-                        // Retry immediately with pure text part only (zero instructions in part.text)
-                        useSpeechMetadata = false
-                        continue
-                    }
-
-                    val isModelUnavailable = Regex("\\b404\\b").containsMatchIn(lower) ||
-                        lower.contains("not found") ||
-                        lower.contains("not supported") ||
-                        lower.contains("invalid argument") ||
-                        lower.contains("speechconfig")
                     val isAuthOrAppCheck = Regex("\\b(?:401|403)\\b").containsMatchIn(lower) ||
                         lower.contains("app check") ||
                         lower.contains("appcheck") ||
@@ -727,8 +692,15 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
                         _lastVoiceStatusAr.value = lastErrorStatusAr
                         return@withContext null
                     }
-                    if (isModelUnavailable && modelIdx + 1 < modelCandidates.size) {
-                        // Immediately fail over to secondary TTS model without wasting a retry
+
+                    val shouldImmediatelyFailover = Regex("\\b(?:400|404)\\b").containsMatchIn(lower) ||
+                        lower.contains("not found") ||
+                        lower.contains("not supported") ||
+                        lower.contains("invalid argument") ||
+                        lower.contains("speechconfig")
+
+                    if (shouldImmediatelyFailover && modelIdx + 1 < modelCandidates.size) {
+                        // Immediately fail over to gemini-3.8-flash-lite-tts
                         break
                     }
                     if (attempt + 1 < TTS_MAX_ATTEMPTS) {
@@ -871,108 +843,6 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
         }
     }
 
-    /**
-     * Last-resort fallback using Android's on-device [TextToSpeech] ONLY when BOTH
-     * `gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts` fail or the device is offline with no cache.
-     * Routes audio through [AudioAttributes.USAGE_MEDIA] so it remains audible on Android AI Boxes.
-     */
-    private suspend fun speakWithAndroidTtsFallbackSuspend(sanitizedText: String): Boolean {
-        val pureText = sanitizeArabicForSpeech(sanitizedText)
-        if (pureText.isBlank()) return false
-
-        val tts = ensureAndroidTtsInitialized() ?: return false
-        if (!currentCoroutineContext().isActive || playbackAborted.get()) return false
-
-        val utteranceId = "fallback_${UUID.randomUUID()}"
-        val completion = CompletableDeferred<Boolean>()
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) = Unit
-            override fun onDone(id: String?) {
-                if (id == utteranceId) completion.complete(true)
-            }
-            @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) {
-                if (id == utteranceId) completion.complete(false)
-            }
-            override fun onError(id: String?, errorCode: Int) {
-                if (id == utteranceId) completion.complete(false)
-            }
-        })
-
-        val params = Bundle().apply {
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-        }
-        acquireSpeechFocus()
-        val enqueueStatus = runCatching {
-            tts.setAudioAttributes(buildSpeechAudioAttributes())
-            tts.speak(pureText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
-        }.getOrDefault(TextToSpeech.ERROR)
-
-        if (enqueueStatus != TextToSpeech.SUCCESS) {
-            releaseSpeechFocus()
-            return false
-        }
-
-        val ok = try {
-            withTimeout(25_000L) { completion.await() }
-        } catch (e: CancellationException) {
-            runCatching { tts.stop() }
-            releaseSpeechFocus()
-            if (e is TimeoutCancellationException) false else throw e
-        } finally {
-            releaseSpeechFocus()
-        }
-
-        if (ok) {
-            _lastVoiceStatusAr.value = "تم تشغيل الصوت الاحتياطي (Android TTS)"
-        }
-        return ok
-    }
-
-    private suspend fun ensureAndroidTtsInitialized(): TextToSpeech? {
-        synchronized(hardwareLock) {
-            val existing = fallbackAndroidTts
-            if (existing != null && fallbackAndroidTtsReady.get()) {
-                return existing
-            }
-        }
-        val initDeferred = CompletableDeferred<TextToSpeech?>()
-        var createdTts: TextToSpeech? = null
-        try {
-            createdTts = TextToSpeech(appContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val engine = createdTts
-                    if (engine != null) {
-                        val saudiLocale = Locale("ar", "SA")
-                        val saRes = engine.setLanguage(saudiLocale)
-                        if (saRes == TextToSpeech.LANG_MISSING_DATA || saRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                            engine.setLanguage(Locale("ar"))
-                        }
-                        engine.setAudioAttributes(buildSpeechAudioAttributes())
-                        engine.setSpeechRate(0.98f)
-                        synchronized(hardwareLock) {
-                            fallbackAndroidTts = engine
-                            fallbackAndroidTtsReady.set(true)
-                        }
-                        initDeferred.complete(engine)
-                    } else {
-                        initDeferred.complete(null)
-                    }
-                } else {
-                    initDeferred.complete(null)
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(UNIFIED_PUCK_TAG, "Android TTS fallback init failed: ${e.message}")
-            return null
-        }
-        return try {
-            withTimeout(3_000L) { initDeferred.await() }
-        } catch (e: TimeoutCancellationException) {
-            null
-        }
-    }
-
     private suspend fun playSubtleOfflineChimeSuspend() {
         runCatching {
             val tg = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
@@ -998,9 +868,6 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             runCatching { mp.release() }
         }
         activeMediaPlayer = null
-        fallbackAndroidTts?.let { tts ->
-            runCatching { tts.stop() }
-        }
     }
 
     private fun releaseMediaPlayerIfActive(player: MediaPlayer) {
@@ -1080,13 +947,9 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
 
     companion object {
         const val LOCKED_VOICE_NAME = "Puck"
-        const val LOCKED_LANGUAGE_CODE = "ar-SA"
         const val GEMINI_TTS_MODEL_NAME = "gemini-3.8-flash-tts"
         const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.8-flash-lite-tts"
-        const val SAUDI_NAJDI_SPEECH_STYLE =
-            "Speak in an authentic, warm, natural Saudi Najdi Riyadh Arabic accent (ar-SA), " +
-                "conversational, friendly, respectful male tone, moderate natural pace."
-        const val TTS_CACHE_VERSION = "v2_clean_najdi"
+        const val TTS_CACHE_VERSION = "v3_clean_standard_tts"
         const val DEFAULT_SAMPLE_RATE_HZ = 24_000
         const val PUCK_TTS_CACHE_DIR_NAME = "puck_tts_cache"
         const val PUCK_TTS_CACHE_MAX_BYTES = 30L * 1024L * 1024L // 30 MB LRU cap
@@ -1146,27 +1009,13 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             sanitizeArabicForSpeech(arabicText)
 
         /**
-         * Builds the Firebase AI [Content] sent to Gemini TTS:
-         * - `part.text` holds ONLY the clean advisor reply (zero instructions).
-         * - `part.speechMetadata` holds the Saudi Najdi Riyadh accent/style directive.
+         * Builds the clean standard Firebase AI [Content] sent to Gemini TTS:
+         * `part.text` holds ONLY the clean advisor reply (zero instructions, zero unsupported `speech_metadata`).
          */
-        @OptIn(PublicPreviewAPI::class)
-        internal fun buildTtsRequestContent(
-            arabicText: String,
-            includeSpeechMetadata: Boolean = true
-        ): Content {
+        internal fun buildTtsRequestContent(arabicText: String): Content {
             val pureText = sanitizeArabicForSpeech(arabicText)
             return content("user") {
-                if (includeSpeechMetadata) {
-                    part(
-                        TextPart(
-                            text = pureText,
-                            speechMetadata = SpeechMetadata(style = SAUDI_NAJDI_SPEECH_STYLE)
-                        )
-                    )
-                } else {
-                    part(TextPart(pureText))
-                }
+                part(TextPart(pureText))
             }
         }
 
@@ -1177,7 +1026,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             val normalized = sanitizeArabicForSpeech(text)
             val safeVoice = AdvisorVoiceOption.fromName(voiceName).voiceName
             val digest = MessageDigest.getInstance("SHA-256")
-                .digest("$TTS_CACHE_VERSION|$safeVoice|$LOCKED_LANGUAGE_CODE|$normalized".toByteArray(Charsets.UTF_8))
+                .digest("$TTS_CACHE_VERSION|$safeVoice|$normalized".toByteArray(Charsets.UTF_8))
             return digest.joinToString("") { "%02x".format(it) }
         }
 

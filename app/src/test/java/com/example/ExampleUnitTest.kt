@@ -4517,9 +4517,8 @@ class ExampleUnitTest {
     @OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
     @Test
     fun unifiedPuckVoiceEngineAndFastAdvisorWork() {
-        // 1. Default voice is "Puck", ar-SA, 24kHz PCM, 30MB cache, 8s timeout + 1 retry
+        // 1. Default voice is "Puck", 24kHz PCM, 30MB cache, 8s timeout + 1 retry
         assertEquals("Puck", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_VOICE_NAME)
-        assertEquals("ar-SA", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_LANGUAGE_CODE)
         assertEquals(24_000, com.example.data.audio.UnifiedPuckVoiceEngine.DEFAULT_SAMPLE_RATE_HZ)
         assertEquals("puck_tts_cache", com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_DIR_NAME)
         assertEquals(30L * 1024L * 1024L, com.example.data.audio.UnifiedPuckVoiceEngine.PUCK_TTS_CACHE_MAX_BYTES)
@@ -4534,20 +4533,13 @@ class ExampleUnitTest {
         assertTrue(com.example.data.preferences.CockpitSettings().smartAdvisorVoiceReplyEnabled)
         assertEquals("Puck", com.example.data.preferences.CockpitSettings().smartAdvisorVoiceName)
 
-        // 2b. Zero prompt instructions in part.text — style lives strictly in speech_metadata
+        // 2b. Clean standard Gemini TTS request: ONLY pure advisor reply text in part.text (NO speechMetadata, NO instructions)
         val sampleReply = "أبشر يا أبو سطام، الجو رايق وما فيه أمطار بإذن الله."
         assertEquals(sampleReply, com.example.data.audio.UnifiedPuckVoiceEngine.buildPuckTtsPrompt(sampleReply))
-        val contentWithStyle = com.example.data.audio.UnifiedPuckVoiceEngine.buildTtsRequestContent(sampleReply, true)
-        val textPart = contentWithStyle.parts.single() as com.google.firebase.ai.type.TextPart
-        assertEquals(sampleReply, textPart.text)
-        assertFalse(textPart.text.contains("اقرأ النص"))
-        assertEquals(
-            com.example.data.audio.UnifiedPuckVoiceEngine.SAUDI_NAJDI_SPEECH_STYLE,
-            textPart.speechMetadata?.style
-        )
-        val contentPure = com.example.data.audio.UnifiedPuckVoiceEngine.buildTtsRequestContent(sampleReply, false)
-        val purePart = contentPure.parts.single() as com.google.firebase.ai.type.TextPart
+        val requestContent = com.example.data.audio.UnifiedPuckVoiceEngine.buildTtsRequestContent(sampleReply)
+        val purePart = requestContent.parts.single() as com.google.firebase.ai.type.TextPart
         assertEquals(sampleReply, purePart.text)
+        assertFalse(purePart.text.contains("اقرأ النص"))
         assertNull(purePart.speechMetadata)
 
         // 2c. Selectable voices (Puck, Orus, Charon) & Najdi Saudi system instruction

@@ -340,7 +340,8 @@ fun SmartVehicleLibraryDialog(
     handsFreeVoiceState: HandsFreeVoiceUiState = HandsFreeVoiceUiState(),
     onToggleWakeWord: (Boolean) -> Unit = {},
     onSendLiveVoiceMessage: (String) -> Unit = {},
-    onClearFastChat: () -> Unit = {}
+    onClearFastChat: () -> Unit = {},
+    lastVoiceStatusAr: String = ""
 ) {
     val accent = LocalCockpitAccent.current
     val textColors = LocalCockpitTextColors.current
@@ -600,6 +601,7 @@ fun SmartVehicleLibraryDialog(
                             onSendMessage = onSendLiveVoiceMessage,
                             onSpeakText = onSpeakAdvisorText,
                             onClearChat = onClearFastChat,
+                            lastVoiceStatusAr = lastVoiceStatusAr,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()

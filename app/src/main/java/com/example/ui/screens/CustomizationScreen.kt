@@ -3946,7 +3946,7 @@ private fun SmartCoachAndVinSettingsCard(
                     }
                     Text(
                         text = lastPuckVoiceStatusAr.ifBlank {
-                            "الحالة: جاهز للاختبار — يستخدم ${activeVoiceOption.voiceName} (gemini-3.8-flash-tts • ar-SA)"
+                            "الحالة: جاهز للاختبار — يستخدم ${activeVoiceOption.voiceName} (gemini-3.8-flash-tts)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = voiceStatusColor,

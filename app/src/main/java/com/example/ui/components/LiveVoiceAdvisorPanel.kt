@@ -223,6 +223,7 @@ fun LiveVoiceAdvisorChatTab(
     onSendMessage: (String) -> Unit,
     onSpeakText: (String) -> Unit,
     onClearChat: () -> Unit,
+    lastVoiceStatusAr: String = "",
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -377,6 +378,43 @@ fun LiveVoiceAdvisorChatTab(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // 1b. Subtle Gemini TTS diagnostic alert (shown only when Gemini voice synthesis fails)
+        val hasVoiceError = voiceReplyEnabled &&
+            (lastVoiceStatusAr.startsWith("خطأ") || lastVoiceStatusAr.contains("لا يوجد اتصال"))
+        if (hasVoiceError) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("live_advisor_voice_error_banner"),
+                color = StatusCritical.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, StatusCritical.copy(alpha = 0.48f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
+                        contentDescription = "تنبيه صوت المستشار",
+                        tint = StatusCritical,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = lastVoiceStatusAr,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = textColors.heading,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

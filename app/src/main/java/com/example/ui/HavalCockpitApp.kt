@@ -1863,6 +1863,7 @@ private fun CockpitProOverlaysHost(
         val periodicTipsState by viewModel.periodicTipsState.collectAsStateWithLifecycle()
         val refreshedPeriodicTips by viewModel.refreshedPeriodicTips.collectAsStateWithLifecycle()
         val playingAthkarKind by viewModel.playingAthkarKind.collectAsStateWithLifecycle()
+        val lastVoiceStatusAr by viewModel.lastPuckVoiceStatusAr.collectAsStateWithLifecycle()
         SmartVehicleLibraryDialog(
             settings = state.settings,
             hasLocationPermission = state.hasLocationPermission,
@@ -1919,7 +1920,8 @@ private fun CockpitProOverlaysHost(
             handsFreeVoiceState = handsFreeVoiceState,
             onToggleWakeWord = onToggleWakeWord,
             onSendLiveVoiceMessage = { msg -> viewModel.sendLiveAdvisorMessage(msg, autoSpeakReply = true) },
-            onClearFastChat = viewModel::clearFastChatConversation
+            onClearFastChat = viewModel::clearFastChatConversation,
+            lastVoiceStatusAr = lastVoiceStatusAr
         )
     }
 
