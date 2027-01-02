@@ -143,7 +143,7 @@ internal fun ObdTpmsDiagnosticSection(
                 ) {
                     Text(
                         text = if (activeProfile != null) {
-                            "مربوط • ${activeProfile.txHeader}"
+                            "مربوط • ${activeProfile.txHeader}→${activeProfile.rxHeader}"
                         } else {
                             "غير مربوط"
                         },
@@ -354,8 +354,9 @@ internal fun ObdTpmsDiagnosticSection(
 
                         val formulaLabel = activeProfile.formula?.labelAr ?: activeProfile.scaleFormulaId
                         val sessionNote = if (activeProfile.requiresSession1003) " • جلسة 1003" else ""
+                        val patternNote = if (activeProfile.isPerWheelMultiDid) " • 4 عناوين" else ""
                         Text(
-                            text = "ECU: ${activeProfile.txHeader} • PID: ${activeProfile.pid} • $formulaLabel$sessionNote",
+                            text = "ECU: ${activeProfile.txHeader}→${activeProfile.rxHeader} • PID: ${activeProfile.pid}$patternNote • $formulaLabel$sessionNote",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
                             color = textColors.secondary
                         )
@@ -458,7 +459,7 @@ internal fun ObdTpmsDiagnosticSection(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = if (copiedRawLog) "تم النسخ" else "نسخ السجل الخام",
+                                        text = if (copiedRawLog) "تم نسخ السجل بالكامل" else "نسخ السجل الخام بالكامل",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = textColors.primary
                                     )
@@ -515,7 +516,7 @@ internal fun ObdTpmsDiagnosticSection(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (copiedRawLog) "تم النسخ" else "نسخ السجل الخام",
+                                    text = if (copiedRawLog) "تم نسخ السجل بالكامل" else "نسخ السجل الخام بالكامل",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                     color = accent.primary
                                 )

@@ -4976,15 +4976,37 @@ class ExampleUnitTest {
         assertEquals(34, pendingDecoded!!.flPsi)
         assertEquals(35, pendingDecoded.frPsi)
 
-        // 7. Expanded Haval 76C->7AC probe range (220100..2201FF + 220200..22023F = 320 probes)
+        // 7. Expanded Haval 76C->7AC probe range (816 probes across 9 new blocks, skipping 220100..2201FF & 220200..22023F)
         val haval76cProbes = com.example.data.telemetry.buildHaval76cTpmsProbes()
-        assertEquals(320, haval76cProbes.size)
-        assertEquals("220100", haval76cProbes.first())
-        assertTrue(haval76cProbes.contains("2201FF"))
-        assertTrue(haval76cProbes.contains("220200"))
-        assertEquals("22023F", haval76cProbes.last())
+        assertEquals(816, haval76cProbes.size)
+        assertEquals("220000", haval76cProbes.first())
+        assertTrue(haval76cProbes.contains("22004F"))
+        assertTrue(haval76cProbes.contains("220240"))
+        assertTrue(haval76cProbes.contains("2202FF"))
+        assertTrue(haval76cProbes.contains("22034F"))
+        assertTrue(haval76cProbes.contains("22105F"))
+        assertTrue(haval76cProbes.contains("22204F"))
+        assertTrue(haval76cProbes.contains("22C03F"))
+        assertTrue(haval76cProbes.contains("22D03F"))
+        assertTrue(haval76cProbes.contains("22F03F"))
+        assertEquals("22FD5F", haval76cProbes.last())
+        assertFalse(haval76cProbes.contains("220100"))
+        assertFalse(haval76cProbes.contains("2201FF"))
+        assertFalse(haval76cProbes.contains("220200"))
+        assertFalse(haval76cProbes.contains("22023F"))
 
-        // 8. New 0.4 PSI/bit (2.758 kPa/bit) & 1.0 kPa/bit formulas + 50-byte tail-offset matching
+        // 7b. Instrument Cluster (IPC 766->7A6) fallback probe list (192 probes)
+        assertEquals("7A6", com.example.data.telemetry.defaultRxHeaderForTpmsTx("766"))
+        val ipcProbes = com.example.data.telemetry.buildHaval766IpcTpmsProbes()
+        assertEquals(192, ipcProbes.size)
+        assertEquals("220100", ipcProbes.first())
+        assertTrue(ipcProbes.contains("22013F"))
+        assertTrue(ipcProbes.contains("220200"))
+        assertTrue(ipcProbes.contains("22023F"))
+        assertTrue(ipcProbes.contains("22FD00"))
+        assertEquals("22FD3F", ipcProbes.last())
+
+        // 8. New formulas (0.4 PSI/bit, 1.0 kPa/bit, 1.38 kPa/bit, 2.75 kPa/bit, u16 PSI/10) + 50-byte tail-offset matching
         val psi04Profile = com.example.data.telemetry.BoundTpmsProfile(
             txHeader = "76C",
             pid = "220112",
@@ -5035,6 +5057,83 @@ class ExampleUnitTest {
         assertNotNull(kpa1Decoded)
         assertEquals(34, kpa1Decoded!!.flPsi)
         assertEquals(35, kpa1Decoded.rlPsi)
+
+        // KPA_X1_38 (170 * 1.38 * 0.1450377 = 34.03 -> 34 PSI), KPA_X2_75 (85 * 2.75 * 0.1450377 = 33.90 -> 34 PSI),
+        // U16_PSI_DIV10 (340 / 10 = 34 PSI)
+        val kpa138Decoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(
+            listOf(170, 170, 175, 170),
+            com.example.data.telemetry.BoundTpmsProfile("76C", "221001", "KPA_X1_38", 0, 1, rxHeader = "7AC")
+        )
+        assertEquals(34, kpa138Decoded?.flPsi)
+        assertEquals(35, kpa138Decoded?.rlPsi)
+
+        val kpa275Decoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(
+            listOf(85, 85, 88, 85),
+            com.example.data.telemetry.BoundTpmsProfile("76C", "221002", "KPA_X2_75", 0, 1, rxHeader = "7AC")
+        )
+        assertEquals(34, kpa275Decoded?.flPsi)
+        assertEquals(35, kpa275Decoded?.rlPsi)
+
+        val u16PsiDecoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(
+            listOf(0x01, 0x54, 0x01, 0x54, 0x01, 0x5E, 0x01, 0x54), // 340, 340, 350, 340
+            com.example.data.telemetry.BoundTpmsProfile("766", "22FD10", "U16_PSI_DIV10", 0, 2, rxHeader = "7A6")
+        )
+        assertEquals(34, u16PsiDecoded?.flPsi)
+        assertEquals(35, u16PsiDecoded?.rlPsi)
+
+        // 9. RefPSI ±6 PSI tolerance check (42 PSI is +8 away from 34 -> rejected)
+        val outOfTolMatches = com.example.data.telemetry.matchTpmsCandidatesFromPayload(
+            txHeader = "76C",
+            pid = "220245",
+            payload = listOf(42, 42, 42, 42),
+            rawHex = "7AC076202452A2A2A2A",
+            referencePsi = 34,
+            rxHeader = "7AC"
+        )
+        assertFalse(outOfTolMatches.any { it.profile.scaleFormulaId == "DIRECT_PSI" })
+
+        // 10. Pattern B: 4 consecutive per-wheel DIDs (22FD11..22FD14) with temp byte - 50 + SharedPreferences round-trip
+        // 170 * 1.38 * 0.1450377 = 34 PSI; temp raw 0x52 (82) -> 82 - 40 = 42C (or 82 - 50 = 32C)
+        // Use raw temp 0x70 (112) -> 112 - 40 = 72C (> 65C), 112 - 50 = 62C (inside 10..65C) to verify -50 bias auto-selection!
+        val perWheelHits = listOf(
+            com.example.data.telemetry.TpmsDidHit("22FD11", 0xFD11, listOf(170, 112), "7A60562FD11AA70"),
+            com.example.data.telemetry.TpmsDidHit("22FD12", 0xFD12, listOf(165, 110), "7A60562FD12A56E"),
+            com.example.data.telemetry.TpmsDidHit("22FD13", 0xFD13, listOf(175, 111), "7A60562FD13AF6F"),
+            com.example.data.telemetry.TpmsDidHit("22FD14", 0xFD14, listOf(170, 112), "7A60562FD14AA70")
+        )
+        val patternBCandidates = com.example.data.telemetry.matchPerWheelConsecutiveTpmsCandidates(
+            txHeader = "766",
+            rxHeader = "7A6",
+            hits = perWheelHits,
+            referencePsi = 34,
+            requiresSession1003 = false,
+            vinKey = "LGWFF6A58NH123456"
+        )
+        assertTrue("Expected Pattern B consecutive-DID match", patternBCandidates.isNotEmpty())
+        val topB = patternBCandidates.first { it.profile.scaleFormulaId == "KPA_X1_38" }
+        assertTrue(topB.profile.isPerWheelMultiDid)
+        assertEquals("22FD11..22FD14", topB.profile.pid)
+        assertEquals(listOf("22FD11", "22FD12", "22FD13", "22FD14"), topB.profile.wheelPids)
+        assertEquals(50, topB.profile.tempOffsetC)
+        assertEquals(34, topB.reading.flPsi)
+        assertEquals(33, topB.reading.frPsi)
+        assertEquals(35, topB.reading.rlPsi)
+        assertEquals(34, topB.reading.rrPsi)
+        assertEquals(62, topB.reading.flTempC)
+
+        val serializedB = com.example.data.telemetry.serializeBoundTpmsProfile(topB.profile)
+        val restoredB = com.example.data.telemetry.deserializeBoundTpmsProfile(serializedB, "LGWFF6A58NH123456")
+        assertNotNull(restoredB)
+        assertTrue(restoredB!!.isPerWheelMultiDid)
+        assertEquals("766", restoredB.txHeader)
+        assertEquals("7A6", restoredB.rxHeader)
+        assertEquals(listOf("22FD11", "22FD12", "22FD13", "22FD14"), restoredB.wheelPids)
+        assertEquals(50, restoredB.tempOffsetC)
+        val redecodedB = com.example.data.telemetry.decodePerWheelTpmsPayloads(
+            perWheelHits.map { it.payload },
+            restoredB
+        )
+        assertEquals(topB.reading, redecodedB)
     }
 }
 
