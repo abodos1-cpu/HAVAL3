@@ -4514,9 +4514,10 @@ class ExampleUnitTest {
         assertEquals("OBD2 → GPS", autoTurnObdLabel.activeSourceAr)
     }
 
+    @OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
     @Test
     fun unifiedPuckVoiceEngineAndFastAdvisorWork() {
-        // 1. Voice is hard-locked to "Puck", 24kHz PCM, 30MB cache, 8s timeout + 1 retry
+        // 1. Default voice is "Puck", ar-SA, 24kHz PCM, 30MB cache, 8s timeout + 1 retry
         assertEquals("Puck", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_VOICE_NAME)
         assertEquals("ar-SA", com.example.data.audio.UnifiedPuckVoiceEngine.LOCKED_LANGUAGE_CODE)
         assertEquals(24_000, com.example.data.audio.UnifiedPuckVoiceEngine.DEFAULT_SAMPLE_RATE_HZ)
@@ -4525,12 +4526,41 @@ class ExampleUnitTest {
         assertEquals(8_000L, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_REQUEST_TIMEOUT_MS)
         assertEquals(2, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_MAX_ATTEMPTS)
 
-        // 2. Fast Smart Advisor models & Gemini 3.8 TTS Puck models via Firebase AI Logic
+        // 2. Fast Smart Advisor models & Gemini 3.8 TTS models (flash-tts primary -> flash-lite-tts fallback)
         assertEquals("gemini-3.5-flash-lite", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
         assertEquals("gemini-3.8-flash", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
-        assertEquals("gemini-3.8-flash-lite-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
-        assertEquals("gemini-3.8-flash-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-lite-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
         assertTrue(com.example.data.preferences.CockpitSettings().smartAdvisorVoiceReplyEnabled)
+        assertEquals("Puck", com.example.data.preferences.CockpitSettings().smartAdvisorVoiceName)
+
+        // 2b. Zero prompt instructions in part.text — style lives strictly in speech_metadata
+        val sampleReply = "أبشر يا أبو سطام، الجو رايق وما فيه أمطار بإذن الله."
+        assertEquals(sampleReply, com.example.data.audio.UnifiedPuckVoiceEngine.buildPuckTtsPrompt(sampleReply))
+        val contentWithStyle = com.example.data.audio.UnifiedPuckVoiceEngine.buildTtsRequestContent(sampleReply, true)
+        val textPart = contentWithStyle.parts.single() as com.google.firebase.ai.type.TextPart
+        assertEquals(sampleReply, textPart.text)
+        assertFalse(textPart.text.contains("اقرأ النص"))
+        assertEquals(
+            com.example.data.audio.UnifiedPuckVoiceEngine.SAUDI_NAJDI_SPEECH_STYLE,
+            textPart.speechMetadata?.style
+        )
+        val contentPure = com.example.data.audio.UnifiedPuckVoiceEngine.buildTtsRequestContent(sampleReply, false)
+        val purePart = contentPure.parts.single() as com.google.firebase.ai.type.TextPart
+        assertEquals(sampleReply, purePart.text)
+        assertNull(purePart.speechMetadata)
+
+        // 2c. Selectable voices (Puck, Orus, Charon) & Najdi Saudi system instruction
+        assertEquals(
+            listOf("Puck", "Orus", "Charon"),
+            com.example.data.audio.UnifiedPuckVoiceEngine.SUPPORTED_VOICES.map { it.voiceName }
+        )
+        assertEquals(com.example.data.audio.AdvisorVoiceOption.ORUS, com.example.data.audio.AdvisorVoiceOption.fromName("orus"))
+        assertEquals(com.example.data.audio.AdvisorVoiceOption.CHARON, com.example.data.audio.AdvisorVoiceOption.fromName("CHARON"))
+        assertEquals(com.example.data.audio.AdvisorVoiceOption.PUCK, com.example.data.audio.AdvisorVoiceOption.fromName("unknown"))
+        assertTrue(com.example.data.ai.SAUDI_NAJDI_CHAT_SYSTEM_INSTRUCTION.contains("أبو سطام"))
+        assertTrue(com.example.data.ai.SAUDI_NAJDI_CHAT_SYSTEM_INSTRUCTION.contains("دربك خضر"))
+        assertTrue(com.example.data.ai.SAUDI_NAJDI_CHAT_SYSTEM_INSTRUCTION.contains("بيبقى"))
 
         // 3. Markdown symbols (*, #, _, `) and emojis are completely stripped before TTS & cache hashing
         val dirty = "🚗 **انتبه** #حرارة_القير! 🌡️ https://example.com/a — خفف السرعة `فوراً` ✅"
@@ -4546,10 +4576,12 @@ class ExampleUnitTest {
         assertTrue(clean.contains("انتبه"))
         assertTrue(clean.contains("خفف السرعة"))
 
-        // Normalized cache key matches identical text even with extra markdown/whitespace
-        val key1 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("انتبه، كاميرا سرعة 100")
-        val key2 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("  **انتبه**،   كاميرا سرعة 100 🚗 ")
+        // Normalized cache key matches identical text even with extra markdown/whitespace, and separates voices
+        val key1 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("انتبه، كاميرا سرعة 100", "Puck")
+        val key2 = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("  **انتبه**،   كاميرا سرعة 100 🚗 ", "Puck")
+        val keyOrus = com.example.data.audio.UnifiedPuckVoiceEngine.computeTextCacheKey("انتبه، كاميرا سرعة 100", "Orus")
         assertEquals(key1, key2)
+        assertTrue(key1 != keyOrus)
 
         // 4. WAV wrapping & preparePlayableAudioBytes handle raw PCM (audio/L16 and headerless audio/wav) cleanly for MediaPlayer
         val samplePcm = ByteArray(128) { (it * 3).toByte() }

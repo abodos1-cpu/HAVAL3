@@ -275,6 +275,7 @@ fun CustomizationScreen(
     onToggleSmartTips: (Boolean) -> Unit = {},
     onToggleSmartAiAuto: (Boolean) -> Unit = {},
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit = {},
+    onSelectSmartAdvisorVoice: (String) -> Unit = {},
     lastPuckVoiceStatusAr: String = "",
     onTestSmartAdvisorPuckVoice: () -> Unit = {},
     onSmartIntervalChange: (Int) -> Unit = {},
@@ -901,6 +902,7 @@ fun CustomizationScreen(
                     onToggleSmartTips = onToggleSmartTips,
                     onToggleSmartAiAuto = onToggleSmartAiAuto,
                     onToggleSmartAdvisorVoiceReply = onToggleSmartAdvisorVoiceReply,
+                    onSelectSmartAdvisorVoice = onSelectSmartAdvisorVoice,
                     lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
                     onTestSmartAdvisorPuckVoice = onTestSmartAdvisorPuckVoice,
                     onSmartIntervalChange = onSmartIntervalChange
@@ -3642,6 +3644,7 @@ private fun SmartCoachAndVinSettingsCard(
     onToggleSmartTips: (Boolean) -> Unit,
     onToggleSmartAiAuto: (Boolean) -> Unit,
     onToggleSmartAdvisorVoiceReply: (Boolean) -> Unit,
+    onSelectSmartAdvisorVoice: (String) -> Unit,
     lastPuckVoiceStatusAr: String,
     onTestSmartAdvisorPuckVoice: () -> Unit,
     onSmartIntervalChange: (Int) -> Unit
@@ -3843,6 +3846,8 @@ private fun SmartCoachAndVinSettingsCard(
                 )
             }
 
+            val activeVoiceOption = com.example.data.audio.AdvisorVoiceOption.fromName(settings.smartAdvisorVoiceName)
+
             Surface(
                 color = CockpitCardElevated,
                 shape = RoundedCornerShape(14.dp),
@@ -3851,8 +3856,61 @@ private fun SmartCoachAndVinSettingsCard(
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "نبرة صوت المستشار (لهجة سعودية نجدية)",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = textColors.heading
+                        )
+                        Text(
+                            text = "اختر النبرة الأنسب لك بين Puck الافتراضي أو Orus و Charon لنبرة رجالية أرزن",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = textColors.secondary
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        com.example.data.audio.AdvisorVoiceOption.entries.forEach { option ->
+                            val selected = option == activeVoiceOption
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { onSelectSmartAdvisorVoice(option.voiceName) },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) accent.primary.copy(alpha = 0.22f) else CockpitCard,
+                                    contentColor = if (selected) accent.primary else textColors.primary
+                                ),
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent.primary else CockpitOutline
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_advisor_voice_${option.voiceName.lowercase()}")
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = option.labelAr,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = option.subtitleAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) accent.primary else textColors.secondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Button(
                         onClick = onTestSmartAdvisorPuckVoice,
                         colors = ButtonDefaults.buttonColors(
@@ -3868,12 +3926,12 @@ private fun SmartCoachAndVinSettingsCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.RecordVoiceOver,
-                            contentDescription = "اختبار صوت المستشار (Puck)",
+                            contentDescription = "اختبار صوت المستشار (${activeVoiceOption.voiceName})",
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "اختبار صوت المستشار (Puck)",
+                            text = "اختبار صوت المستشار (${activeVoiceOption.voiceName})",
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -3886,7 +3944,7 @@ private fun SmartCoachAndVinSettingsCard(
                     }
                     Text(
                         text = lastPuckVoiceStatusAr.ifBlank {
-                            "الحالة: جاهز للاختبار — يستخدم Firebase AI (Puck) عبر قناة الوسائط"
+                            "الحالة: جاهز للاختبار — يستخدم ${activeVoiceOption.voiceName} (gemini-3.8-flash-tts • ar-SA)"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = voiceStatusColor,

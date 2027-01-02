@@ -1072,6 +1072,14 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                     handsFreeController.setWakeWordEnabled(enabled)
                 }
         }
+        viewModelScope.launch(Dispatchers.Default) {
+            prefsRepo.settingsFlow
+                .map { it.smartAdvisorVoiceName }
+                .distinctUntilChanged()
+                .collect { voiceName ->
+                    unifiedPuckVoiceEngine.setVoiceName(voiceName)
+                }
+        }
     }
 
     private fun observeInclinometer3DCalibration() {
@@ -3235,10 +3243,15 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
 
     fun testSmartAdvisorPuckVoice() {
         unifiedPuckVoiceEngine.speak(
-            textAr = "مرحباً بك، صوت المستشار الذكي يعمل الآن بنجاح",
+            textAr = "هلا والله يا أبو سطام، أبشر صوت المستشار جاهز وشغّال معك بأفضل حال، دربك خضر بإذن الله.",
             priority = PuckSpeechPriority.ADVISOR,
             allowOverAthkar = true
         )
+    }
+
+    fun setSmartAdvisorVoiceName(voiceName: String) {
+        unifiedPuckVoiceEngine.setVoiceName(voiceName)
+        viewModelScope.launch { prefsRepo.setSmartAdvisorVoiceName(voiceName) }
     }
 
     fun setSmartTipsEnabled(enabled: Boolean) {

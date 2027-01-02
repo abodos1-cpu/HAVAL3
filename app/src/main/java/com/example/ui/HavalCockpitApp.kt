@@ -1797,6 +1797,7 @@ private fun CockpitCustomizationTabHost(
         onToggleSmartTips = viewModel::setSmartTipsEnabled,
         onToggleSmartAiAuto = viewModel::setSmartTipsAiAutoEnabled,
         onToggleSmartAdvisorVoiceReply = viewModel::setSmartAdvisorVoiceReplyEnabled,
+        onSelectSmartAdvisorVoice = viewModel::setSmartAdvisorVoiceName,
         lastPuckVoiceStatusAr = lastPuckVoiceStatusAr,
         onTestSmartAdvisorPuckVoice = viewModel::testSmartAdvisorPuckVoice,
         onSmartIntervalChange = viewModel::setSmartTipsAutoIntervalMinutes,

@@ -29,6 +29,11 @@ class AdvisorVoiceEngine(
 
     val isSpeaking: StateFlow<Boolean> = unifiedEngine.isSpeaking
     val lastVoiceStatusAr: StateFlow<String> = unifiedEngine.lastVoiceStatusAr
+    val selectedVoiceOption: StateFlow<AdvisorVoiceOption> = unifiedEngine.selectedVoiceOption
+
+    fun setVoiceName(voiceName: String) {
+        unifiedEngine.setVoiceName(voiceName)
+    }
 
     fun playBundledClip(
         clip: PuckVoiceClip,
@@ -116,8 +121,11 @@ class AdvisorVoiceEngine(
         internal fun buildPuckTtsPrompt(arabicText: String): String =
             UnifiedPuckVoiceEngine.buildPuckTtsPrompt(arabicText)
 
-        internal fun computeTextCacheKey(text: String): String =
-            UnifiedPuckVoiceEngine.computeTextCacheKey(text)
+        internal fun computeTextCacheKey(
+            text: String,
+            voiceName: String = UnifiedPuckVoiceEngine.LOCKED_VOICE_NAME
+        ): String =
+            UnifiedPuckVoiceEngine.computeTextCacheKey(text, voiceName)
 
         internal fun findCachedAudioFile(dir: File, cacheKey: String): File? =
             UnifiedPuckVoiceEngine.findCachedAudioFile(dir, cacheKey)

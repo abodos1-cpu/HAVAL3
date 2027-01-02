@@ -602,6 +602,7 @@ data class CockpitSettings(
     val btTiltLastDeviceName: String = "",
     val btTiltLastDeviceIsBle: Boolean = false,
     val smartAdvisorVoiceReplyEnabled: Boolean = true,
+    val smartAdvisorVoiceName: String = "Puck",
     val lastMorningBriefingEpochDay: Long = 0L,
     val lastAdvisorSessionMillis: Long = 0L,
     val campLatitude: Double? = null,
@@ -839,6 +840,7 @@ class CockpitPreferencesRepository(private val context: Context) {
         val BT_TILT_LAST_NAME = stringPreferencesKey("bt_tilt_last_name")
         val BT_TILT_LAST_IS_BLE = booleanPreferencesKey("bt_tilt_last_is_ble")
         val SMART_ADVISOR_VOICE_REPLY_ENABLED = booleanPreferencesKey("smart_advisor_voice_reply_enabled")
+        val SMART_ADVISOR_VOICE_NAME = stringPreferencesKey("smart_advisor_voice_name")
         val LAST_MORNING_BRIEFING_EPOCH_DAY = longPreferencesKey("last_morning_briefing_epoch_day")
         val LAST_ADVISOR_SESSION_MILLIS = longPreferencesKey("last_advisor_session_millis")
         val OFFROAD_WAYPOINTS_JSON = stringPreferencesKey("offroad_waypoints_json")
@@ -1166,6 +1168,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             btTiltLastDeviceName = prefs[Keys.BT_TILT_LAST_NAME].orEmpty().trim().take(64),
             btTiltLastDeviceIsBle = prefs[Keys.BT_TILT_LAST_IS_BLE] ?: false,
             smartAdvisorVoiceReplyEnabled = prefs[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] ?: true,
+            smartAdvisorVoiceName = normalizeSmartAdvisorVoiceName(prefs[Keys.SMART_ADVISOR_VOICE_NAME]),
             lastMorningBriefingEpochDay = (prefs[Keys.LAST_MORNING_BRIEFING_EPOCH_DAY] ?: 0L).coerceAtLeast(0L),
             lastAdvisorSessionMillis = (prefs[Keys.LAST_ADVISOR_SESSION_MILLIS] ?: 0L).coerceAtLeast(0L),
             campLatitude = prefs[Keys.CAMP_LATITUDE]?.takeIf {
@@ -2688,6 +2691,7 @@ class CockpitPreferencesRepository(private val context: Context) {
             prefs[Keys.INTERACTIVE_TOUR_COMPLETED] = restored.interactiveTourCompleted
             prefs[Keys.HELP_INQUIRY_BADGE_ENABLED] = restored.helpInquiryBadgeEnabled
             prefs[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] = restored.smartAdvisorVoiceReplyEnabled
+            prefs[Keys.SMART_ADVISOR_VOICE_NAME] = normalizeSmartAdvisorVoiceName(restored.smartAdvisorVoiceName)
             prefs[Keys.CACHED_TCU_HEADER] = restored.cachedTcuHeader.trim().uppercase().take(8)
             prefs[Keys.CACHED_TCU_RX_FILTER] = restored.cachedTcuRxFilter.trim().uppercase().take(8)
             prefs[Keys.CACHED_TCU_PID] = restored.cachedTcuPid.trim().uppercase().take(12)
@@ -2701,6 +2705,17 @@ class CockpitPreferencesRepository(private val context: Context) {
 
     suspend fun setSmartAdvisorVoiceReplyEnabled(enabled: Boolean) {
         updatePrefs { it[Keys.SMART_ADVISOR_VOICE_REPLY_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartAdvisorVoiceName(voiceName: String) {
+        val normalized = normalizeSmartAdvisorVoiceName(voiceName)
+        updatePrefs { it[Keys.SMART_ADVISOR_VOICE_NAME] = normalized }
+    }
+
+    private fun normalizeSmartAdvisorVoiceName(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "orus" -> "Orus"
+        "charon" -> "Charon"
+        else -> "Puck"
     }
 
     suspend fun markMorningBriefingShown(epochDay: Long, nowMillis: Long) {
