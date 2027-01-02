@@ -4525,11 +4525,12 @@ class ExampleUnitTest {
         assertEquals(8_000L, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_REQUEST_TIMEOUT_MS)
         assertEquals(2, com.example.data.audio.UnifiedPuckVoiceEngine.TTS_MAX_ATTEMPTS)
 
-        // 2. Fast Smart Advisor models & Gemini TTS Puck model via Firebase AI Logic
-        assertEquals("gemini-2.5-flash", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
-        assertEquals("gemini-2.5-flash-lite", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
-        assertEquals("gemini-2.5-flash-preview-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
-        assertEquals("gemini-3.1-flash-tts-preview", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
+        // 2. Fast Smart Advisor models & Gemini 3.8 TTS Puck models via Firebase AI Logic
+        assertEquals("gemini-3.5-flash-lite", com.example.data.ai.FAST_PRIMARY_MODEL_NAME)
+        assertEquals("gemini-3.8-flash", com.example.data.ai.FLASH_FALLBACK_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-lite-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_MODEL_NAME)
+        assertEquals("gemini-3.8-flash-tts", com.example.data.audio.UnifiedPuckVoiceEngine.GEMINI_TTS_FALLBACK_MODEL_NAME)
+        assertTrue(com.example.data.preferences.CockpitSettings().smartAdvisorVoiceReplyEnabled)
 
         // 3. Markdown symbols (*, #, _, `) and emojis are completely stripped before TTS & cache hashing
         val dirty = "🚗 **انتبه** #حرارة_القير! 🌡️ https://example.com/a — خفف السرعة `فوراً` ✅"
@@ -4780,7 +4781,7 @@ class ExampleUnitTest {
 
     @Test
     fun universalManualTpmsDiscoveryAndFormulaMatcherWork() {
-        // 1. BoundTpmsProfile serialization & deserialization
+        // 1. BoundTpmsProfile serialization & deserialization (including rxHeader + legacy 6-field fallback)
         val profile = com.example.data.telemetry.BoundTpmsProfile(
             txHeader = "76C",
             pid = "220101",
@@ -4788,46 +4789,62 @@ class ExampleUnitTest {
             payloadStartOffset = 2,
             strideBytes = 4,
             requiresSession1003 = true,
-            vinKey = "LGWFF6A58NH123456"
+            vinKey = "LGWFF6A58NH123456",
+            rxHeader = "7AC"
         )
         val rawSerialized = com.example.data.telemetry.serializeBoundTpmsProfile(profile)
+        assertTrue(rawSerialized.endsWith("|7AC"))
         val restored = com.example.data.telemetry.deserializeBoundTpmsProfile(rawSerialized, "LGWFF6A58NH123456")
         assertNotNull(restored)
         assertEquals("76C", restored!!.txHeader)
+        assertEquals("7AC", restored.rxHeader)
         assertEquals("220101", restored.pid)
         assertEquals(com.example.data.telemetry.TpmsScaleFormula.KPA_X1_373, restored.formula)
         assertEquals(2, restored.payloadStartOffset)
         assertEquals(4, restored.strideBytes)
         assertTrue(restored.requiresSession1003)
+        val legacyRestored = com.example.data.telemetry.deserializeBoundTpmsProfile(
+            "76C|220101|KPA_X1_373|2|4|1",
+            "LGWFF6A58NH123456"
+        )
+        assertNotNull(legacyRestored)
+        assertEquals("7AC", legacyRestored!!.rxHeader)
         assertNull(com.example.data.telemetry.deserializeBoundTpmsProfile("bad|data", "default"))
 
-        // 2. Multi-brand ping-first TX header ordering
-        val havalHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+        // Compact & spaced 3E00 TesterPresent replies (live Car Scanner log: 7AC027E00)
+        assertTrue(com.example.data.telemetry.isPositiveTpms76cTesterPresent("7AC027E00"))
+        assertTrue(com.example.data.telemetry.isPositiveTpms76cTesterPresent("7AC 02 7E 00"))
+        assertFalse(com.example.data.telemetry.isPositiveTpms76cTesterPresent("NO DATA"))
+
+        // 2. Multi-brand ping-first explicit (TX, RX) pair ordering
+        val havalPairs = com.example.data.telemetry.buildOrderedTpmsEcuPairs(
             com.example.data.telemetry.VehicleGearboxBrandProfile.HAVAL_GWM
         )
-        assertEquals("76C", havalHeaders.first())
-        assertEquals(7, havalHeaders.size)
+        assertEquals(com.example.data.telemetry.TpmsEcuPair("76C", "7AC"), havalPairs.first())
+        assertEquals(7, havalPairs.size)
+        assertTrue(havalPairs.contains(com.example.data.telemetry.TpmsEcuPair("740", "748")))
+        assertTrue(havalPairs.contains(com.example.data.telemetry.TpmsEcuPair("760", "768")))
 
-        val hyundaiHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+        val hyundaiPairs = com.example.data.telemetry.buildOrderedTpmsEcuPairs(
             com.example.data.telemetry.VehicleGearboxBrandProfile.HYUNDAI_KIA
         )
-        assertEquals("7A0", hyundaiHeaders.first())
+        assertEquals(com.example.data.telemetry.TpmsEcuPair("7A0", "7A8"), hyundaiPairs.first())
 
-        val fordHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+        val fordPairs = com.example.data.telemetry.buildOrderedTpmsEcuPairs(
             com.example.data.telemetry.VehicleGearboxBrandProfile.FORD_GM_GENERIC,
             vin = "1FM5K8D89HGA12345"
         )
-        assertEquals("726", fordHeaders.first())
+        assertEquals(com.example.data.telemetry.TpmsEcuPair("726", "72E"), fordPairs.first())
 
-        val nissanHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+        val nissanPairs = com.example.data.telemetry.buildOrderedTpmsEcuPairs(
             com.example.data.telemetry.VehicleGearboxBrandProfile.NISSAN_INFINITI
         )
-        assertEquals("745", nissanHeaders.first())
+        assertEquals(com.example.data.telemetry.TpmsEcuPair("745", "765"), nissanPairs.first())
 
-        val toyotaHeaders = com.example.data.telemetry.buildOrderedTpmsTxHeaders(
+        val toyotaPairs = com.example.data.telemetry.buildOrderedTpmsEcuPairs(
             com.example.data.telemetry.VehicleGearboxBrandProfile.TOYOTA_LEXUS
         )
-        assertEquals("750", toyotaHeaders.first())
+        assertEquals(com.example.data.telemetry.TpmsEcuPair("750", "758"), toyotaPairs.first())
 
         // 3. Focused UDS probe counts (240 default + 80 extended)
         val defaultProbes = com.example.data.telemetry.buildUniversalTpmsDefaultProbes()

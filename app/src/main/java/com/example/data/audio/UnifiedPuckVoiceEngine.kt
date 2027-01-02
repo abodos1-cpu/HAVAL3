@@ -88,8 +88,8 @@ enum class PuckSpeechPriority(val level: Int) {
  *    alerts, warnings, and phrases immediately via [MediaPlayer] on [AudioAttributes.USAGE_MEDIA],
  *    which plays loudly and reliably on Android AI Boxes (identical to Athkar playback).
  * 3. Uncached phrases online synthesize via `Firebase.ai(backend = GenerativeBackend.googleAI())`
- *    targeting `gemini-2.5-flash-preview-tts` (`ResponseModality.AUDIO`, `Voice("Puck")`) with
- *    automatic fallback to `gemini-3.1-flash-tts-preview` if unavailable.
+ *    targeting `gemini-3.8-flash-lite-tts` (`ResponseModality.AUDIO`, `Voice("Puck")`) with
+ *    automatic fallback to `gemini-3.8-flash-tts` if unavailable.
  * 4. Raw 24 kHz 16-bit mono PCM (`audio/L16` or headerless PCM) is always wrapped in a valid
  *    44-byte RIFF/WAVE header before writing to `<sha256>.wav`.
  * 5. Strict single-queue serialization via [Mutex], proper transient ducking via
@@ -160,10 +160,7 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
             modelName = GEMINI_TTS_FALLBACK_MODEL_NAME,
             generationConfig = generationConfig {
                 responseModalities = listOf(ResponseModality.AUDIO)
-                speechConfig = SpeechConfig(
-                    voice = Voice(LOCKED_VOICE_NAME),
-                    languageCode = LOCKED_LANGUAGE_CODE
-                )
+                speechConfig = SpeechConfig(voice = Voice(LOCKED_VOICE_NAME))
             }
         )
     }
@@ -907,8 +904,8 @@ class UnifiedPuckVoiceEngine private constructor(context: Context) {
     companion object {
         const val LOCKED_VOICE_NAME = "Puck"
         const val LOCKED_LANGUAGE_CODE = "ar-SA"
-        const val GEMINI_TTS_MODEL_NAME = "gemini-2.5-flash-preview-tts"
-        const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.1-flash-tts-preview"
+        const val GEMINI_TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts"
+        const val GEMINI_TTS_FALLBACK_MODEL_NAME = "gemini-3.8-flash-tts"
         const val DEFAULT_SAMPLE_RATE_HZ = 24_000
         const val PUCK_TTS_CACHE_DIR_NAME = "puck_tts_cache"
         const val PUCK_TTS_CACHE_MAX_BYTES = 30L * 1024L * 1024L // 30 MB LRU cap

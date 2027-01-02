@@ -2996,7 +2996,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = parsed,
                             refreshedAtMillis = refreshedAt,
-                            modelUsed = modelUsed.ifBlank { "gemini-2.5-flash" }
+                            modelUsed = modelUsed.ifBlank { "gemini-3.5-flash-lite" }
                         )
                     }
                 }
@@ -3095,7 +3095,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
                         periodicTipsStateFlow.value = PeriodicTipsUiState.Success(
                             items = refreshedPeriodicTipsFlow.value,
                             refreshedAtMillis = settings.periodicTipsLastRefreshMillis,
-                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-2.5-flash" }
+                            modelUsed = settings.periodicTipsModelUsed.ifBlank { "gemini-3.5-flash-lite" }
                         )
                     }
                     // On silent background startup refresh, retry once automatically after 45s if server was briefly overloaded

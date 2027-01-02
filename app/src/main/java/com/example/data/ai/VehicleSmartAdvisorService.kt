@@ -21,6 +21,7 @@ import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
@@ -49,8 +50,8 @@ private const val RETRY_BACKOFF_MS = 400L
 private const val FAST_CHAT_TIMEOUT_MS = 9_500L
 private const val FAST_CHAT_FALLBACK_TIMEOUT_MS = 12_000L
 private const val MAX_FAST_CHAT_HISTORY_MESSAGES = 10
-internal const val FAST_PRIMARY_MODEL_NAME = "gemini-2.5-flash"
-internal const val FLASH_FALLBACK_MODEL_NAME = "gemini-2.5-flash-lite"
+internal const val FAST_PRIMARY_MODEL_NAME = "gemini-3.5-flash-lite"
+internal const val FLASH_FALLBACK_MODEL_NAME = "gemini-3.8-flash"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -260,28 +261,28 @@ class VehicleSmartAdvisorService(
 
     private fun googleAi() = Firebase.ai(backend = GenerativeBackend.googleAI())
 
-    private fun buildGenerationConfig() = generationConfig {
+    private fun buildGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = adviceSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingBudget = 0
+            thinkingLevel = level
         }
     }
 
-    private fun buildSpecsGenerationConfig() = generationConfig {
+    private fun buildSpecsGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = specsReportSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingBudget = 0
+            thinkingLevel = level
         }
     }
 
     private val primaryModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildGenerationConfig(),
+            generationConfig = buildGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -289,7 +290,7 @@ class VehicleSmartAdvisorService(
     private val fallbackModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildGenerationConfig(),
+            generationConfig = buildGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -305,19 +306,19 @@ class VehicleSmartAdvisorService(
         )
     }
 
-    private fun buildDtcExplainGenerationConfig() = generationConfig {
+    private fun buildDtcExplainGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = dtcExplainSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingBudget = 0
+            thinkingLevel = level
         }
     }
 
     private val primarySpecsModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildSpecsGenerationConfig(),
+            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -325,24 +326,24 @@ class VehicleSmartAdvisorService(
     private val fallbackSpecsModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildSpecsGenerationConfig(),
+            generationConfig = buildSpecsGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
 
-    private fun buildPeriodicTipsGenerationConfig() = generationConfig {
+    private fun buildPeriodicTipsGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = periodicTipsBatchSchema
         maxOutputTokens = 8192
         thinkingConfig = thinkingConfig {
-            thinkingBudget = 0
+            thinkingLevel = level
         }
     }
 
     private val primaryDtcModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildDtcExplainGenerationConfig(),
+            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -350,7 +351,7 @@ class VehicleSmartAdvisorService(
     private val fallbackDtcModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildDtcExplainGenerationConfig(),
+            generationConfig = buildDtcExplainGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -358,7 +359,7 @@ class VehicleSmartAdvisorService(
     private val primaryPeriodicTipsModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildPeriodicTipsGenerationConfig(),
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -366,24 +367,24 @@ class VehicleSmartAdvisorService(
     private val fallbackPeriodicTipsModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildPeriodicTipsGenerationConfig(),
+            generationConfig = buildPeriodicTipsGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
 
-    private fun buildCopilotCommandGenerationConfig() = generationConfig {
+    private fun buildCopilotCommandGenerationConfig(level: ThinkingLevel) = generationConfig {
         responseMimeType = "application/json"
         responseSchema = copilotCommandSchema
         maxOutputTokens = 4096
         thinkingConfig = thinkingConfig {
-            thinkingBudget = 0
+            thinkingLevel = level
         }
     }
 
     private val primaryCopilotModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FAST_PRIMARY_MODEL_NAME,
-            generationConfig = buildCopilotCommandGenerationConfig(),
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.MINIMAL),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -391,7 +392,7 @@ class VehicleSmartAdvisorService(
     private val fallbackCopilotModel: GenerativeModel by lazy {
         googleAi().generativeModel(
             modelName = FLASH_FALLBACK_MODEL_NAME,
-            generationConfig = buildCopilotCommandGenerationConfig(),
+            generationConfig = buildCopilotCommandGenerationConfig(ThinkingLevel.LOW),
             systemInstruction = sharedSystemInstruction
         )
     }
@@ -410,8 +411,9 @@ class VehicleSmartAdvisorService(
 
     /**
      * Ultra-low-latency plain-text Saudi-dialect voice chat & function-calling model.
-     * Uses gemini-2.5-flash with thinkingBudget = 0, maxOutputTokens = 300,
-     * and NO responseMimeType = "application/json" for ~1-2s spoken streaming replies.
+     * Uses gemini-3.5-flash-lite with ThinkingLevel.MINIMAL (and gemini-3.8-flash with
+     * ThinkingLevel.LOW fallback), maxOutputTokens = 300, and NO responseMimeType = "application/json"
+     * for ~1-2s spoken streaming replies.
      */
     private val fastChatModel: GenerativeModel by lazy {
         googleAi().generativeModel(
@@ -419,7 +421,7 @@ class VehicleSmartAdvisorService(
             generationConfig = generationConfig {
                 maxOutputTokens = 300
                 thinkingConfig = thinkingConfig {
-                    thinkingBudget = 0
+                    thinkingLevel = ThinkingLevel.MINIMAL
                 }
             },
             systemInstruction = fastChatSystemInstruction,
@@ -433,7 +435,7 @@ class VehicleSmartAdvisorService(
             generationConfig = generationConfig {
                 maxOutputTokens = 320
                 thinkingConfig = thinkingConfig {
-                    thinkingBudget = 0
+                    thinkingLevel = ThinkingLevel.LOW
                 }
             },
             systemInstruction = fastChatSystemInstruction,
@@ -458,7 +460,11 @@ class VehicleSmartAdvisorService(
             fastChatHistory.addLast(content("user") { text(cleanUser) })
             fastChatHistory.addLast(content("model") { text(cleanReply) })
             while (fastChatHistory.size > MAX_FAST_CHAT_HISTORY_MESSAGES) {
+                // Pop completed user+model pairs so history always starts with a user turn
                 fastChatHistory.removeFirst()
+                if (fastChatHistory.firstOrNull()?.role == "model") {
+                    fastChatHistory.removeFirst()
+                }
             }
         }
     }
