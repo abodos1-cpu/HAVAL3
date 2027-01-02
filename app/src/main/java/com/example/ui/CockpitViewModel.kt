@@ -2238,6 +2238,12 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         tpmsDiscoveryStateFlow.value = TpmsDiscoveryUiState.Idle
     }
 
+    fun quickTestTpms220210() {
+        viewModelScope.launch(Dispatchers.IO) {
+            obd2Manager.quickTestGwm220210()
+        }
+    }
+
     fun diagnoseGearboxTempSensor() {
         gearboxDiagnosticJob?.cancel()
         gearboxDiagnosticStateFlow.value = GearboxDiagnosticUiState.Scanning

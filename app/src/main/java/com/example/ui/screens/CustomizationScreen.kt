@@ -261,6 +261,7 @@ fun CustomizationScreen(
     onDiscoverAndBindTpms: (Int) -> Unit = {},
     onSelectNextTpmsCandidate: () -> Unit = {},
     onClearBoundTpms: () -> Unit = {},
+    onQuickTestTpms220210: () -> Unit = {},
     appUpdateState: UpdateCheckState = UpdateCheckState.Idle,
     apkInstallState: ApkInstallUiState = ApkInstallUiState.Idle,
     onCheckAndInstallOneTap: () -> Unit = {},
@@ -1109,7 +1110,8 @@ fun CustomizationScreen(
                 tpmsDiscoveryState = tpmsDiscoveryState,
                 onDiscoverAndBindTpms = onDiscoverAndBindTpms,
                 onSelectNextTpmsCandidate = onSelectNextTpmsCandidate,
-                onClearBoundTpms = onClearBoundTpms
+                onClearBoundTpms = onClearBoundTpms,
+                onQuickTestTpms220210 = onQuickTestTpms220210
             )
         }
         } // end OBD2_CONNECTION

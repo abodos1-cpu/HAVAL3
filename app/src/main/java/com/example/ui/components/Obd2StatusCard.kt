@@ -110,6 +110,7 @@ fun Obd2ConnectionCard(
     onDiscoverAndBindTpms: (Int) -> Unit = {},
     onSelectNextTpmsCandidate: () -> Unit = {},
     onClearBoundTpms: () -> Unit = {},
+    onQuickTestTpms220210: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -341,7 +342,8 @@ fun Obd2ConnectionCard(
                 tpmsDiscoveryState = tpmsDiscoveryState,
                 onDiscoverAndBindTpms = onDiscoverAndBindTpms,
                 onSelectNextTpmsCandidate = onSelectNextTpmsCandidate,
-                onClearBoundTpms = onClearBoundTpms
+                onClearBoundTpms = onClearBoundTpms,
+                onQuickTestTpms220210 = onQuickTestTpms220210
             )
 
             ObdSpeedCalibrationSection(

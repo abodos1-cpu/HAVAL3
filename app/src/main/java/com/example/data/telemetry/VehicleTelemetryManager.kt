@@ -56,7 +56,8 @@ data class TireInfo(
     val id: String,
     val labelAr: String,
     val pressurePsi: Int,
-    val tempC: Int
+    val tempC: Int,
+    val pressurePsiExact: Float = pressurePsi.toFloat()
 ) {
     val isLow: Boolean get() = pressurePsi < 30
     val isCriticalLow: Boolean get() = pressurePsi <= 25
@@ -529,7 +530,8 @@ data class VehicleTelemetryState(
     val obdStatusLabelAr: String = "بدون قطعة (وضع قياسي)",
     val hasLiveEngineTemp: Boolean = false,
     val hasLiveGearboxTemp: Boolean = false,
-    val hasLiveTpms: Boolean = false
+    val hasLiveTpms: Boolean = false,
+    val isTpmsCachedFromStorage: Boolean = false
 )
 
 data class ResolvedHeadlightsResult(
@@ -1985,7 +1987,8 @@ class VehicleTelemetryManager(
                     obdStatusLabelAr = snapshot.lastErrorAr ?: snapshot.status.labelAr,
                     hasLiveEngineTemp = false,
                     hasLiveGearboxTemp = false,
-                    hasLiveTpms = false
+                    hasLiveTpms = false,
+                    isTpmsCachedFromStorage = false
                 )
             } else {
                 val tpms = snapshot.tpmsReading
@@ -2003,6 +2006,7 @@ class VehicleTelemetryManager(
                     hasLiveEngineTemp = snapshot.hasFreshEngineTemp,
                     hasLiveGearboxTemp = snapshot.hasFreshGearboxTemp,
                     hasLiveTpms = snapshot.hasFreshTpms,
+                    isTpmsCachedFromStorage = tpms?.isCachedFromStorage == true,
                     obdHeadlightsOn = latestObdHeadlightsOn,
                     obdTurnSignal = latestObdTurnSignal,
                     effectiveHeadlightsOn = resolvedLights.headlightsOn,
@@ -2024,16 +2028,32 @@ class VehicleTelemetryManager(
                         current.gear
                     },
                     frontLeftTire = if (tpms != null) {
-                        current.frontLeftTire.copy(pressurePsi = tpms.flPsi, tempC = tpms.flTempC)
+                        current.frontLeftTire.copy(
+                            pressurePsi = tpms.flPsi,
+                            tempC = tpms.flTempC,
+                            pressurePsiExact = tpms.flPsiExact
+                        )
                     } else current.frontLeftTire,
                     frontRightTire = if (tpms != null) {
-                        current.frontRightTire.copy(pressurePsi = tpms.frPsi, tempC = tpms.frTempC)
+                        current.frontRightTire.copy(
+                            pressurePsi = tpms.frPsi,
+                            tempC = tpms.frTempC,
+                            pressurePsiExact = tpms.frPsiExact
+                        )
                     } else current.frontRightTire,
                     rearLeftTire = if (tpms != null) {
-                        current.rearLeftTire.copy(pressurePsi = tpms.rlPsi, tempC = tpms.rlTempC)
+                        current.rearLeftTire.copy(
+                            pressurePsi = tpms.rlPsi,
+                            tempC = tpms.rlTempC,
+                            pressurePsiExact = tpms.rlPsiExact
+                        )
                     } else current.rearLeftTire,
                     rearRightTire = if (tpms != null) {
-                        current.rearRightTire.copy(pressurePsi = tpms.rrPsi, tempC = tpms.rrTempC)
+                        current.rearRightTire.copy(
+                            pressurePsi = tpms.rrPsi,
+                            tempC = tpms.rrTempC,
+                            pressurePsiExact = tpms.rrPsiExact
+                        )
                     } else current.rearRightTire
                 )
             }

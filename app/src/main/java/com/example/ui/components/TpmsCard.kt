@@ -113,13 +113,21 @@ fun TpmsCard(
                             color = TextPrimary
                         )
                         Text(
-                            text = if (telemetry.hasLiveTpms) {
-                                "قراءة OBD-II مباشرة • تنبيه عند $alertLowPsi وأقل"
-                            } else {
-                                "افتراضي • تنبيه مستمر عند $alertLowPsi PSI فأقل"
+                            text = when {
+                                telemetry.hasLiveTpms && telemetry.isTpmsCachedFromStorage ->
+                                    "مخزّن — يتحدث مع الحركة • تنبيه عند $alertLowPsi وأقل"
+                                telemetry.hasLiveTpms ->
+                                    "قراءة OBD-II مباشرة • تنبيه عند $alertLowPsi وأقل"
+                                else ->
+                                    "افتراضي • تنبيه مستمر عند $alertLowPsi PSI فأقل"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (anyCritical) StatusCritical else if (telemetry.hasLiveTpms) StatusOptimal else TextSecondary
+                            color = when {
+                                anyCritical -> StatusCritical
+                                telemetry.hasLiveTpms && telemetry.isTpmsCachedFromStorage -> StatusCaution
+                                telemetry.hasLiveTpms -> StatusOptimal
+                                else -> TextSecondary
+                            }
                         )
                     }
                 }
@@ -162,8 +170,18 @@ fun TpmsCard(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TireReadoutTile(tire = telemetry.frontRightTire, unit = unit, alertLowPsi = alertLowPsi)
-                    TireReadoutTile(tire = telemetry.rearRightTire, unit = unit, alertLowPsi = alertLowPsi)
+                    TireReadoutTile(
+                        tire = telemetry.frontRightTire,
+                        unit = unit,
+                        alertLowPsi = alertLowPsi,
+                        showExactDecimal = telemetry.hasLiveTpms
+                    )
+                    TireReadoutTile(
+                        tire = telemetry.rearRightTire,
+                        unit = unit,
+                        alertLowPsi = alertLowPsi,
+                        showExactDecimal = telemetry.hasLiveTpms
+                    )
                 }
 
                 // Overhead Black Haval H9 Silhouette Canvas
@@ -186,8 +204,18 @@ fun TpmsCard(
                         .fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    TireReadoutTile(tire = telemetry.frontLeftTire, unit = unit, alertLowPsi = alertLowPsi)
-                    TireReadoutTile(tire = telemetry.rearLeftTire, unit = unit, alertLowPsi = alertLowPsi)
+                    TireReadoutTile(
+                        tire = telemetry.frontLeftTire,
+                        unit = unit,
+                        alertLowPsi = alertLowPsi,
+                        showExactDecimal = telemetry.hasLiveTpms
+                    )
+                    TireReadoutTile(
+                        tire = telemetry.rearLeftTire,
+                        unit = unit,
+                        alertLowPsi = alertLowPsi,
+                        showExactDecimal = telemetry.hasLiveTpms
+                    )
                 }
             }
 
@@ -223,7 +251,8 @@ fun TpmsCard(
 private fun TireReadoutTile(
     tire: TireInfo,
     unit: TirePressureUnit,
-    alertLowPsi: Int
+    alertLowPsi: Int,
+    showExactDecimal: Boolean = false
 ) {
     val statusColor = when {
         tire.pressurePsi <= alertLowPsi -> StatusCritical
@@ -251,7 +280,11 @@ private fun TireReadoutTile(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = formatPressure(tire.pressurePsi, unit),
+                text = if (showExactDecimal) {
+                    formatExactPressure(tire.pressurePsiExact, unit)
+                } else {
+                    formatPressure(tire.pressurePsi, unit)
+                },
                 style = MaterialTheme.typography.titleLarge.copy(
                     fontFamily = ChakraPetchFontFamily,
                     fontSize = 18.sp,
@@ -381,5 +414,10 @@ private fun HavalTopDownChassis(
 
 private fun formatPressure(psi: Int, unit: TirePressureUnit): String = when (unit) {
     TirePressureUnit.PSI -> "$psi PSI"
-    TirePressureUnit.BAR -> "${String.format("%.1f", psi * 0.0689476f)} BAR"
+    TirePressureUnit.BAR -> "${String.format(java.util.Locale.US, "%.1f", psi * 0.0689476f)} BAR"
+}
+
+private fun formatExactPressure(psiExact: Float, unit: TirePressureUnit): String = when (unit) {
+    TirePressureUnit.PSI -> "${String.format(java.util.Locale.US, "%.1f", psiExact)} PSI"
+    TirePressureUnit.BAR -> "${String.format(java.util.Locale.US, "%.2f", psiExact * 0.0689476f)} BAR"
 }

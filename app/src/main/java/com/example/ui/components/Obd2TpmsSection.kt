@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -71,6 +72,7 @@ internal fun ObdTpmsDiagnosticSection(
     onDiscoverAndBindTpms: (Int) -> Unit,
     onSelectNextTpmsCandidate: () -> Unit,
     onClearBoundTpms: () -> Unit,
+    onQuickTestTpms220210: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = LocalCockpitAccent.current
@@ -87,7 +89,9 @@ internal fun ObdTpmsDiagnosticSection(
         is TpmsDiscoveryUiState.NotFound -> tpmsDiscoveryState.rawLog
         else -> obdSnapshot.tpmsDiscoveryLog
     }
+    val raw220210Line = obdSnapshot.lastTpms220210RawHex
     var copiedRawLog by remember(effectiveRawLog) { mutableStateOf(false) }
+    var copiedRaw220210 by remember(raw220210Line) { mutableStateOf(false) }
 
     Surface(
         color = CockpitCardElevated,
@@ -284,6 +288,112 @@ internal fun ObdTpmsDiagnosticSection(
                 }
             }
 
+            // Quick GWM 220210 direct diagnostic test + compact raw response line
+            Surface(
+                color = CockpitCard,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, CockpitOutline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("obd_tpms_220210_diag_box")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "قراءة هافال/GWM المباشرة (76C→7AC • 220210)",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = textColors.heading
+                            )
+                            Text(
+                                text = "تُقرأ تلقائياً كل 8 ثوانٍ بدون مسح — اضغط للتحقق الفوري من الـ 8 بايتات",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = textColors.secondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onQuickTestTpms220210,
+                            enabled = obdSnapshot.isConnected && !isScanning,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("obd_tpms_quick_test_220210_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FlashOn,
+                                contentDescription = "فحص سريع 220210",
+                                tint = accent.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "فحص سريع 220210",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = raw220210Line.ifBlank { "RAW 220210: بانتظار القراءة..." },
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = if (raw220210Line.isNotBlank()) accent.primary else textColors.secondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("obd_tpms_raw_220210_text")
+                        )
+                        if (raw220210Line.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(raw220210Line))
+                                    copiedRaw220210 = true
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, CockpitOutline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("obd_tpms_copy_raw_220210_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = "نسخ RAW 220210",
+                                    tint = textColors.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (copiedRaw220210) "تم النسخ" else "نسخ",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = textColors.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Live Progress Display
             if (tpmsDiscoveryState is TpmsDiscoveryUiState.Scanning) {
                 val prog = tpmsDiscoveryState.progress
@@ -336,20 +446,43 @@ internal fun ObdTpmsDiagnosticSection(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "تم الربط",
-                                tint = StatusOptimal,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "تم ربط الكفرات الأربع تلقائياً!",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = StatusOptimal
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "تم الربط",
+                                    tint = StatusOptimal,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "حساسات الكفرات مفعّلة!",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = StatusOptimal
+                                )
+                            }
+                            if (displayedReading?.isCachedFromStorage == true) {
+                                Surface(
+                                    color = StatusCaution.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, StatusCaution.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "مخزّن — يتحدث مع الحركة",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = StatusCaution,
+                                        modifier = Modifier
+                                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            .testTag("obd_tpms_cached_badge")
+                                    )
+                                }
+                            }
                         }
 
                         val formulaLabel = activeProfile.formula?.labelAr ?: activeProfile.scaleFormulaId
@@ -361,29 +494,37 @@ internal fun ObdTpmsDiagnosticSection(
                             color = textColors.secondary
                         )
 
-                        // 4 Live Wheel PSI Tiles
+                        // 4 Live / Cached Wheel PSI + Temp Tiles
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             TpmsWheelPsiTile(
                                 label = "أمامي يسار",
-                                psi = displayedReading?.flPsi,
+                                psiExact = displayedReading?.flPsiExact,
+                                tempC = displayedReading?.flTempC,
+                                isCached = displayedReading?.isCachedFromStorage == true,
                                 modifier = Modifier.weight(1f)
                             )
                             TpmsWheelPsiTile(
                                 label = "أمامي يمين",
-                                psi = displayedReading?.frPsi,
+                                psiExact = displayedReading?.frPsiExact,
+                                tempC = displayedReading?.frTempC,
+                                isCached = displayedReading?.isCachedFromStorage == true,
                                 modifier = Modifier.weight(1f)
                             )
                             TpmsWheelPsiTile(
                                 label = "خلفي يسار",
-                                psi = displayedReading?.rlPsi,
+                                psiExact = displayedReading?.rlPsiExact,
+                                tempC = displayedReading?.rlTempC,
+                                isCached = displayedReading?.isCachedFromStorage == true,
                                 modifier = Modifier.weight(1f)
                             )
                             TpmsWheelPsiTile(
                                 label = "خلفي يمين",
-                                psi = displayedReading?.rrPsi,
+                                psiExact = displayedReading?.rrPsiExact,
+                                tempC = displayedReading?.rrTempC,
+                                isCached = displayedReading?.isCachedFromStorage == true,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -551,16 +692,23 @@ internal fun ObdTpmsDiagnosticSection(
 @Composable
 private fun TpmsWheelPsiTile(
     label: String,
-    psi: Int?,
+    psiExact: Float?,
+    tempC: Int? = null,
+    isCached: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val textColors = LocalCockpitTextColors.current
+    val valueTint = when {
+        psiExact == null -> textColors.secondary
+        isCached -> StatusCaution
+        else -> StatusOptimal
+    }
     Surface(
         color = CockpitCard,
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(
             1.dp,
-            if (psi != null) StatusOptimal.copy(alpha = 0.45f) else CockpitOutline
+            if (psiExact != null) valueTint.copy(alpha = 0.45f) else CockpitOutline
         ),
         modifier = modifier
     ) {
@@ -579,17 +727,19 @@ private fun TpmsWheelPsiTile(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (psi != null) "$psi" else "--",
+                text = if (psiExact != null) String.format(java.util.Locale.US, "%.1f", psiExact) else "--",
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.ExtraBold,
                     fontFeatureSettings = "tnum"
                 ),
-                color = if (psi != null) StatusOptimal else textColors.secondary
+                color = valueTint
             )
             Text(
-                text = "PSI",
+                text = if (tempC != null) "PSI • ${tempC}°C" else "PSI",
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                color = textColors.secondary
+                color = textColors.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

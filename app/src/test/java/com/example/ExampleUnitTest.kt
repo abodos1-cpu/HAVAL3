@@ -5167,6 +5167,82 @@ class ExampleUnitTest {
         )
         assertEquals(topB.reading, redecodedB)
     }
+
+    @Test
+    fun builtInHavalGwm220210TpmsDecodingCachingAndDiagnosticsWork() {
+        // 1. Built-in GWM profile uses 76C -> 7AC, PID 220210, no 1003 session
+        val builtIn = com.example.data.telemetry.builtInHavalGwmTpmsProfile("LGWFF6A58NH123456")
+        assertEquals("76C", builtIn.txHeader)
+        assertEquals("7AC", builtIn.rxHeader)
+        assertEquals("220210", builtIn.pid)
+        assertFalse(builtIn.requiresSession1003)
+        assertTrue(com.example.data.telemetry.isBuiltInGwm220210Profile(builtIn))
+
+        // 2. ISO-TP multi-frame reassembly of 7AC 10 0B 62 02 10 [8 bytes] + 7AC 21 [...]
+        // FL: 0x98 (152 -> 152*0.2 - 0.22 = 30.18 -> 30.2 PSI), temp 0x52 (82 - 50 = 32°C)
+        // FR: 0x9E (158 -> 158*0.2 - 0.22 = 31.38 -> 31.4 PSI), temp 0x53 (83 - 50 = 33°C)
+        // RL: 0xA9 (169 -> 169*0.2 - 0.22 = 33.58 -> 33.6 PSI), temp 0x50 (80 - 50 = 30°C)
+        // RR: 0xAF (175 -> 175*0.2 - 0.22 = 34.78 -> 34.8 PSI), temp 0x20 (32 - 50 = -18 < -15 -> 32 - 40 = -8°C)
+        val rawMultiFrame = "7AC100B62021098529E\r\n7AC2153A950AF200000\r\n>"
+        val payload = com.example.data.telemetry.extractTpms76cPositivePayload(rawMultiFrame, "220210")
+        assertNotNull("Expected 620210 ISO-TP payload", payload)
+        assertTrue(payload!!.size >= 8)
+
+        val liveReading = com.example.data.telemetry.decodeGwm220210TpmsPayload(payload)
+        assertNotNull(liveReading)
+        assertFalse(liveReading!!.isCachedFromStorage)
+        assertEquals(30.2f, liveReading.flPsiExact, 0.01f)
+        assertEquals(31.4f, liveReading.frPsiExact, 0.01f)
+        assertEquals(33.6f, liveReading.rlPsiExact, 0.01f)
+        assertEquals(34.8f, liveReading.rrPsiExact, 0.01f)
+        assertEquals(30, liveReading.flPsi)
+        assertEquals(31, liveReading.frPsi)
+        assertEquals(34, liveReading.rlPsi)
+        assertEquals(35, liveReading.rrPsi)
+        assertEquals(32, liveReading.flTempC)
+        assertEquals(33, liveReading.frTempC)
+        assertEquals(30, liveReading.rlTempC)
+        assertEquals(-8, liveReading.rrTempC)
+
+        // 3. Raw diagnostic line formatting
+        val diagLine = com.example.data.telemetry.formatGwm220210RawDiagnosticLine(rawMultiFrame, payload)
+        assertTrue(diagLine.startsWith("RAW 220210: 98 52 9E 53 A9 50 AF 20"))
+        assertEquals("RAW 220210: NO DATA", com.example.data.telemetry.formatGwm220210RawDiagnosticLine("NO DATA\r\n>", null))
+
+        // 4. Parked car (all 0xFF) preserves cached reading with isCachedFromStorage = true
+        val parkedAllFf = List(8) { 0xFF }
+        val parkedResult = com.example.data.telemetry.decodeGwm220210TpmsPayload(parkedAllFf, previousCached = liveReading)
+        assertNotNull(parkedResult)
+        assertTrue(parkedResult!!.isCachedFromStorage)
+        assertEquals(30.2f, parkedResult.flPsiExact, 0.01f)
+        assertEquals(34.8f, parkedResult.rrPsiExact, 0.01f)
+        assertEquals(32, parkedResult.flTempC)
+        assertFalse(com.example.data.telemetry.hasAnyLiveGwm220210Wheel(parkedAllFf))
+
+        // 5. Partial wake-up (FL wakes up at 0xAA = 33.8 PSI / 0x55 = 35°C, others still 0xFF)
+        val partialWake = listOf(0xAA, 0x55, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF)
+        val merged = com.example.data.telemetry.decodeGwm220210TpmsPayload(partialWake, previousCached = liveReading)
+        assertNotNull(merged)
+        assertTrue(merged!!.isCachedFromStorage) // 3 wheels still cached
+        assertEquals(33.8f, merged.flPsiExact, 0.01f)
+        assertEquals(35, merged.flTempC)
+        assertEquals(31.4f, merged.frPsiExact, 0.01f)
+        assertEquals(33.6f, merged.rlPsiExact, 0.01f)
+        assertEquals(34.8f, merged.rrPsiExact, 0.01f)
+        assertTrue(com.example.data.telemetry.hasAnyLiveGwm220210Wheel(partialWake))
+
+        // 6. SharedPreferences cache serialization round-trip preserves 1-decimal PSI + temps
+        val serialized = com.example.data.telemetry.serializeCachedTpmsReading(liveReading)
+        val restored = com.example.data.telemetry.deserializeCachedTpmsReading(serialized)
+        assertNotNull(restored)
+        assertTrue(restored!!.isCachedFromStorage)
+        assertEquals(30.2f, restored.flPsiExact, 0.01f)
+        assertEquals(31.4f, restored.frPsiExact, 0.01f)
+        assertEquals(33.6f, restored.rlPsiExact, 0.01f)
+        assertEquals(34.8f, restored.rrPsiExact, 0.01f)
+        assertEquals(32, restored.flTempC)
+        assertEquals(-8, restored.rrTempC)
+    }
 }
 
 

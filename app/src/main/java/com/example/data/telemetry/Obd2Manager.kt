@@ -89,7 +89,12 @@ data class TpmsQuadReading(
     val flTempC: Int = 32,
     val frTempC: Int = 32,
     val rlTempC: Int = 32,
-    val rrTempC: Int = 32
+    val rrTempC: Int = 32,
+    val flPsiExact: Float = flPsi.toFloat(),
+    val frPsiExact: Float = frPsi.toFloat(),
+    val rlPsiExact: Float = rlPsi.toFloat(),
+    val rrPsiExact: Float = rrPsi.toFloat(),
+    val isCachedFromStorage: Boolean = false
 )
 
 data class TcuCanTarget(
@@ -188,6 +193,7 @@ const val HAVAL_H9_PRIMARY_TCU_HEADER = "7E1"
 const val HAVAL_H9_PRIMARY_TCU_PID = "220109"
 const val HAVAL_H9_TPMS_TX_HEADER = "76C"
 const val HAVAL_H9_TPMS_RX_HEADER = "7AC"
+const val HAVAL_H9_TPMS_LIVE_PID = "220210"
 const val HAVAL_H9_IPC_TX_HEADER = "766"
 const val HAVAL_H9_IPC_RX_HEADER = "7A6"
 const val PREFS_OBD_TPMS_76C_NAME = "haval_obd_tpms_prefs"
@@ -198,6 +204,7 @@ const val PREF_KEY_LAST_WORKING_ADDRESS = "last_working_obd_address"
 const val PREF_KEY_LAST_WORKING_TRANSPORT = "last_working_obd_transport"
 const val PREFS_OBD_BOUND_TPMS_NAME = "haval_obd_bound_tpms_profiles"
 const val PREF_KEY_BOUND_TPMS_PREFIX = "bound_tpms_profile_"
+const val PREF_KEY_CACHED_TPMS_READING_PREFIX = "cached_tpms_reading_"
 
 enum class TpmsScaleFormula(
     val id: String,
@@ -215,7 +222,8 @@ enum class TpmsScaleFormula(
     KPA_X4_0("KPA_X4_0", "kPa × 4.0 (1 بايت)", 1),
     U16_KPA_DIV10("U16_KPA_DIV10", "kPa ÷ 10 (2 بايت)", 2),
     U16_PSI_DIV10("U16_PSI_DIV10", "PSI ÷ 10 (2 بايت)", 2),
-    U16_BAR_DIV100("U16_BAR_DIV100", "Bar ÷ 100 (2 بايت)", 2);
+    U16_BAR_DIV100("U16_BAR_DIV100", "Bar ÷ 100 (2 بايت)", 2),
+    GWM_220210("GWM_220210", "GWM 220210 (0.2×raw − 0.22 PSI)", 1);
 
     companion object {
         fun fromId(id: String?): TpmsScaleFormula? =
@@ -364,6 +372,7 @@ data class ObdLiveSnapshot(
     val lastThrottleMillis: Long = 0L,
     val lastDataMillis: Long = 0L,
     val tpmsDiscoveryLog: String = "",
+    val lastTpms220210RawHex: String = "",
     val lastErrorAr: String? = null
 ) {
     val isConnected: Boolean get() = status == ObdConnectionStatus.CONNECTED
@@ -1609,6 +1618,10 @@ fun decodeSingleTpmsPressurePsi(
 ): Int? {
     if (pos < 0 || pos + formula.byteWidth > payload.size) return null
     val psi = when (formula) {
+        TpmsScaleFormula.GWM_220210 -> {
+            val raw = payload[pos]
+            decodeGwm220210PressurePsiExact(raw)?.roundToInt() ?: return null
+        }
         TpmsScaleFormula.DIRECT_PSI -> {
             val raw = payload[pos]
             if (raw == 0x00 || raw == 0xFF) return null
@@ -1671,6 +1684,164 @@ fun decodeSingleTpmsPressurePsi(
         }
     }
     return psi.takeIf { it in 18..58 }
+}
+
+/**
+ * Built-in zero-scan Haval / GWM TPMS profile for official UDS DID `220210` on `76C -> 7AC`
+ * (no `1003` extended session required).
+ */
+fun builtInHavalGwmTpmsProfile(vin: String? = null): BoundTpmsProfile = BoundTpmsProfile(
+    txHeader = HAVAL_H9_TPMS_TX_HEADER,
+    pid = HAVAL_H9_TPMS_LIVE_PID,
+    scaleFormulaId = TpmsScaleFormula.GWM_220210.id,
+    payloadStartOffset = 0,
+    strideBytes = 2,
+    requiresSession1003 = false,
+    vinKey = normalizeTpmsVinKey(vin),
+    rxHeader = HAVAL_H9_TPMS_RX_HEADER,
+    tempOffsetC = 50
+)
+
+fun isBuiltInGwm220210Profile(profile: BoundTpmsProfile): Boolean {
+    val cleanTx = profile.txHeader.trim().uppercase(Locale.US)
+    val cleanPid = profile.pid.trim().uppercase(Locale.US)
+    return profile.scaleFormulaId.equals(TpmsScaleFormula.GWM_220210.id, ignoreCase = true) ||
+        (cleanTx == HAVAL_H9_TPMS_TX_HEADER && cleanPid == HAVAL_H9_TPMS_LIVE_PID)
+}
+
+/**
+ * Decodes a single Haval/GWM `220210` pressure byte into 1-decimal PSI (`(raw * 0.2f) - 0.22f`).
+ * Rejects `0x00`, `0xFF`, `< 0x20`, or implausible pressures outside `10.0..65.0 PSI`.
+ */
+fun decodeGwm220210PressurePsiExact(raw: Int): Float? {
+    if (raw !in 0x20..0xFE) return null
+    val exact = (((raw * 0.2f) - 0.22f) * 10f).roundToInt() / 10f
+    return exact.takeIf { it in 10.0f..65.0f }
+}
+
+/**
+ * Decodes a single Haval/GWM `220210` temperature byte in Celsius.
+ * Uses `raw - 50`, falling back to `raw - 40` if `raw - 50 < -15`, and returns [fallbackTempC]
+ * when sleeping (`0x00` / `0xFF`) or outside realistic bounds (`-20..95°C`).
+ */
+fun decodeGwm220210TempC(raw: Int, fallbackTempC: Int = 32): Int {
+    if (raw == 0x00 || raw == 0xFF) return fallbackTempC
+    val t50 = raw - 50
+    val candidate = if (t50 < -15) raw - 40 else t50
+    return if (candidate in -20..95) candidate else fallbackTempC
+}
+
+/**
+ * Decodes the 8-byte Haval/GWM `62 02 10` payload `[b0, b1, b2, b3, b4, b5, b6, b7]` where:
+ * - FL = `(b0, b1)`, FR = `(b2, b3)`, RL = `(b4, b5)`, RR = `(b6, b7)`.
+ *
+ * When the vehicle is parked and one or more RF wheel sensors return `0xFF` / `0x00`, preserves
+ * [previousCached] wheel values and sets `isCachedFromStorage = true` (OEM dashboard behavior)
+ * without ever erasing the reading or emitting an error.
+ */
+fun decodeGwm220210TpmsPayload(
+    payload: List<Int>,
+    previousCached: TpmsQuadReading? = null
+): TpmsQuadReading? {
+    if (payload.size < 8) {
+        return previousCached?.copy(isCachedFromStorage = true)
+    }
+
+    val liveFlPsi = decodeGwm220210PressurePsiExact(payload[0])
+    val liveFrPsi = decodeGwm220210PressurePsiExact(payload[2])
+    val liveRlPsi = decodeGwm220210PressurePsiExact(payload[4])
+    val liveRrPsi = decodeGwm220210PressurePsiExact(payload[6])
+
+    val liveCount = listOf(liveFlPsi, liveFrPsi, liveRlPsi, liveRrPsi).count { it != null }
+    if (liveCount == 0) {
+        return previousCached?.copy(isCachedFromStorage = true)
+    }
+
+    val flExact = liveFlPsi ?: previousCached?.flPsiExact ?: return null
+    val frExact = liveFrPsi ?: previousCached?.frPsiExact ?: return null
+    val rlExact = liveRlPsi ?: previousCached?.rlPsiExact ?: return null
+    val rrExact = liveRrPsi ?: previousCached?.rrPsiExact ?: return null
+
+    val flTemp = decodeGwm220210TempC(payload[1], previousCached?.flTempC ?: 32)
+    val frTemp = decodeGwm220210TempC(payload[3], previousCached?.frTempC ?: 32)
+    val rlTemp = decodeGwm220210TempC(payload[5], previousCached?.rlTempC ?: 32)
+    val rrTemp = decodeGwm220210TempC(payload[7], previousCached?.rrTempC ?: 32)
+
+    return TpmsQuadReading(
+        flPsi = flExact.roundToInt(),
+        frPsi = frExact.roundToInt(),
+        rlPsi = rlExact.roundToInt(),
+        rrPsi = rrExact.roundToInt(),
+        flTempC = flTemp,
+        frTempC = frTemp,
+        rlTempC = rlTemp,
+        rrTempC = rrTemp,
+        flPsiExact = flExact,
+        frPsiExact = frExact,
+        rlPsiExact = rlExact,
+        rrPsiExact = rrExact,
+        isCachedFromStorage = liveCount < 4
+    )
+}
+
+fun hasAnyLiveGwm220210Wheel(payload: List<Int>?): Boolean {
+    if (payload == null || payload.size < 8) return false
+    return decodeGwm220210PressurePsiExact(payload[0]) != null ||
+        decodeGwm220210PressurePsiExact(payload[2]) != null ||
+        decodeGwm220210PressurePsiExact(payload[4]) != null ||
+        decodeGwm220210PressurePsiExact(payload[6]) != null
+}
+
+fun formatGwm220210RawDiagnosticLine(
+    rawResponse: String?,
+    payload: List<Int>?
+): String {
+    if (!payload.isNullOrEmpty()) {
+        val hexBytes = payload.take(16).joinToString(" ") { String.format(Locale.US, "%02X", it and 0xFF) }
+        return "RAW 220210: $hexBytes"
+    }
+    val cleaned = sanitizeObdRawHexResponse(rawResponse.orEmpty()).ifBlank { "NO DATA" }
+    return "RAW 220210: $cleaned"
+}
+
+fun serializeCachedTpmsReading(reading: TpmsQuadReading): String = listOf(
+    String.format(Locale.US, "%.1f", reading.flPsiExact),
+    String.format(Locale.US, "%.1f", reading.frPsiExact),
+    String.format(Locale.US, "%.1f", reading.rlPsiExact),
+    String.format(Locale.US, "%.1f", reading.rrPsiExact),
+    reading.flTempC.toString(),
+    reading.frTempC.toString(),
+    reading.rlTempC.toString(),
+    reading.rrTempC.toString()
+).joinToString("|")
+
+fun deserializeCachedTpmsReading(raw: String?): TpmsQuadReading? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.split('|')
+    if (parts.size < 8) return null
+    val flExact = parts[0].toFloatOrNull()?.takeIf { it in 10.0f..65.0f } ?: return null
+    val frExact = parts[1].toFloatOrNull()?.takeIf { it in 10.0f..65.0f } ?: return null
+    val rlExact = parts[2].toFloatOrNull()?.takeIf { it in 10.0f..65.0f } ?: return null
+    val rrExact = parts[3].toFloatOrNull()?.takeIf { it in 10.0f..65.0f } ?: return null
+    val flTemp = parts[4].toIntOrNull()?.coerceIn(-20, 95) ?: 32
+    val frTemp = parts[5].toIntOrNull()?.coerceIn(-20, 95) ?: 32
+    val rlTemp = parts[6].toIntOrNull()?.coerceIn(-20, 95) ?: 32
+    val rrTemp = parts[7].toIntOrNull()?.coerceIn(-20, 95) ?: 32
+    return TpmsQuadReading(
+        flPsi = flExact.roundToInt(),
+        frPsi = frExact.roundToInt(),
+        rlPsi = rlExact.roundToInt(),
+        rrPsi = rrExact.roundToInt(),
+        flTempC = flTemp,
+        frTempC = frTemp,
+        rlTempC = rlTemp,
+        rrTempC = rrTemp,
+        flPsiExact = flExact,
+        frPsiExact = frExact,
+        rlPsiExact = rlExact,
+        rrPsiExact = rrExact,
+        isCachedFromStorage = true
+    )
 }
 
 private fun decodeOptionalTpmsTempByte(raw: Int?, preferredOffsetC: Int): Int {
@@ -2409,6 +2580,8 @@ class Obd2Manager(
     @Volatile
     private var activeBoundTpmsProfile: BoundTpmsProfile? = null
     @Volatile
+    private var lastCachedTpmsReading: TpmsQuadReading? = null
+    @Volatile
     private var isManualDiagnosticRunning: Boolean = false
     @Volatile
     private var lastWorkingAddress: String? = null
@@ -2419,6 +2592,7 @@ class Obd2Manager(
         loadCachedTpms76cBinding()
         loadLastWorkingTransportCache()
         loadBoundTpmsProfileForVin(null)
+        loadLastCachedTpmsReading(null)
     }
 
     private fun loadLastWorkingTransportCache() {
@@ -2517,6 +2691,37 @@ class Obd2Manager(
                 boundTpmsProfile = null,
                 tpmsReading = null
             )
+        }
+    }
+
+    private fun loadLastCachedTpmsReading(vin: String?): TpmsQuadReading? {
+        val vinKey = normalizeTpmsVinKey(vin)
+        val loaded = runCatching {
+            val prefs = context.getSharedPreferences(PREFS_OBD_BOUND_TPMS_NAME, Context.MODE_PRIVATE)
+            val specific = if (vinKey != "default") {
+                deserializeCachedTpmsReading(prefs.getString(PREF_KEY_CACHED_TPMS_READING_PREFIX + vinKey, null))
+            } else {
+                null
+            }
+            specific ?: deserializeCachedTpmsReading(
+                prefs.getString(PREF_KEY_CACHED_TPMS_READING_PREFIX + "default", null)
+            )
+        }.getOrNull()
+        lastCachedTpmsReading = loaded
+        return loaded
+    }
+
+    private fun saveLastCachedTpmsReading(vin: String?, reading: TpmsQuadReading) {
+        val vinKey = normalizeTpmsVinKey(vin)
+        lastCachedTpmsReading = reading
+        runCatching {
+            val serialized = serializeCachedTpmsReading(reading)
+            val editor = context.getSharedPreferences(PREFS_OBD_BOUND_TPMS_NAME, Context.MODE_PRIVATE).edit()
+            editor.putString(PREF_KEY_CACHED_TPMS_READING_PREFIX + vinKey, serialized)
+            if (vinKey != "default") {
+                editor.putString(PREF_KEY_CACHED_TPMS_READING_PREFIX + "default", serialized)
+            }
+            editor.apply()
         }
     }
 
@@ -3034,7 +3239,15 @@ class Obd2Manager(
             val activeProfile = initResult.gearboxBrandProfile
             val vinKnown = !initResult.detectedVin.isNullOrBlank()
             var lockedGearboxPid: String? = null
-            val loadedBoundTpms = loadBoundTpmsProfileForVin(initResult.detectedVin)
+            val savedBoundTpms = loadBoundTpmsProfileForVin(initResult.detectedVin)
+            val loadedBoundTpms = savedBoundTpms ?: if (activeProfile == VehicleGearboxBrandProfile.HAVAL_GWM) {
+                builtInHavalGwmTpmsProfile(initResult.detectedVin)
+            } else {
+                null
+            }
+            activeBoundTpmsProfile = loadedBoundTpms
+            val preloadedCachedTpms = loadLastCachedTpmsReading(initResult.detectedVin)
+                ?.copy(isCachedFromStorage = true)
 
             _snapshot.update {
                 it.copy(
@@ -3044,6 +3257,7 @@ class Obd2Manager(
                     detectedVin = initResult.detectedVin,
                     gearboxBrandProfile = activeProfile,
                     boundTpmsProfile = loadedBoundTpms,
+                    tpmsReading = preloadedCachedTpms,
                     lastSpeedMillis = 0L,
                     lastThrottleMillis = 0L,
                     throttlePercent = null,
@@ -3150,6 +3364,15 @@ class Obd2Manager(
                             if (gearTemp != null) {
                                 if (matchedPid != null) {
                                     lockedGearboxPid = matchedPid
+                                    // If Haval/GWM 220109 TCU responded (even when VIN 0902 was absent),
+                                    // automatically enable built-in GWM 220210 TPMS without requiring a scan.
+                                    if (matchedPid.equals(HAVAL_H9_PRIMARY_TCU_PID, ignoreCase = true) &&
+                                        activeBoundTpmsProfile == null
+                                    ) {
+                                        val autoGwmTpms = builtInHavalGwmTpmsProfile(initResult.detectedVin)
+                                        activeBoundTpmsProfile = autoGwmTpms
+                                        _snapshot.update { it.copy(boundTpmsProfile = autoGwmTpms) }
+                                    }
                                 }
                                 _snapshot.update {
                                     it.copy(
@@ -3185,12 +3408,12 @@ class Obd2Manager(
                             pollBcmLightingCachedOnce(openedTransport)
                         }
 
-                        // === LIGHTWEIGHT BOUND TPMS POLL (ONLY when user-bound, 1 single PID every 10s) ===
+                        // === LIGHTWEIGHT BOUND / BUILT-IN GWM TPMS POLL (1 single PID every 8s) ===
                         val boundTpms = activeBoundTpmsProfile
                         val nowElapsedMs = android.os.SystemClock.elapsedRealtime()
                         if (boundTpms != null &&
                             !isManualDiagnosticRunning &&
-                            (lastBoundTpmsPollElapsedMs == 0L || nowElapsedMs - lastBoundTpmsPollElapsedMs >= 10_000L)
+                            (lastBoundTpmsPollElapsedMs == 0L || nowElapsedMs - lastBoundTpmsPollElapsedMs >= 8_000L)
                         ) {
                             lastBoundTpmsPollElapsedMs = nowElapsedMs
                             delay(30L)
@@ -3778,8 +4001,36 @@ class Obd2Manager(
     ) {
         val cleanTx = profile.txHeader.trim().uppercase(Locale.US)
         val cleanRx = profile.rxHeader.trim().uppercase(Locale.US).ifBlank { defaultRxHeaderForTpmsTx(cleanTx) }
+        val isGwm220210 = isBuiltInGwm220210Profile(profile)
         try {
             configureTpmsEcuFilter(transport, cleanTx, cleanRx)
+            if (isGwm220210) {
+                val raw = transport.sendCommand(HAVAL_H9_TPMS_LIVE_PID, 900L)
+                val payload = if (!raw.isNullOrBlank()) {
+                    extractTpms76cPositivePayload(raw, HAVAL_H9_TPMS_LIVE_PID)
+                } else {
+                    null
+                }
+                val rawDiag = formatGwm220210RawDiagnosticLine(raw, payload)
+                val previous = lastCachedTpmsReading ?: _snapshot.value.tpmsReading
+                val decoded = if (payload != null) {
+                    decodeGwm220210TpmsPayload(payload, previous)
+                } else {
+                    previous?.copy(isCachedFromStorage = true)
+                }
+                if (decoded != null && hasAnyLiveGwm220210Wheel(payload)) {
+                    saveLastCachedTpmsReading(_snapshot.value.detectedVin, decoded)
+                }
+                _snapshot.update { current ->
+                    current.copy(
+                        tpmsReading = decoded ?: current.tpmsReading,
+                        lastTpms220210RawHex = rawDiag,
+                        lastDataMillis = if (decoded != null) System.currentTimeMillis() else current.lastDataMillis
+                    )
+                }
+                return
+            }
+
             if (profile.requiresSession1003) {
                 transport.sendCommand("1003", 450L)
                 delay(25L)
@@ -3803,6 +4054,7 @@ class Obd2Manager(
                 if (!raw.isNullOrBlank()) decodeBoundTpmsResponse(raw, profile) else null
             }
             reading?.let { validReading ->
+                saveLastCachedTpmsReading(_snapshot.value.detectedVin, validReading)
                 _snapshot.update {
                     it.copy(
                         tpmsReading = validReading,
@@ -3823,6 +4075,81 @@ class Obd2Manager(
                 delay(25L)
                 transport.sendCommand("ATSH 7DF", 450L)
             }
+        }
+    }
+
+    /**
+     * One-tap diagnostic test for Haval/GWM official TPMS DID `220210` on `76C -> 7AC`.
+     * Runs safely inside [transportMutex] without sending `1003`, updates `lastTpms220210RawHex`
+     * and `tpmsReading` (preserving cached readings on `FF`), and ALWAYS restores
+     * `ATAR` -> `ATFCSM 0` -> `ATSH 7DF` in `finally`.
+     */
+    suspend fun quickTestGwm220210(): String = withContext(Dispatchers.IO) {
+        val transport = activeTransport
+        if (transport == null || !_snapshot.value.isConnected || !transport.isConnected()) {
+            val msg = "RAW 220210: قطعة OBD2 غير متصلة"
+            _snapshot.update { it.copy(lastTpms220210RawHex = msg) }
+            return@withContext msg
+        }
+
+        isManualDiagnosticRunning = true
+        try {
+            transportMutex.withLock {
+                try {
+                    configureTpmsEcuFilter(transport, HAVAL_H9_TPMS_TX_HEADER, HAVAL_H9_TPMS_RX_HEADER)
+                    val raw = transport.sendCommand(HAVAL_H9_TPMS_LIVE_PID, 950L)
+                    val payload = if (!raw.isNullOrBlank()) {
+                        extractTpms76cPositivePayload(raw, HAVAL_H9_TPMS_LIVE_PID)
+                    } else {
+                        null
+                    }
+                    val rawDiag = formatGwm220210RawDiagnosticLine(raw, payload)
+                    val previous = lastCachedTpmsReading ?: _snapshot.value.tpmsReading
+                    val decoded = if (payload != null) {
+                        decodeGwm220210TpmsPayload(payload, previous)
+                    } else {
+                        previous?.copy(isCachedFromStorage = true)
+                    }
+                    if (decoded != null && hasAnyLiveGwm220210Wheel(payload)) {
+                        saveLastCachedTpmsReading(_snapshot.value.detectedVin, decoded)
+                    }
+                    // If 76C -> 7AC replied positively to 220210 and no TPMS profile is bound yet,
+                    // auto-activate the built-in GWM 220210 profile immediately.
+                    val resolvedProfile = if (payload != null && activeBoundTpmsProfile == null) {
+                        builtInHavalGwmTpmsProfile(_snapshot.value.detectedVin).also {
+                            activeBoundTpmsProfile = it
+                        }
+                    } else {
+                        activeBoundTpmsProfile
+                    }
+                    _snapshot.update { current ->
+                        current.copy(
+                            boundTpmsProfile = resolvedProfile ?: current.boundTpmsProfile,
+                            tpmsReading = decoded ?: current.tpmsReading,
+                            lastTpms220210RawHex = rawDiag,
+                            lastDataMillis = if (decoded != null) System.currentTimeMillis() else current.lastDataMillis
+                        )
+                    }
+                    rawDiag
+                } finally {
+                    runCatching {
+                        delay(25L)
+                        transport.sendCommand("ATAR", 450L)
+                        delay(25L)
+                        transport.sendCommand("ATFCSM 0", 450L)
+                        delay(25L)
+                        transport.sendCommand("ATSH 7DF", 450L)
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            val msg = "RAW 220210: تعذر قراءة الاستجابة"
+            _snapshot.update { it.copy(lastTpms220210RawHex = msg) }
+            msg
+        } finally {
+            isManualDiagnosticRunning = false
         }
     }
 

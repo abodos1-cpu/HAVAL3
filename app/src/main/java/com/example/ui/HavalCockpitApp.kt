@@ -1085,6 +1085,7 @@ fun HavalCockpitApp(viewModel: CockpitViewModel) {
                                             onDiscoverAndBindTpms = viewModel::discoverAndBindTpms,
                                             onSelectNextTpmsCandidate = viewModel::selectNextTpmsCandidate,
                                             onClearBoundTpms = viewModel::clearBoundTpmsProfile,
+                                            onQuickTestTpms220210 = viewModel::quickTestTpms220210,
                                             onOpenDtcScanner = { showObdDtcDialog = true },
                                             onOpenOffRoadMode = { isOffRoadModeOpen = true },
                                             speedKmhProvider = speedKmhProvider,
@@ -1771,6 +1772,7 @@ private fun CockpitCustomizationTabHost(
         onDiscoverAndBindTpms = viewModel::discoverAndBindTpms,
         onSelectNextTpmsCandidate = viewModel::selectNextTpmsCandidate,
         onClearBoundTpms = viewModel::clearBoundTpmsProfile,
+        onQuickTestTpms220210 = viewModel::quickTestTpms220210,
         appUpdateState = state.appUpdate.checkState,
         apkInstallState = state.appUpdate.installState,
         onCheckAndInstallOneTap = {
