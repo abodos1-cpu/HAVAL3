@@ -247,7 +247,8 @@ fun TopStatusBar(
                                 clockDateProvider = clockDateProvider,
                                 headingColor = textColors.heading,
                                 accentColor = accent.topIconColor,
-                                compact = true
+                                compact = true,
+                                scale = activeIconScale
                             )
                         }
                     }
@@ -304,7 +305,7 @@ fun TopStatusBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.Start,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -318,7 +319,7 @@ fun TopStatusBar(
                         onFiveSecondHold = onOpenVehicleSelector
                     )
 
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
 
                     TopStatusBarOrderedIconsRow(
                         topBarIconsOrder = topBarIconsOrder,
@@ -379,7 +380,7 @@ fun TopStatusBar(
                         headingColor = textColors.heading,
                         accentColor = accent.topIconColor,
                         compact = false,
-                        modifier = Modifier.padding(end = 2.dp)
+                        scale = activeIconScale
                     )
                 }
             }
@@ -393,78 +394,128 @@ private fun TopClockAndDateBlock(
     headingColor: Color,
     accentColor: Color,
     compact: Boolean,
+    scale: Float = 1.0f,
     modifier: Modifier = Modifier
 ) {
     val clockDate = clockDateProvider()
+    val effectiveScale = scale.coerceIn(0.88f, 1.24f)
+    val textShadow = remember {
+        Shadow(
+            color = Color.Black.copy(alpha = 0.92f),
+            offset = Offset(0f, 1.4f),
+            blurRadius = 5f
+        )
+    }
+    val timeSizeSp = if (compact) (17.5f * effectiveScale).sp else (20.5f * effectiveScale).sp
+    val timeLineSp = if (compact) (19.5f * effectiveScale).sp else (22.5f * effectiveScale).sp
+    val periodSizeSp = if (compact) (11f * effectiveScale).sp else (12.5f * effectiveScale).sp
+    val dateSizeSp = if (compact) (11.2f * effectiveScale).sp else (12.8f * effectiveScale).sp
+    val dateLineSp = if (compact) (14f * effectiveScale).sp else (15.5f * effectiveScale).sp
+    val minHeightDp = if (compact) 48.dp else (52f * effectiveScale.coerceAtLeast(1f)).dp
+
     Column(
         modifier = modifier
-            .padding(start = 6.dp, end = 10.dp)
+            .heightIn(min = minHeightDp)
+            .padding(
+                horizontal = if (compact) 6.dp else 10.dp,
+                vertical = if (compact) 3.dp else 4.dp
+            )
             .testTag("top_clock_block"),
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.Center
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
     ) {
-        Text(
-            text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
-            style = MaterialTheme.typography.titleSmall.copy(
-                fontFamily = ChakraPetchFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = if (compact) 13.sp else 14.5.sp,
-                lineHeight = if (compact) 15.sp else 16.sp,
-                fontFeatureSettings = "tnum"
-            ),
-            color = headingColor,
-            maxLines = 1
-        )
-        val weekday = clockDate.weekdayAr
-        val numericDate = clockDate.numericDateText.ifBlank { clockDate.dateTextAr }
-        if (weekday.isNotBlank() || numericDate.isNotBlank()) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.testTag("top_weekday_date_row")
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (weekday.isNotBlank()) {
-                        Text(
-                            text = weekday,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = if (compact) 10.sp else 11.2.sp,
-                                lineHeight = 13.sp
-                            ),
-                            color = headingColor.copy(alpha = 0.92f),
-                            maxLines = 1,
-                            modifier = Modifier.testTag("top_weekday_label")
-                        )
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = if (compact) 9.5.sp else 10.5.sp,
-                                lineHeight = 13.sp
-                            ),
-                            color = accentColor.copy(alpha = 0.72f),
-                            maxLines = 1
-                        )
-                    }
-                    if (numericDate.isNotBlank()) {
-                        Text(
-                            text = numericDate,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = ChakraPetchFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = if (compact) 10.sp else 11.2.sp,
-                                lineHeight = 13.sp,
-                                fontFeatureSettings = "tnum"
-                            ),
-                            color = accentColor,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("top_date_label")
-                        )
+                    Text(
+                        text = clockDate.timeText,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = ChakraPetchFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = timeSizeSp,
+                            lineHeight = timeLineSp,
+                            fontFeatureSettings = "tnum",
+                            shadow = textShadow
+                        ),
+                        color = headingColor,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = clockDate.periodAr.ifBlank { "ص" },
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            fontSize = periodSizeSp,
+                            lineHeight = dateLineSp,
+                            shadow = textShadow
+                        ),
+                        color = accentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(bottom = 1.5.dp)
+                    )
+                }
+            }
+            val weekday = clockDate.weekdayAr
+            val numericDate = clockDate.numericDateText.ifBlank { clockDate.dateTextAr }
+            if (weekday.isNotBlank() || numericDate.isNotBlank()) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.testTag("top_weekday_date_row")
+                    ) {
+                        if (weekday.isNotBlank()) {
+                            Text(
+                                text = weekday,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = dateSizeSp,
+                                    lineHeight = dateLineSp,
+                                    shadow = textShadow
+                                ),
+                                color = headingColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("top_weekday_label")
+                            )
+                            if (numericDate.isNotBlank()) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = dateSizeSp,
+                                        lineHeight = dateLineSp,
+                                        shadow = textShadow
+                                    ),
+                                    color = accentColor.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        if (numericDate.isNotBlank()) {
+                            Text(
+                                text = numericDate,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = ChakraPetchFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = dateSizeSp,
+                                    lineHeight = dateLineSp,
+                                    fontFeatureSettings = "tnum",
+                                    shadow = textShadow
+                                ),
+                                color = accentColor,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("top_date_label")
+                            )
+                        }
                     }
                 }
             }
-        }
     }
 }
 
@@ -901,8 +952,8 @@ private fun HavalLogoHeader(
     onClick: () -> Unit,
     onFiveSecondHold: () -> Unit = {}
 ) {
-    val logoWidth = if (compact) 148.dp else 192.dp
-    val logoHeight = if (compact) 30.dp else 36.dp
+    val logoWidth = if (compact) 112.dp else 146.dp
+    val logoHeight = if (compact) 23.dp else 28.dp
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -910,7 +961,7 @@ private fun HavalLogoHeader(
     val logoRequest = remember(context, brand.logoRes) {
         ImageRequest.Builder(context)
             .data(brand.logoRes)
-            .size(384, 96)
+            .size(320, 72)
             .precision(Precision.INEXACT)
             .crossfade(false)
             .build()
@@ -1087,24 +1138,9 @@ private fun LiveConnectivityStatusCluster(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(1.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.testTag("top_connectivity_cluster")
     ) {
-        if (!compact) {
-            val clockDate = clockDateProvider()
-            Text(
-                text = "${clockDate.timeText} ${if (clockDate.periodAr == "ص") "AM" else "PM"}",
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFamily = ChakraPetchFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum"
-                ),
-                color = TextPrimary,
-                modifier = Modifier
-                    .padding(end = 2.dp)
-                    .testTag("top_clock_block")
-            )
-        }
 
         if (showConnectivity) {
             val topIconSet = LocalCockpitUiStyle.current.iconSet
@@ -1587,7 +1623,7 @@ private fun TopStatusBarOrderedIconsRow(
         Row(
             modifier = modifier.horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp, horizontalAlign)
+            horizontalArrangement = Arrangement.spacedBy(4.dp, horizontalAlign)
         ) {
             ordered.forEach { key ->
                 val isVisible = when (key) {

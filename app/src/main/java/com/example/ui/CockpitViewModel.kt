@@ -486,7 +486,7 @@ class CockpitViewModel(application: Application) : AndroidViewModel(application)
         telemetryManager.state.value.isDemoSimulationActive
 
     private val weatherFlow = MutableStateFlow<WeatherUiState>(WeatherUiState.Loading)
-    private val clockFlow = MutableStateFlow(ClockDateState())
+    private val clockFlow = MutableStateFlow(buildClockDateState())
     private val locationPermissionFlow = MutableStateFlow(false)
     private val deviceAppsFlow = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val deviceAppsLoadingFlow = MutableStateFlow(true)
