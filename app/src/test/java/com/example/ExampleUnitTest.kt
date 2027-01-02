@@ -4975,6 +4975,66 @@ class ExampleUnitTest {
         assertNotNull(pendingDecoded)
         assertEquals(34, pendingDecoded!!.flPsi)
         assertEquals(35, pendingDecoded.frPsi)
+
+        // 7. Expanded Haval 76C->7AC probe range (220100..2201FF + 220200..22023F = 320 probes)
+        val haval76cProbes = com.example.data.telemetry.buildHaval76cTpmsProbes()
+        assertEquals(320, haval76cProbes.size)
+        assertEquals("220100", haval76cProbes.first())
+        assertTrue(haval76cProbes.contains("2201FF"))
+        assertTrue(haval76cProbes.contains("220200"))
+        assertEquals("22023F", haval76cProbes.last())
+
+        // 8. New 0.4 PSI/bit (2.758 kPa/bit) & 1.0 kPa/bit formulas + 50-byte tail-offset matching
+        val psi04Profile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "76C",
+            pid = "220112",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.PSI_X0_4.id,
+            payloadStartOffset = 42,
+            strideBytes = 1,
+            rxHeader = "7AC"
+        )
+        val tailPayload50 = MutableList(50) { 0x00 }.apply {
+            // 85 * 0.4 = 34 PSI, 87 * 0.4 = 34.8 -> 35 PSI
+            this[42] = 85
+            this[43] = 85
+            this[44] = 87
+            this[45] = 85
+        }
+        val tailDecoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(tailPayload50, psi04Profile)
+        assertNotNull(tailDecoded)
+        assertEquals(34, tailDecoded!!.flPsi)
+        assertEquals(35, tailDecoded.rlPsi)
+
+        val tailMatches = com.example.data.telemetry.matchTpmsCandidatesFromPayload(
+            txHeader = "76C",
+            pid = "220112",
+            payload = tailPayload50,
+            rawHex = "7AC1035620112...",
+            referencePsi = 34,
+            rxHeader = "7AC"
+        )
+        assertTrue(tailMatches.any {
+            it.profile.scaleFormulaId == com.example.data.telemetry.TpmsScaleFormula.PSI_X0_4.id &&
+                it.profile.payloadStartOffset == 42
+        })
+        val serializedTail = com.example.data.telemetry.serializeBoundTpmsProfile(psi04Profile)
+        val restoredTail = com.example.data.telemetry.deserializeBoundTpmsProfile(serializedTail, "LGWFF6A58NH123456")
+        assertNotNull(restoredTail)
+        assertEquals(42, restoredTail!!.payloadStartOffset)
+
+        val kpa1Profile = com.example.data.telemetry.BoundTpmsProfile(
+            txHeader = "76C",
+            pid = "220125",
+            scaleFormulaId = com.example.data.telemetry.TpmsScaleFormula.KPA_X1_0.id,
+            payloadStartOffset = 0,
+            strideBytes = 1,
+            rxHeader = "7AC"
+        )
+        // 234 kPa * 0.1450377 = 33.94 -> 34 PSI
+        val kpa1Decoded = com.example.data.telemetry.decodeTpmsWithBoundProfile(listOf(234, 234, 241, 234), kpa1Profile)
+        assertNotNull(kpa1Decoded)
+        assertEquals(34, kpa1Decoded!!.flPsi)
+        assertEquals(35, kpa1Decoded.rlPsi)
     }
 }
 
